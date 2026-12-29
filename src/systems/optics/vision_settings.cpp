@@ -91,7 +91,7 @@ std::string get_vision_render_mode(EntityId camera_handle) {
         const auto camera_view = SharedDataHub::instance().camera_view(resolved_handle);
         return vision_render_mode_to_string(camera_view.vision_render_mode);
     }
-    return "path_tracing";
+    return vision_render_mode_to_string(kDefaultVisionRenderMode);
 }
 
 void set_vision_denoise(bool enabled, EntityId camera_handle) {
@@ -124,7 +124,8 @@ void set_vision_denoiser(const std::string& type, EntityId camera_handle) {
     command.fields = CameraStateUpdateField::VisionDenoiser;
     if (type == "reblur" || type == "ReBLUR" || type == "REBLUR") command.vision_denoiser = CameraVisionDenoiser::ReBLUR;
     else if (type == "relax" || type == "ReLAX" || type == "RELAX") command.vision_denoiser = CameraVisionDenoiser::ReLAX;
-    else if (type != "scene") return;
+    else if (type == "scene") command.vision_denoiser = CameraVisionDenoiser::Scene;
+    else return;
     SharedDataHub::instance().enqueue_camera_state_update(command);
 }
 
@@ -135,7 +136,7 @@ std::string get_vision_denoiser(EntityId camera_handle) {
         const auto camera_view = SharedDataHub::instance().camera_view(resolved_handle);
         return vision_denoiser_name(camera_view.vision_denoiser);
     }
-    return "scene";
+    return vision_denoiser_name(kDefaultVisionDenoiser);
 }
 
 std::string get_requested_vision_denoiser(EntityId camera_handle) {

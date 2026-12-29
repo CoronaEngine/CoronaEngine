@@ -394,23 +394,24 @@ int main(int argc, char** argv) {
               "unknown bridge model id raises instead of crashing");
     }
     {
-        // 相机渲染设置：默认 PT，写入经 camera 命令队列，读取走快照。
+        // 相机渲染设置：默认 ReSTIR + RELAX，写入经 camera 命令队列，读取走快照。
         const std::uint32_t vision_camera =
             id_of(call("camera.create", {std::int64_t{scene}}));
         settle();
         const Json defaults =
             json_of(call("camera.vision", {std::int64_t{scene}, std::int64_t{vision_camera}}));
-        check(defaults["render_mode"] == "path_tracing", "camera.vision defaults to PT");
+        check(defaults["render_mode"] == "restir" && defaults["denoiser"] == "relax" &&
+                  defaults["denoise"] == true, "camera.vision defaults to ReSTIR with RELAX enabled");
         call("camera.set_vision",
              {std::int64_t{scene}, std::int64_t{vision_camera},
               Json::parse(R"({"accumulation":true,"restir_settings":{"indirect":{"spatial":{"sample_num":4}}},"reblur_settings":{"max_history":63}})")});
         call("camera.set_vision",
              {std::int64_t{scene}, std::int64_t{vision_camera},
-              Json::parse(R"({"render_mode":"restir","denoiser":"reblur","denoise":true})")});
+              Json::parse(R"({"render_mode":"path_tracing","denoiser":"reblur","denoise":true})")});
         settle();
         const Json updated =
             json_of(call("camera.vision", {std::int64_t{scene}, std::int64_t{vision_camera}}));
-        check(updated["render_mode"] == "restir", "camera.set_vision updates mode");
+        check(updated["render_mode"] == "path_tracing", "camera.set_vision updates mode");
         check(updated["denoiser"] == "reblur", "camera.set_vision updates denoiser");
         check(updated["denoise"] == true, "camera.set_vision updates denoise");
         const auto restir = Json::parse(Corona::API::get_requested_vision_restir_settings());

@@ -11,7 +11,7 @@
 namespace Corona::Systems::Vision {
 
 struct VisionPipelineKey {
-    CameraVisionRenderMode mode{CameraVisionRenderMode::PathTracing};
+    CameraVisionRenderMode mode{kDefaultVisionRenderMode};
     bool participating_media{false};
     std::shared_ptr<const nlohmann::json> authored_media;
     std::size_t authored_media_revision{0};

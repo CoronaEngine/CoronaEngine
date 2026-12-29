@@ -280,9 +280,9 @@ struct MoveState {
 /// Rendering choices for one camera. `render_mode`: path_tracing / restir / ssat /
 /// progressive_path_tracing / svgf; `denoiser`: scene / svgf / reblur / relax.
 struct VisionSettings {
-    std::string render_mode{"path_tracing"};
-    std::string denoiser{"scene"};
-    bool denoise{false};
+    std::string render_mode{"restir"};
+    std::string denoiser{"relax"};
+    bool denoise{true};
 };
 
 struct Pose {

@@ -86,16 +86,20 @@ int main() {
     const auto id = camera.id();
     // Vision settings: reads are snapshot-backed, writes go through the camera command queue.
     const auto initial_vision = camera.vision();
-    CHECK(initial_vision.render_mode == "path_tracing");
+    CHECK(initial_vision.render_mode == "restir");
+    CHECK(initial_vision.denoiser == "relax");
+    CHECK(initial_vision.denoise);
     VisionSettings vision{};
-    vision.render_mode = "restir";
+    CHECK(vision.render_mode == initial_vision.render_mode && vision.denoiser == initial_vision.denoiser &&
+          vision.denoise == initial_vision.denoise);
+    vision.render_mode = "path_tracing";
     vision.denoiser = "reblur";
     vision.denoise = true;
     CHECK(camera.set_vision(vision) == Status::Ok);
     engine.tick(0.0);
     engine.tick(0.0);
     const auto read_vision = camera.vision();
-    CHECK(read_vision.render_mode == "restir");
+    CHECK(read_vision.render_mode == "path_tracing");
     CHECK(read_vision.denoiser == "reblur");
     CHECK(read_vision.denoise);
 

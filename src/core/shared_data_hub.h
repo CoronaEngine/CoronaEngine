@@ -358,6 +358,9 @@ enum class CameraVisionRenderMode : uint8_t {
 
 enum class CameraVisionDenoiser : uint8_t { Scene, ReBLUR, ReLAX };
 
+inline constexpr auto kDefaultVisionRenderMode = CameraVisionRenderMode::ReSTIR;
+inline constexpr auto kDefaultVisionDenoiser = CameraVisionDenoiser::ReLAX;
+
 // Published by the display resolve. A requested midpoint can be suppressed during
 // accumulation, capture or the first real frame after a cut.
 struct VisionFrameInfo {
@@ -380,10 +383,9 @@ struct CameraDevice {
     float projection_x_sign{1.0f};
     std::uint32_t width{1920};
     std::uint32_t height{1080};
-    CameraVisionRenderMode vision_render_mode{CameraVisionRenderMode::PathTracing};
-    // PT produces one sample per pixel per frame; REBLUR owns temporal history.
+    CameraVisionRenderMode vision_render_mode{kDefaultVisionRenderMode};
     bool vision_denoise{true};
-    CameraVisionDenoiser vision_denoiser{CameraVisionDenoiser::ReBLUR};
+    CameraVisionDenoiser vision_denoiser{kDefaultVisionDenoiser};
     nlohmann::json vision_reblur_settings = nlohmann::json::object();
     nlohmann::json vision_pt_settings = nlohmann::json::object();
     nlohmann::json vision_restir_settings = nlohmann::json::object();
@@ -469,9 +471,9 @@ struct CameraSnapshotRow {
     int view_width{960};
     int view_height{540};
     float move_speed{1.0f};
-    CameraVisionRenderMode vision_render_mode{CameraVisionRenderMode::PathTracing};
+    CameraVisionRenderMode vision_render_mode{kDefaultVisionRenderMode};
     bool vision_denoise{true};
-    CameraVisionDenoiser vision_denoiser{CameraVisionDenoiser::ReBLUR};
+    CameraVisionDenoiser vision_denoiser{kDefaultVisionDenoiser};
     bool vision_accumulation{false};
     bool vision_stable_planes{true};
     bool vision_super_resolution{false};
@@ -729,9 +731,9 @@ struct CameraStateUpdateCommand {
     float projection_x_sign{1.0f};
     float near_plane{0.1f};
     float far_plane{100.0f};
-    CameraVisionRenderMode vision_render_mode{CameraVisionRenderMode::PathTracing};
+    CameraVisionRenderMode vision_render_mode{kDefaultVisionRenderMode};
     bool vision_denoise{true};
-    CameraVisionDenoiser vision_denoiser{CameraVisionDenoiser::ReBLUR};
+    CameraVisionDenoiser vision_denoiser{kDefaultVisionDenoiser};
     nlohmann::json vision_reblur_settings = nlohmann::json::object();
     nlohmann::json vision_pt_settings = nlohmann::json::object();
     nlohmann::json vision_restir_settings = nlohmann::json::object();

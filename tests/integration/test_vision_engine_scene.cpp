@@ -172,9 +172,9 @@ struct VisionEngineSceneTest {
         const auto camera = create_test_camera();
         const auto other = create_test_camera();
         const auto before = hub.camera_row(camera);
-        Corona::API::set_vision_render_mode("restir", camera);
+        Corona::API::set_vision_render_mode("path_tracing", camera);
         Corona::API::set_vision_denoise(false, camera);
-        Corona::API::set_vision_denoiser("relax", camera);
+        Corona::API::set_vision_denoiser("reblur", camera);
         Corona::API::set_vision_accumulation(true, camera);
         Corona::API::set_vision_stable_planes(false, camera);
         CameraMoveCommand move;
@@ -184,22 +184,22 @@ struct VisionEngineSceneTest {
         move.world_up = {0.f, 1.f, 0.f};
         move.fov = 55.f;
         hub.enqueue_camera_move(move);
-        expect(Corona::API::get_vision_render_mode(camera) == "restir" &&
-                   hub.camera_row(camera)->vision_render_mode == CameraVisionRenderMode::PathTracing,
+        expect(Corona::API::get_vision_render_mode(camera) == "path_tracing" &&
+                   hub.camera_row(camera)->vision_render_mode == CameraVisionRenderMode::ReSTIR,
                "pending mode must be visible without changing the committed snapshot");
 
         // Exercise the production command/publication boundary without a GPU.
         OpticsSystem system;
         system.apply_camera_updates();
         const auto committed = hub.camera_row(camera);
-        expect(committed && committed->vision_render_mode == CameraVisionRenderMode::ReSTIR &&
-                   !committed->vision_denoise && committed->vision_denoiser == CameraVisionDenoiser::ReLAX &&
+        expect(committed && committed->vision_render_mode == CameraVisionRenderMode::PathTracing &&
+                   !committed->vision_denoise && committed->vision_denoiser == CameraVisionDenoiser::ReBLUR &&
                    committed->vision_accumulation && !committed->vision_stable_planes &&
                    committed->position.x == 1.f && committed->position.y == 2.f && committed->fov == 55.f,
                "Optics must publish applied settings and pose before rendering");
-        expect(Corona::API::get_vision_render_mode(camera) == "restir" &&
+        expect(Corona::API::get_vision_render_mode(camera) == "path_tracing" &&
                    !Corona::API::get_requested_vision_denoise(camera) &&
-                   Corona::API::get_requested_vision_denoiser(camera) == "relax" &&
+                   Corona::API::get_requested_vision_denoiser(camera) == "reblur" &&
                    Corona::API::get_requested_vision_accumulation(camera) &&
                    !Corona::API::get_requested_vision_stable_planes(camera),
                "acknowledged getters must retain applied settings after pending commands are drained");
@@ -209,8 +209,8 @@ struct VisionEngineSceneTest {
                    !hub.requested_camera_vision(camera, Corona::CameraVisionSetting::StablePlanes) &&
                    hub.drain_camera_state_updates().empty() && hub.drain_camera_moves().empty(),
                "the command boundary must consume updates and retire their acknowledged requests");
-        expect(before->vision_render_mode == CameraVisionRenderMode::PathTracing && before->vision_denoise &&
-                   hub.camera_row(other)->vision_render_mode == CameraVisionRenderMode::PathTracing,
+        expect(before->vision_render_mode == CameraVisionRenderMode::ReSTIR && before->vision_denoise &&
+                   hub.camera_row(other)->vision_render_mode == CameraVisionRenderMode::ReSTIR,
                "publication must preserve previous snapshot values and unrelated cameras");
         hub.enqueue_camera_release({camera});
         system.apply_camera_updates();
@@ -530,9 +530,11 @@ struct VisionEngineSceneTest {
         auto& hub = SharedDataHub::instance();
         const auto handle = create_test_camera();
         const auto other = create_test_camera();
-        expect(Corona::API::get_vision_denoiser(handle) == "reblur" &&
+        expect(Corona::API::get_vision_render_mode(handle) == "restir" &&
+                   Corona::API::get_vision_denoise(handle) &&
+                   Corona::API::get_vision_denoiser(handle) == "relax" &&
                    !hub.requested_camera_vision(handle, Corona::CameraVisionSetting::Denoiser).has_value(),
-               "new cameras must retain REBLUR without a pending override");
+               "new cameras must use ReSTIR and RELAX without a pending override");
         { auto camera = Corona::find_camera(handle); camera->vision_denoiser = CameraVisionDenoiser::Scene; }
         hub.publish_camera_snapshot();
         Corona::API::set_vision_denoiser("ReBLUR", handle);
@@ -540,7 +542,7 @@ struct VisionEngineSceneTest {
         expect(hub.camera_row(handle)->vision_denoiser == CameraVisionDenoiser::Scene &&
                    Corona::API::get_vision_denoiser(handle) == "reblur" &&
                    Corona::API::get_requested_vision_denoiser(handle) == "reblur" &&
-                   Corona::API::get_requested_vision_denoiser(other) == "reblur",
+                   Corona::API::get_requested_vision_denoiser(other) == "relax",
                "denoiser requests must be camera-local and immediately persistable");
         auto updates = hub.drain_camera_state_updates();
         expect(updates.size() == 1 && updates[0].vision_denoiser == CameraVisionDenoiser::ReBLUR &&
@@ -578,6 +580,8 @@ struct VisionEngineSceneTest {
         Corona::API::set_vision_denoiser("invalid", handle);
         expect(hub.drain_camera_state_updates().empty(), "unknown denoisers must be ignored");
         Corona::API::set_vision_denoiser("scene", handle);
+        expect(Corona::API::get_requested_vision_denoiser(handle) == "scene",
+               "an explicit scene selection must override the camera default");
         hub.enqueue_camera_release({handle});
         expect(!hub.requested_camera_vision(handle, Corona::CameraVisionSetting::Denoiser).has_value() &&
                    hub.drain_camera_state_updates().empty(),
@@ -1005,19 +1009,16 @@ struct VisionEngineSceneTest {
         auto& hub = Corona::SharedDataHub::instance();
         const auto first_camera = Corona::Ecs::create_camera_entity(Corona::Ecs::CreateCameraPayload{});
         const auto second_camera = Corona::Ecs::create_camera_entity(Corona::Ecs::CreateCameraPayload{});
-        // This fixture renders on the selected integrator directly, without
-        // the viewport's PT fallback. Combined DI + GI only supports ReBLUR.
+        // Isolate explicit RELAX parameter edits on DI. Exercise the scene default with DI + GI.
         const auto direct_only = vision::DataWrap::parse(R"({"indirect":{"open":false}})");
         auto prepare = [&](std::uintptr_t camera, CameraVisionDenoiser type, bool enabled = true,
                            const vision::DataWrap& reblur = vision::DataWrap::object(),
                            const vision::DataWrap& relax = vision::DataWrap::object()) {
             const bool restir = std::string_view(algorithm) == "rt";
-            const bool use_di_only = restir && enabled &&
-                type == CameraVisionDenoiser::ReLAX;
-            // This scene has no explicit filter. Both PT and ReSTIR default
-            // to ReBLUR in configure_vision_scene_for_mode.
-            const std::string_view expected_filter =
-                type == CameraVisionDenoiser::ReLAX ? "ReLAX" : "ReBLUR";
+            const bool relax_selected = type == CameraVisionDenoiser::ReLAX ||
+                                        (restir && type == CameraVisionDenoiser::Scene);
+            const bool use_di_only = restir && enabled && type == CameraVisionDenoiser::ReLAX;
+            const std::string_view expected_filter = relax_selected ? "ReLAX" : "ReBLUR";
             expect(system.prepare_vision_camera_view(system.active_vision_runtime(), camera,
                        16, 16, enabled, false, true, type, reblur, relax, vision::DataWrap::object(),
                        use_di_only ? direct_only : vision::DataWrap::object()), "denoiser selection must prepare a usable view");

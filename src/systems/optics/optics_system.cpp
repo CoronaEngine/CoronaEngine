@@ -378,7 +378,7 @@ void apply_pending_default_surface_camera_update() {
 
 struct VisionModeSelection {
     bool has_visible_camera{false};
-    Corona::CameraVisionRenderMode mode{Corona::CameraVisionRenderMode::PathTracing};
+    Corona::CameraVisionRenderMode mode{Corona::kDefaultVisionRenderMode};
     std::uintptr_t selected_camera{0};
     bool conflict{false};
     std::size_t conflict_signature{0};
@@ -681,7 +681,7 @@ struct OpticsSystem::Hardware {
 struct OpticsSystem::VisionPipelineRuntime {
     ocarina::SP<vision::Pipeline> pipeline;
     std::shared_ptr<VisionSceneResource> scene_resource;
-    Corona::CameraVisionRenderMode mode{Corona::CameraVisionRenderMode::PathTracing};
+    Corona::CameraVisionRenderMode mode{Corona::kDefaultVisionRenderMode};
     uint64_t last_used_frame{0};
     uint64_t scene_gpu_transform_version{0};
     bool engine_geometry_ready{false};

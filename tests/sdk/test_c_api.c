@@ -206,10 +206,10 @@ static void test_defaults(void) {
     memset(&vision_defaults, 0xA5, sizeof vision_defaults);
     vision_settings_default(&vision_defaults);
     CHECK(vision_defaults.render_mode != NULL);
-    CHECK(strcmp(vision_defaults.render_mode, "path_tracing") == 0);
+    CHECK(strcmp(vision_defaults.render_mode, "restir") == 0);
     CHECK(vision_defaults.denoiser != NULL);
-    CHECK(strcmp(vision_defaults.denoiser, "scene") == 0);
-    CHECK(vision_defaults.denoise == 0);
+    CHECK(strcmp(vision_defaults.denoiser, "relax") == 0);
+    CHECK(vision_defaults.denoise == 1);
 
     sound_desc sound_defaults;
     memset(&sound_defaults, 0xA5, sizeof sound_defaults);
@@ -1390,15 +1390,15 @@ int main(int argc, char** argv) {
         size_t vision_size = 0;
         CHECK(camera_vision_render_mode(scene, camera, NULL, &vision_size) ==
               ABI_BUFFER_TOO_SMALL);
-        CHECK(vision_size == 13);
+        CHECK(vision_size == sizeof "restir");
         vision_size = sizeof vision_buffer;
         CHECK(camera_vision_render_mode(scene, camera, vision_buffer, &vision_size) ==
               ABI_OK);
-        CHECK(strcmp(vision_buffer, "path_tracing") == 0);
+        CHECK(strcmp(vision_buffer, "restir") == 0);
         vision_size = sizeof vision_buffer;
         CHECK(camera_vision_denoiser(scene, camera, vision_buffer, &vision_size) ==
               ABI_OK);
-        CHECK(vision_size > 1);
+        CHECK(strcmp(vision_buffer, "relax") == 0);
         uint8_t denoise = 0xFF;
         CHECK(camera_vision_denoise(scene, camera, &denoise) == ABI_OK);
 
