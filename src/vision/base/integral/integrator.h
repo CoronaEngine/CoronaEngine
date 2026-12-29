@@ -49,8 +49,8 @@ struct IntegratorStageProfile {
 //"integrator": {
 //    "type": "pt",
 //    "param": {
-//        "min_depth": 5,
-//        "max_depth": 16,
+//        "min_depth": 3,
+//        "max_depth": 8,
 //        "rr_threshold": 1
 //    }
 //}

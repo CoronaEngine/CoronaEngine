@@ -746,6 +746,8 @@ struct VisionEngineSceneTest {
     static void check_common_path_settings(vision::Pipeline& pipeline, bool integer_type_required) {
         auto* integrator = pipeline.renderer().integrator().get();
         const auto original = integrator->settings();
+        expect(original["min_depth"] == 3 && original["max_depth"] == 8,
+               "PT and ReSTIR must share the 3 to 8 bounce defaults");
         for (const auto& invalid : {
                 vision::DataWrap{{"max_depth", -1}}, vision::DataWrap{{"max_depth", 129}},
                 vision::DataWrap{{"max_depth", 1.5}}, vision::DataWrap{{"min_depth", 21}},
@@ -757,14 +759,14 @@ struct VisionEngineSceneTest {
             expect(!integrator->set_settings(invalid) && integrator->settings() == original,
                    "common path settings must reject invalid inputs without partially applying them");
         }
-        const bool changed = integrator->set_settings(vision::DataWrap{{"min_depth", 3.0}});
+        const bool changed = integrator->set_settings(vision::DataWrap{{"min_depth", 4.0}});
         if (integer_type_required) {
             expect(!changed && integrator->settings() == original,
                    "ReSTIR must retain its strict integer JSON input contract");
         } else {
-            expect(changed && integrator->settings()["min_depth"] == 3,
+            expect(changed && integrator->settings()["min_depth"] == 4,
                    "PT must retain support for mathematically integral numeric inputs");
-            expect(!integrator->set_settings(vision::DataWrap{{"min_depth", 3}}),
+            expect(!integrator->set_settings(vision::DataWrap{{"min_depth", 4}}),
                    "normalizing integral numeric input must preserve unchanged-value detection");
             expect(integrator->set_settings(vision::DataWrap::object()) && integrator->settings() == original,
                    "clearing common path overrides must restore the source scene defaults");
