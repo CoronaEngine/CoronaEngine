@@ -317,7 +317,32 @@ void transmission_test(){
     require(accepts(),"regular materials still match by guides");
     std::cout<<"PASS transmission reuse gates\n";
 }
+namespace prefix_test {
+using Float4x4=std::array<proposal_test::Float4,3>;
+__TRANSFORM_VECTOR__
+void check(){
+    // Two parallel interfaces. The two refractions cancel in direction,
+    // but leave a lateral offset in the physical endpoint.
+    struct Camera {
+        Float3 origin()const{return{3,0,1};}
+        Float3 direction()const{return{.6f,0,.8f};}
+    } ray;
+    auto camera=&ray;
+    Float3 d=ray.direction(), inside={.4f,0,std::sqrt(.84f)};
+    Float3 point=ray.origin()+d*2.f+inside+d*3.f;
+    Float travelled=6.f;
+    Float4x4 matrix={{{{1,0,0},0},{{0,1,0},0},{{0,0,1},0}}};
+    __VIRTUAL_POINT__
+    require(length(virtual_point-point)>.2f,"test must distinguish the offset exit");
+    near(length(virtual_point-ray.origin()-d*6.f),0.f,1.e-6f,"unfolded hit must project back to the camera ray");
+    matrix[0].wi={0,0,-1};matrix[2].wi={1,0,0};
+    Float3 delta={1,2,3},previous_virtual_point;
+    __PREVIOUS_POINT__
+    near(length(previous_virtual_point-virtual_point-Float3{-3,2,1}),0.f,1.e-6f,"rotate only receiver motion");
+}
+}
 void depth_guide_test(){
+    prefix_test::check();
     Receiver a,b;
     auto accepts=[&](float projected_depth=8.f){
         return similar(a,b,.8f,.1f,projected_depth);
@@ -514,6 +539,12 @@ def _binary():
     helpers = source[start:end]
     header = HEADER.read_text(encoding='utf-8-sig')
     program = SHIM.replace('__PRODUCTION_HELPERS__', helpers)
+    prefix = SOURCE.with_name('restir_gi_candidate.cpp').read_text(encoding='utf-8-sig')
+    program = program.replace('__TRANSFORM_VECTOR__', ''.join(body(prefix, 'Float3 transform_vector(')))
+    for marker, start in [('__VIRTUAL_POINT__', 'Float3 virtual_point ='),
+                          ('__PREVIOUS_POINT__', 'previous_virtual_point = virtual_point +')]:
+        i = prefix.index(start)
+        program = program.replace(marker, prefix[i:prefix.index(';', i)+1])
     result = HEADER.with_name('restir_gi_candidate.h').read_text(encoding='utf-8-sig')
     program = program.replace('__CANDIDATE_STORAGE__', _struct(result, 'ReSTIRGICandidate'))
     program = program.replace('__CANDIDATE_RESULT__', _struct(result, 'CandidateTraceResult'))

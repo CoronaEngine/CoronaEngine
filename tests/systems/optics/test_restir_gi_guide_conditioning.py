@@ -218,7 +218,7 @@ int main(){
             auto terminal=planes.read(address);
             condition_native_reblur_guide(planes,headers,guide,terminal.direction_vertex.xyz(),
                 uint(terminal.direction_vertex.w),headers.read(i)[plane],
-                Uint2{x,y},Uint2{width,height},plane);
+                Uint2{x,y},Uint2{width,height},plane,false);
             guides.write(address,guide);
         }
     '''
@@ -413,8 +413,11 @@ template<class T>struct CheckedBuffer {
                         const auto relax=load_pt_reblur_guide(planes,headers,motion_y,Uint2{1u,1u},
                             Uint2{width,height},plane,material,&sparse);
                         require(sparse==(expected==.12f),"RELAX must filter only a truncated ideal suffix");
-                        require(relax.normal_roughness.w==expected && planes.reads==1u,
-                                "RELAX should reuse the terminal without REBLUR divergence reads");
+                        // One ray is (1,0,7) against (0,0,1). The other three coincide.
+                        require(std::abs(relax.normal_roughness.w-(expected+.2507627f))<.00001f && planes.reads==5u,
+                                "RELAX lost terminal divergence or the ideal suffix footprint");
+                        require(relax.identity.w==0xc0000003u && relax.identity.z==19u,
+                                "RELAX divergence overwrote motion or branch identity");
                         require(node.direction_vertex.w==roughness,"suffix filtering changed the terminal");
                     }
                 }

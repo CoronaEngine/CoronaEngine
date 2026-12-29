@@ -10,7 +10,7 @@ inline void condition_native_reblur_guide(const Planes &planes, const Headers &h
                                           reblur::GuideVar &guide, const Float3 &terminal_direction,
                                           const Uint &vertex_depth, const Uint &branch,
                                           const Uint2 &pixel, const Uint2 &resolution,
-                                          const Uint &plane) noexcept {
+                                          const Uint &plane, bool relax) noexcept {
     $if((guide.identity.w & 1u) != 0u && guide.position.w > 0.f && branch != PrefixInvalid) {
         Float mix = 0.f;
         $if(vertex_depth > 1u) {
@@ -29,8 +29,14 @@ inline void condition_native_reblur_guide(const Planes &planes, const Headers &h
             }
             mix = saturate((divergence - .00002f) * 25.f);
         };
-        Uint encoded = cast<uint>(mix * 255.f + .5f);
-        guide.identity.w = (guide.identity.w & ~0xff00u) | (encoded << 8u);
+        if (relax) {
+            // Divergent terminal rays make the glossy signal less coherent.
+            // RELAX packs branch identity in the bits REBLUR uses for the mix.
+            guide.normal_roughness.w = saturate(guide.normal_roughness.w + mix);
+        } else {
+            Uint encoded = cast<uint>(mix * 255.f + .5f);
+            guide.identity.w = (guide.identity.w & ~0xff00u) | (encoded << 8u);
+        }
     };
 }
 
@@ -71,11 +77,8 @@ template<typename Planes, typename Headers, typename MotionY, typename MaterialI
                 guide.normal_roughness.w = .12f;
                 if (sparse_suffix) *sparse_suffix = true;
             };
-            // RELAX uses suffix classification instead of REBLUR's neighbor divergence.
-            if (!sparse_suffix) {
-                condition_native_reblur_guide(planes, headers, guide, Float3{terminal.direction_vertex.xyz()},
-                    pt_prefix_depth(terminal), branch, pixel, resolution, plane);
-            }
+            condition_native_reblur_guide(planes, headers, guide, Float3{terminal.direction_vertex.xyz()},
+                pt_prefix_depth(terminal), branch, pixel, resolution, plane, sparse_suffix != nullptr);
         };
     };
     return guide;
