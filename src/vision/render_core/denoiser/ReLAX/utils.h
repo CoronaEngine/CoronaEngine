@@ -6,6 +6,13 @@
 namespace vision::relax {
 using namespace ocarina;
 
+inline Float4 catrom_weights(const Float &f) {
+    return make_float4(f * (f * (-.5f * f + 1.f) - .5f),
+                       f * f * (1.5f * f - 2.5f) + 1.f,
+                       f * (f * (-1.5f * f + 2.f) + .5f),
+                       f * f * (.5f * f - .5f));
+}
+
 // Two words store RGBA16F. The scalar storage intrinsics use native
 // binary16 conversions and keep interpolation and moments in FP32.
 inline Uint2 encode_fp16(const Float4 &v) {

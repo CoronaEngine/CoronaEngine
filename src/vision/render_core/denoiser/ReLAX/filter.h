@@ -100,7 +100,7 @@ class Filter {
     std::array<GpuBuffer<float4>, 2> diffuse_, specular_;
     GpuBuffer<float4> prepass_diffuse_, prepass_specular_;
     Shader<void(FilterParam)> pack_, reconstruct_, prepass_;
-    Shader<void(FilterParam)> temporal_, temporal_linear_, temporal_compact_, temporal_moving_, temporal_secondary_;
+    Shader<void(FilterParam)> temporal_, temporal_linear_, temporal_compact_, temporal_moving_;
     Shader<void(FilterParam)> fix_, compact_fix_, clamp_, compact_clamp_, firefly_;
     Shader<void(FilterParam)> atrous_first_, atrous_, atrous_last_, compact_first_, compact_atrous_, compact_last_;
     void compile_modulation(Device &device);

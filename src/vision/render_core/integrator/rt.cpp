@@ -59,8 +59,8 @@ namespace {
         std::getenv("VISION_EVAL_GI_STORAGE_DEBUG");
 }
 
-// The shared ReSTIR lobes already have spatial reuse. Match the RTXPT
-// ReLAX history and rejection settings without a second wide prepass.
+// Spatial reuse already filters the shared ReSTIR lobes. Preserve infrequent
+// specular samples in history and reject isolated glass peaks after composition.
 [[nodiscard]] IntegratorDesc restir_denoiser_defaults(IntegratorDesc desc) {
     auto &filter = desc.denoiser_desc;
     if (filter.sub_type == "ReLAX" && desc.value("direct")["open"].as_bool(true) &&
@@ -68,17 +68,18 @@ namespace {
         auto params = filter.parameter_set();
         params.set_value_if_null("diffuse_prepass", 0.f);
         params.set_value_if_null("specular_prepass", 0.f);
-        params.set_value_if_null("anti_firefly", true);
-        params.set_value_if_null("depth_threshold", .004f);
+        params.set_value_if_null("depth_threshold", .0017f);
         params.set_value_if_null("specular_lobe_slack", .2f);
-        params.set_value_if_null("diffuse_history", 25.f);
-        params.set_value_if_null("specular_history", 40.f);
-        params.set_value_if_null("diffuse_fast_history", 3.f);
-        params.set_value_if_null("specular_fast_history", 5.f);
-        params.set_value_if_null("antilag_acceleration", .95f);
-        params.set_value_if_null("antilag_spatial_sigma", .5f);
-        params.set_value_if_null("antilag_temporal_sigma", .25f);
-        params.set_value_if_null("antilag_reset", .95f);
+        params.set_value_if_null("diffuse_history", 72.f);
+        params.set_value_if_null("specular_history", 64.f);
+        params.set_value_if_null("diffuse_fast_history", 8.f);
+        params.set_value_if_null("specular_fast_history", 8.f);
+        params.set_value_if_null("diffuse_phi", 1.2f);
+        params.set_value_if_null("specular_phi", 1.65f);
+        params.set_value_if_null("color_box_sigma", 4.f);
+        params.set_value_if_null("antilag_acceleration", .12f);
+        params.set_value_if_null("antilag_spatial_sigma", 3.f);
+        params.set_value_if_null("antilag_reset", .12f);
         filter.set_parameter(params);
     }
     return desc;

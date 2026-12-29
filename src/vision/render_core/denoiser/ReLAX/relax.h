@@ -51,7 +51,7 @@ class ReLAX : public Denoiser {
     DataWrap settings_override_;
     bool enabled_{};
     bool compiled_{};
-    uint frame_{InvalidUI32};
+    uint frame_{InvalidUI32}, resolved_frame_{InvalidUI32};
     float fov_{};
     uint64_t camera_revision_{}, projection_revision_{};
     float4x4 current_raster_{make_float4x4(1.f)}, previous_raster_{make_float4x4(1.f)};
@@ -59,7 +59,7 @@ class ReLAX : public Denoiser {
     Shader<void(struct GuideParam)> prepare_guides_;
     Shader<void(struct PrefixParam)> prepare_prefix_;
     Shader<void(struct PublishParam)> publish_;
-    Shader<void(Buffer<float4>, Buffer<uint2>, Buffer<float4>)> resolve_transmission_;
+    Shader<void(Buffer<float4>, Buffer<float4>, uint, uint, float)> resolve_edges_;
 public:
     ReLAX() = default;
     explicit ReLAX(const DenoiserDesc &desc);

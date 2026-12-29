@@ -253,19 +253,35 @@ void ReLAX::compile() noexcept {
         $if(thread_idx().x == 0u && thread_idx().y == 0u) {
             p.output.write(5u * n + occupancy_index(dispatch_idx().xy(), dispatch_dim().x), make_float4(cast<float>(count)));
         };
+        // Later planes overwrite the packed factors. Save the primary
+        // displacement and both depths for reprojecting the sum of the planes.
+        Bool transmitter = p.plane == 0u && (packed_header.x & restir_gi::PrefixTransmissionBit) != 0u;
+        $if(p.compact != 0u && p.plane == 0u) {
+            Float z = guide.position.w;
+            Float dz = f16tof32(guide.identity.w >> 16u);
+            // Positive view depth leaves its sign free until ResolveEdges.
+            Float tagged_z = select(transmitter, -z, z);
+            p.output.write(6u * n + i, make_float4(guide.diffuse_factor.w, guide.specular_factor.w, tagged_z, z + dz));
+        };
         $if(!valid) {
             // Zero depth skips filtering. Remember occupied misses (sky) for composition.
             Float4 miss = make_float4(cast<float>(present), 0.f, 0.f, 0.f);
             $if(p.compact != 0u) {
                 p.spatial.write(i, make_uint2(cast<uint>(present), 0u));
-                p.geometry.write(2u * n + i, make_float4(0.f));
             } $else { p.output.write(i, miss); };
             $return();
+        };
+        // Nudge the composite toward the transmitted receiver by at most a
+        // third of a pixel. Keep the front depths for silhouette rejection.
+        $if(p.plane == 1u && p.compact != 0u && restir_gi::prefix_has_transmission(branch)) {
+            Float4 front = p.output.read(6u * n + i);
+            Float2 residual = make_float2(guide.diffuse_factor.w, guide.specular_factor.w) - front.xy();
+            front.xy() += residual * (.33f / max(length(residual), 1.f));
+            p.output.write(6u * n + i, front);
         };
         // A split primary and an ideal interface at the depth limit both have
         // sparsely sampled residuals. Regular receivers keep their own bandwidth.
         Bool split = p.plane == 0u && branches.y < restir_gi::PrefixQueued && branches.z < restir_gi::PrefixQueued;
-        Bool transmitter = p.plane == 0u && (packed_header.x & restir_gi::PrefixTransmissionBit) != 0u;
         $if(transmitter || restir_gi::prefix_has_transmission(branch)) { guide.identity.w |= Transmission; };
         $if(split) { guide.identity.w |= SplitResidual; };
         $if(sparse_suffix) { guide.identity.w |= TruncatedSuffix; };
@@ -336,44 +352,118 @@ void ReLAX::compile() noexcept {
         p.indirect.write(i, make_RadType4(p.specular.read(i).xyz(), 1.f));
     };
     publish_ = device().compile(publish, "RELAX-PublishPT");
-    // Neighboring pixels may split the same first interface into different
-    // planes. Resolve residual outliers only after summing those planes.
-    Kernel resolve = [](BufferVar<float4> color, BufferVar<uint2> headers, BufferVar<float4> output) {
+    // A thin feature may move between stable planes. Reproject their sum
+    // with the front surface and bound it to the current local color range.
+    Kernel resolve = [](BufferVar<float4> guide, BufferVar<float4> output, Uint frame, Uint valid, Float travel) {
         ocarina::configure_block(16u, 8u);
         Uint i = dispatch_id();
-        Float3 c = color.read(i).xyz();
-        $if((headers.read(i).x & restir_gi::PrefixTransmissionBit) != 0u) {
-            Int2 pixel = make_int2(dispatch_idx().xy());
-            Uint2 size = dispatch_dim().xy();
-            Float3 sum = make_float3(0.f);
-            Float mass = 0.f, low = 1e10f, high = 0.f;
-            Uint support = 0u;
-            for (int y = -1; y <= 1; ++y) for (int x = -1; x <= 1; ++x) {
-                if (!x && !y) continue;
-                Uint tap = pixel_index(pixel + make_int2(x, y), size);
-                $if((headers.read(tap).x & restir_gi::PrefixTransmissionBit) != 0u) {
-                    Float3 v = color.read(tap).xyz();
-                    Float l = luminance(v);
-                    support += 1u;
-                    low = min(low, l); high = max(high, l);
-                    Float w = (x && y ? .5f : 1.f) / (.2f + l);
-                    sum += w * v;
-                    mass += w;
-                };
+        Uint2 size = dispatch_dim().xy();
+        Uint n = size.x * size.y;
+        Int2 pixel = make_int2(dispatch_idx().xy());
+        // In compact mode columns 1 and 2 are free across all three planes.
+        Uint current = (1u + (frame & 1u)) * n;
+        Uint previous = 3u * n - current;
+        Float4 motion = guide.read(6u * n + i);
+        Bool transmission = motion.z < 0.f;
+        motion.z = abs(motion.z);
+        Float3 c = guide.read(i).xyz();
+        Float2 pos = make_float2(pixel) - motion.xy();
+        Int2 base = make_int2(floor(pos));
+        $if(valid != 0u && motion.z > 0.f && inside(base, size) && inside(base + 1, size)) {
+            Float2 f = pos - make_float2(base);
+            // Opposite taps predict the center along each possible edge.
+            // A line needs just one supporting direction, not a majority.
+            Float3 lo = make_float3(1e10f), hi = make_float3(0.f);
+            Float3 lower = lo, upper = hi;
+            Float variation = 0.f;
+            Float2 gradient = make_float2(0.f);
+            for (int axis = 0; axis < 4; ++axis) {
+                Int2 offset = axis == 0 ? make_int2(1, 0) : make_int2(axis - 2, 1);
+                Float3 a = guide.read(pixel_index(pixel - offset, size)).xyz();
+                Float3 b = guide.read(pixel_index(pixel + offset, size)).xyz();
+                lo = min(lo, min(a, b));
+                hi = max(hi, max(a, b));
+                // Inverse-luminance weighting limits the reach of HDR glints.
+                Float wa = .25f + luminance(a), wb = .25f + luminance(b);
+                variation += abs(wa - wb);
+                gradient += make_float2(offset) * (wb - wa);
+                Float3 estimate = (a * wb + b * wa) / (wa + wb);
+                lower = min(lower, estimate);
+                upper = max(upper, estimate);
             }
-            Float l = luminance(c);
-            Float contrast = max(high, l) - min(low, l);
-            $if(support >= 4u && contrast > .02f) {
-                // Normalize in compressed luminance to bound the influence
-                // of a single bright sample. Keep flat glass unchanged.
-                Float center = 2.f / (.2f + l);
-                Float3 filtered = (sum + center * c) / (mass + center);
-                c = lerp(smooth01((contrast - .02f) / (.05f + min(low, l))), c, filtered);
+            // At a one-pixel break in a slanted line, two offset pairs
+            // disagree but their signed gradients largely cancel. Interpolate
+            // there and retain contrast along a coherent edge.
+            Float range = luminance(hi - lo);
+            Float net = abs(gradient.x) + abs(gradient.y);
+            Float gap = saturate((min(variation, 2.f * range) - net) / (range + .001f));
+            Float3 supported = clamp(c, lower, upper);
+            // A refracted line can be narrower than an opposite pair. Preserve
+            // the center within the neighbors' range and sharpen only where
+            // their gradients agree. Isolated hot pixels remain bounded.
+            Float detail = select(transmission, .5f * (1.f - gap), 0.f);
+            supported = lerp(detail, supported, clamp(c, lo, hi));
+            Float coherence = saturate(net / (range + .001f) - 1.f);
+            // Compensate for detail lost at fractional sample positions.
+            Float phase = saturate(4.f * dot(f, 1.f - f));
+            Float strength = select(transmission, (.32f + .14f * phase) * coherence, .39f);
+            // Avoid amplifying small fluctuations on low-contrast surfaces.
+            Float contrast = luminance(upper - lower) / (.015f + .25f * luminance(lower));
+            Float gain = lerp(gap, strength * saturate(contrast), -.5f);
+            c = clamp(supported + gain * (2.f * supported - lower - upper), lo, hi);
+            Float3 history;
+            Float support = 0.f;
+            // At rest, use the exact texel and avoid twelve identical-phase taps.
+            Bool stationary = all(abs(motion.xy()) < 1.f / 512.f);
+            $if(stationary) {
+                Float4 v = guide.read(previous + i);
+                history = v.xyz();
+                support = cast<float>(abs(v.w - motion.w) <= .02f * motion.z);
+            } $else {
+                Float4 wx = catrom_weights(f.x), wy = catrom_weights(f.y);
+                // Restore contrast on aligned refracted edges without
+                // amplifying isolated highlights in the negative lobes.
+                Float outer = select(transmission, .75f + .875f * coherence, 1.25f);
+                Float3 sum = make_float3(0.f);
+                Float mass = 0.f;
+                for (int y = -1; y <= 2; ++y) for (int x = -1; x <= 2; ++x) {
+                    if ((x == -1 || x == 2) && (y == -1 || y == 2)) continue;
+                    Float4 v = guide.read(previous + pixel_index(base + make_int2(x, y), size));
+                    Float w = wx[x + 1] * wy[y + 1];
+                    if (x < 0 || x > 1 || y < 0 || y > 1) w *= outer;
+                    // Resample transmitted HDR in square-root space. A bright
+                    // glint otherwise pulls its dark edge along with the kernel.
+                    Float3 tap = select(transmission, sqrt(max(v.xyz(), make_float3(0.f))), v.xyz());
+                    sum += w * tap;
+                    mass += w;
+                    if (x >= 0 && x <= 1 && y >= 0 && y <= 1) {
+                        Float b = (x ? f.x : 1.f - f.x) * (y ? f.y : 1.f - f.y);
+                        support += b * cast<float>(abs(v.w - motion.w) <= .02f * motion.z);
+                    }
+                }
+                history = sum / mass;
+                // Negative lobes can undershoot black. Clamp before squaring
+                // so a negative excursion cannot turn into a second highlight.
+                Float3 root = max(history, make_float3(0.f));
+                history = select(transmission, root * root, history);
             };
+            // Test the central footprint as a whole. Discarding individual
+            // background taps would snap a subpixel silhouette to one surface.
+            // The front interface overestimates parallax for deeper receivers.
+            // Keep depth rejection at the silhouette and fade the bounded
+            // history more gradually behind a transmitting surface.
+            Float parallax = travel / motion.z;
+            // Accumulate stationary low-contrast regions longer, but let
+            // highlights and sharp silhouettes respond to the current frame.
+            Float feedback = select(stationary, lerp(saturate(contrast), .8f, .65f), .72f);
+            Float falloff = select(transmission, .025f, .25f);
+            Float weight = feedback * saturate(2.f * support) / (1.f + min(falloff * parallax, 1.f));
+            c = lerp(weight, c, clamp(history, lo, hi));
         };
+        guide.write(current + i, make_float4(c, motion.z));
         output.write(i, make_float4(c, 1.f));
     };
-    resolve_transmission_ = device().compile(resolve, "RELAX-ResolveTransmission");
+    resolve_edges_ = device().compile(resolve, "RELAX-ResolveEdges");
     filter_->compile(device());
     compiled_ = true;
     record_time("CompileCPU", 0u, 0u, compile_clock.elapse_ms());
@@ -401,7 +491,10 @@ CommandBatch ReLAX::dispatch(RealTimeDenoiseInput &input) noexcept {
     const auto &camera = scene().sensor();
     if (frame_ != input.frame_index || camera_revision_ != camera->external_camera_revision()) {
         if (frame_ == InvalidUI32 || frame_ + 1u != input.frame_index || fov_ != camera->fov_y() ||
-            projection_revision_ != camera->external_projection_revision()) filter_->reset();
+            projection_revision_ != camera->external_projection_revision()) {
+            filter_->reset();
+            resolved_frame_ = InvalidUI32;
+        }
         previous_raster_ = current_raster_; current_raster_ = camera->host_world_to_raster();
         previous_view_ = current_view_; current_view_ = inverse(camera->host_c2w());
         frame_ = input.frame_index; fov_ = camera->fov_y();
@@ -444,7 +537,8 @@ CommandBatch ReLAX::dispatch(RealTimeDenoiseInput &input) noexcept {
     FilterParam p;
     p.shared_planes = shared;
     p.compose = shared && input.allow_fused_composition;
-    const bool resolve = p.compose && filter_->pack_to_prepass() && filter_->settings.atrous_iterations == 2u && !filter_->settings.anti_firefly;
+    // Keep the explicit per-lobe AntiFirefly path unchanged.
+    const bool resolve = p.compose && filter_->pack_to_prepass() && !filter_->settings.anti_firefly;
     if (p.compose) {
         // Column zero is spare while compact guides use the geometry buffer.
         p.composite = resolve ? filter_->guide_storage().view(0u, size_t(input.resolution.x) * input.resolution.y).descriptor()
@@ -474,9 +568,14 @@ CommandBatch ReLAX::dispatch(RealTimeDenoiseInput &input) noexcept {
     p.unproject = unproject;
     ret << filter_->dispatch(p, input.layer_index, submit, true);
     if (resolve && input.composed_lobe_output) {
-        ret << resolve_transmission_(filter_->guide_storage(), input.prepared_reblur_headers,
-                                     frame_buffer().rt_buffer().view()).dispatch(input.resolution);
-        if (submit) { submit(ret, "ResolveTransmission"); ret.clear(); }
+        const bool valid = resolved_frame_ != InvalidUI32 && resolved_frame_ + 1u == input.frame_index;
+        const auto &a = input.camera_pos;
+        const auto &b = input.prev_camera_pos;
+        const float travel = std::hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]) / unproject;
+        ret << resolve_edges_(filter_->guide_storage(), frame_buffer().rt_buffer().view(),
+                              input.frame_index, uint(valid), travel).dispatch(input.resolution);
+        resolved_frame_ = input.frame_index;
+        if (submit) { submit(ret, "ResolveEdges"); ret.clear(); }
     }
     if (input.channel_kind == RealTimeDenoiseInput::ChannelKind::DiffuseSpecular) {
         PublishParam pp;

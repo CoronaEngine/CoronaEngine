@@ -97,17 +97,15 @@ CommandBatch Filter::dispatch(FilterParam p, uint layer, PassSubmit submit, bool
     // Temporal reads prepass_* and publishes slow and fast illumination
     // directly to the two scratch pairs for shared planes.
     bind(1u, 0u);
-    // Secondary receivers can slide rapidly behind a refractive interface.
-    // Use the wider history footprint there, while keeping the dense primary
-    // plane on the four-tap path.
+    // The fixed-eye shader also checks motion, depth and receiver identity per
+    // pixel. A moving secondary receiver still takes the full reprojection path.
     const bool moved = p.camera != p.prev_camera;
-    auto &primary = moved ? temporal_moving_ : temporal_compact_;
     if (p.compact && layer == 0u && !p.history_valid) {
         // First dispatch prepares the active pipeline. Prepare its counterpart
         // asynchronously so starting or stopping the camera won't stall submission.
         (moved ? temporal_compact_ : temporal_moving_).prewarm_compute();
     }
-    auto &temporal_pass = p.compact ? (layer ? temporal_secondary_ : primary)
+    auto &temporal_pass = p.compact ? (moved ? temporal_moving_ : temporal_compact_)
                                     : (p.shared_planes ? temporal_linear_ : temporal_);
     emit(temporal_pass(p).dispatch(size_), "TemporalAccumulation");
     bind(0u, 1u);

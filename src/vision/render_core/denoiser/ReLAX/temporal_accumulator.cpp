@@ -12,17 +12,12 @@ OC_STRUCT(vision::relax, Reprojected, diffuse, specular, diffuse_fast, specular_
 
 namespace vision::relax {
 namespace {
-Float4 catrom_weights(const Float &f) {
-    return make_float4(f * (f * (-.5f * f + 1.f) - .5f),
-                       f * f * (1.5f * f - 2.5f) + 1.f,
-                       f * (f * (-1.5f * f + 2.f) + .5f),
-                       f * f * (.5f * f - .5f));
-}
-
 Var<Reprojected> reproject(Var<FilterParam> &p, const Var<Guide> &center, const Float2 &position,
                           const Float &expected_z, const Float &threshold, bool virtual_motion, bool shared, bool compact,
-                          bool secondary = false) {
-    const bool bicubic = !shared || secondary;
+                          bool linear_fast = false) {
+    // Repeated bilinear reprojection erodes detail on a moving surface.
+    // Require the complete Catmull-Rom footprint before using negative weights.
+    const bool bicubic = !shared || (compact && !virtual_motion);
     Var<Reprojected> result;
     $if(p.history_valid != 0u) {
         Int2 base = make_int2(floor(position - .5f));
@@ -59,8 +54,8 @@ Var<Reprojected> reproject(Var<FilterParam> &p, const Var<Guide> &center, const 
                 geometry.normal_roughness = previous_normal_rgba(a.w);
                 geometry.identity = unpack_identity(a);
             } else geometry = prior.read(tap);
-            // Compact geometry is completely overwritten (including misses)
-            // by PrepareReSTIR. Sparse legacy writes use a frame stamp.
+            // PrepareReSTIR writes zero depth for empty compact receivers.
+            // Their identity and normal slots can still contain old data.
             Bool identity = (compact ? geometry.position.w > 0.f : geometry.identity.w == p.frame) &&
                             geometry.identity.x == center.identity.x &&
                             geometry.identity.y == center.identity.y && geometry.identity.z == center.identity.z;
@@ -71,11 +66,11 @@ Var<Reprojected> reproject(Var<FilterParam> &p, const Var<Guide> &center, const 
             }
             Bool valid = inside(pixel, p.size) && identity && distance <= threshold && dot(geometry.normal_roughness.xyz(), center.normal_roughness.xyz()) >= 0.f;
             Float b = (x == 0 ? 1.f - f.x : f.x) * (y == 0 ? 1.f - f.y : f.y);
+            const bool central = x >= 0 && x <= 1 && y >= 0 && y <= 1;
             if (compact) {
                 // Footprint validity includes zero-weight corners. Only fetch
                 // their radiance when they actually contribute to interpolation.
-                if (x >= 0 && x <= 1 && y >= 0 && y <= 1)
-                    result.bilinear_valid += cast<float>(valid);
+                if (central) result.bilinear_valid += cast<float>(valid);
                 if (bicubic) {
                     all_valid &= valid;
                     valid &= wx[x + 1] * wy[y + 1] != 0.f;
@@ -87,10 +82,10 @@ Var<Reprojected> reproject(Var<FilterParam> &p, const Var<Guide> &center, const 
                     auto packed = p.prev_history.soa_view_var<PackedHistory>();
                     if (!virtual_motion) {
                         history.diffuse = decode_fp16(packed.diffuse.read(tap));
-                        history.diffuse_fast = decode_fp16(packed.diffuse_fast.read(tap));
+                        if (!linear_fast || central) history.diffuse_fast = decode_fp16(packed.diffuse_fast.read(tap));
                     }
                     history.specular = decode_fp16(packed.specular.read(tap));
-                    history.specular_fast = decode_fp16(packed.specular_fast.read(tap));
+                    if (!linear_fast || central) history.specular_fast = decode_fp16(packed.specular_fast.read(tap));
                     if (compact) history.length_hit = decode_history_meta(p.prev_meta.read(tap)).xz();
                     else history.length_hit = packed.length_hit.read(tap);
                 } else {
@@ -99,10 +94,13 @@ Var<Reprojected> reproject(Var<FilterParam> &p, const Var<Guide> &center, const 
                 if (bicubic) {
                     Float w = wx[x + 1] * wy[y + 1];
                     cubic.diffuse += history.diffuse * w; cubic.specular += history.specular * w;
-                    cubic.diffuse_fast += history.diffuse_fast * w; cubic.specular_fast += history.specular_fast * w;
+                    if (!linear_fast) {
+                        cubic.diffuse_fast += history.diffuse_fast * w;
+                        cubic.specular_fast += history.specular_fast * w;
+                    }
                     cubic_sum += w;
                 }
-                if (x >= 0 && x <= 1 && y >= 0 && y <= 1) {
+                if (central) {
                     linear.diffuse += history.diffuse * b; linear.specular += history.specular * b;
                     linear.diffuse_fast += history.diffuse_fast * b; linear.specular_fast += history.specular_fast * b;
                     linear.normal_roughness += geometry.normal_roughness * b;
@@ -119,8 +117,13 @@ Var<Reprojected> reproject(Var<FilterParam> &p, const Var<Guide> &center, const 
             Float denominator = max(select(all_valid, cubic_sum, linear_sum), .0001f);
             result.diffuse = max(select(all_valid, cubic.diffuse, linear.diffuse) / denominator, make_float4(0.f));
             result.specular = max(select(all_valid, cubic.specular, linear.specular) / denominator, make_float4(0.f));
-            result.diffuse_fast = max(select(all_valid, cubic.diffuse_fast, linear.diffuse_fast) / denominator, make_float4(0.f));
-            result.specular_fast = max(select(all_valid, cubic.specular_fast, linear.specular_fast) / denominator, make_float4(0.f));
+            if (linear_fast) {
+                result.diffuse_fast = max(linear.diffuse_fast / linear_sum, make_float4(0.f));
+                result.specular_fast = max(linear.specular_fast / linear_sum, make_float4(0.f));
+            } else {
+                result.diffuse_fast = max(select(all_valid, cubic.diffuse_fast, linear.diffuse_fast) / denominator, make_float4(0.f));
+                result.specular_fast = max(select(all_valid, cubic.specular_fast, linear.specular_fast) / denominator, make_float4(0.f));
+            }
             result.normal_roughness = linear.normal_roughness / linear_sum;
             result.normal_roughness.xyz() = safe_normalize(result.normal_roughness.xyz());
             result.length = linear.length / linear_sum;
@@ -140,7 +143,7 @@ Float4 previous_normal(Var<FilterParam> &p, const Float2 &position, bool compact
             auto previous = p.prev_guide.soa_view_var<GeometryHistory>();
             Uint i = pixel_index(base + make_int2(x, y), p.size);
             Uint4 a = previous.identity.read(i);
-            if (compact) result += select(a.z != 0u, previous_normal_rgba(a.w) * w, make_float4(0.f));
+            if (compact) result += select(p.prev_spatial.read(i).y != 0u, previous_normal_rgba(a.w) * w, make_float4(0.f));
             else result += select(a.w == p.frame, previous.normal_roughness.read(i) * w, make_float4(0.f));
         }
     };
@@ -161,8 +164,8 @@ Float3 virtual_position_v2(const Var<Guide> &g, const Float &hit, const Float &c
 }
 }
 
-static Shader<void(FilterParam)> compile_temporal_pass(Device &device, bool shared, bool compact = false, bool secondary = false, bool fixed_eye = false) {
-    Kernel temporal = [shared, compact, secondary, fixed_eye](Var<FilterParam> p) {
+static Shader<void(FilterParam)> compile_temporal_pass(Device &device, bool shared, bool compact = false, bool fixed_eye = false) {
+    Kernel temporal = [shared, compact, fixed_eye](Var<FilterParam> p) {
         ocarina::configure_block(32u, 2u);
         Uint idx = dispatch_id(); Int2 pixel = make_int2(dispatch_idx().xy());
         skip_empty_group(p);
@@ -268,7 +271,11 @@ static Shader<void(FilterParam)> compile_temporal_pass(Device &device, bool shar
             Float pixel_size = p.unproject * g.position.w;
             Float slope = 1.f / lerp(saturate(parallax / 30.f), lerp(nov, .05f, 1.f), 1.f);
             Float threshold = saturate(p.disocclusion_threshold * slope) * pixel_size * cast<float>(min(p.size.x, p.size.y));
-            auto surface = reproject(p, g, previous_pixel, expected_z, max(threshold - 1e-6f, 0.f), false, shared, compact, secondary);
+            // Keep the full footprint for the displayed signal. On translation,
+            // the responsive estimate used for clamping only needs the four
+            // depth-validated central taps.
+            auto surface = reproject(p, g, previous_pixel, expected_z, max(threshold - 1e-6f, 0.f),
+                                     false, shared, compact, compact && !fixed_eye);
 
             Float3 averaged_normal = make_float3(0.f);
             Float min_hit = 1e10f;
@@ -296,6 +303,18 @@ static Shader<void(FilterParam)> compile_temporal_pass(Device &device, bool shar
             history_length = max(1.f, history_length * sqrt(footprint));
             history_length = min(history_length, 1.f + max(p.settings.diffuse_history, p.settings.specular_history));
             history_length = select(p.history_valid == 0u, 1.f, history_length);
+            if (compact) {
+                // A matching plane can still carry different radiance as the
+                // eye translates. Fade to a short history over one pixel of
+                // parallax. Do not trigger HistoryFix just because we moved.
+                Float responsive = max(p.settings.diffuse_fast_history, p.settings.specular_fast_history);
+                Float limit = max(p.settings.history_fix_frames + 2.f, .5f * responsive + 1.f);
+                // Give a nearby transmitted receiver up to one additional
+                // fast-history interval, fading it out as parallax grows.
+                limit = select((g.identity.w & Transmission) != 0u && g.identity.z != 1u,
+                               limit + responsive * saturate(1.f - parallax / 5.f), limit);
+                history_length = min(history_length, lerp(saturate(1.f - parallax), limit, history_length));
+            }
 
             Float4 noisy_d = compact ? decode_fp16(p.noisy_d.read(idx)) : p.prepass_diffuse.read(idx);
             Float4 noisy_s = compact ? decode_fp16(p.noisy_s.read(idx)) : p.prepass_specular.read(idx);
@@ -392,6 +411,24 @@ static Shader<void(FilterParam)> compile_temporal_pass(Device &device, bool shar
                     limit_peak(noisy_s, surface.specular);
                 };
             }
+            if (compact) {
+                // A new caustic path should not dominate the first two moments
+                // after reprojection. Leave established bright paths headroom.
+                $if((g.identity.w & Transmission) != 0u) {
+                    Bool truncated = (g.identity.w & TruncatedSuffix) != 0u;
+                    auto limit_peak = [&](Float4 &sample, const Float4 &history) {
+                        // At the last ideal interface the remaining path is a
+                        // sparse PT sample. Limit impulses over a dark history,
+                        // leaving the original range for persistent highlights.
+                        Float mean = luminance(history.xyz());
+                        Float cap = select(truncated, min(12.f, 2.f + 128.f * mean), 12.f);
+                        Float bound = max(cap, 2.f * mean);
+                        sample.xyz() *= bound / max(bound, luminance(sample.xyz()));
+                    };
+                    limit_peak(noisy_d, surface.diffuse);
+                    limit_peak(noisy_s, surface.specular);
+                };
+            }
             Float ld = luminance(noisy_d.xyz()), ls = luminance(noisy_s.xyz());
             Float alpha_d = max(1.f / (1.f + p.settings.diffuse_history), 1.f / history_length);
             Float alpha_df = max(1.f / (1.f + p.settings.diffuse_fast_history), 1.f / history_length);
@@ -405,6 +442,9 @@ static Shader<void(FilterParam)> compile_temporal_pass(Device &device, bool shar
             Float curvature = 0.f, amount = 0.f, confidence_v = 0.f, hit_confidence = 0.f;
             Float lobe_angle = max(atan(legacy_lobe_tan(modified_roughness, .75f)), 1.5f / 255.f);
             Bool use_virtual = dominant.w > 0.f;
+            // The prefix already unfolded the transmitted path. A second
+            // reflection-only projection tracks a different receiver.
+            if (compact) use_virtual &= (g.identity.w & Transmission) == 0u;
             $if(use_virtual) {
                 // Curvature along camera-translation parallax; tangent-plane intersections
                 // avoid turning depth discontinuities into curvature.
@@ -557,8 +597,7 @@ static Shader<void(FilterParam)> compile_temporal_pass(Device &device, bool shar
 void Filter::compile_temporal(Device &device) {
     temporal_ = compile_temporal_pass(device, false);
     temporal_linear_ = compile_temporal_pass(device, true);
-    temporal_compact_ = compile_temporal_pass(device, true, true, false, true);
+    temporal_compact_ = compile_temporal_pass(device, true, true, true);
     temporal_moving_ = compile_temporal_pass(device, true, true);
-    temporal_secondary_ = compile_temporal_pass(device, true, true, true);
 }
 }
