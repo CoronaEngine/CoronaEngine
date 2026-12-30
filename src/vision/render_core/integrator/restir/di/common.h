@@ -8,6 +8,7 @@
 #include "base/illumination/lightsampler.h"
 #include "base/integral/restir_shadow.h"
 #include "../gi/restir_gi.h"
+#include "../screen_field.h"
 #include "math/warp.h"
 #include <cmath>
 #include <stdexcept>
@@ -128,12 +129,12 @@ struct Context {
     Bool has_history;
     uint light_count;
     uint environment_index;
-    const GpuBuffer<uint4> &surfaces0;
-    const GpuBuffer<uint2> &surface_normals;
+    const restir::ScreenField<uint4> &surfaces0;
+    const restir::ScreenField<uint2> &surface_normals;
     const ReSTIRGI *shared_gi;
-    const GpuBuffer<uint4> &previous_hits;
-    const GpuBuffer<uint4> &previous_views;
-    GpuBuffer<Reservoir> &reservoirs;
+    const restir::ScreenField<uint4> &previous_hits;
+    const restir::ScreenField<uint4> &previous_views;
+    restir::ScreenField<Reservoir> &reservoirs;
     const GpuBuffer<float2> &neighbors;
     const GpuBuffer<uint4> &light_primitives;
     const GpuBuffer<LightTriangleGeometry> &light_geometry;

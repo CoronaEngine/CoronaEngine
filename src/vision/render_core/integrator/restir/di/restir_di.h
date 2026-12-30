@@ -36,12 +36,12 @@ class ReSTIRDI final : private Toolkit {
     ReSTIRGI *shared_gi_{};
     bool publish_gi_proposal_{};
     bool lobe_signals_{};
-    GpuBuffer<float4> denoiser_diffuse_, denoiser_specular_, denoiser_bypass_;
-    // Non-owning typed descriptors captured by the compiled shaders.
-    GpuBuffer<uint4> surfaces0_;
-    GpuBuffer<uint2> surface_normals_;
-    GpuBuffer<uint4> previous_hits_, previous_views_;
-    GpuBuffer<restir_di::Reservoir> reservoirs_;
+    restir::ScreenField<float4> denoiser_diffuse_, denoiser_specular_, denoiser_bypass_;
+    // Position history may straddle the shared DI/GI reservoir region.
+    restir::ScreenField<uint4> surfaces0_;
+    restir::ScreenField<uint2> surface_normals_;
+    restir::ScreenField<uint4> previous_hits_, previous_views_;
+    restir::ScreenField<restir_di::Reservoir> reservoirs_;
     GpuBuffer<uint2> ris_;
     GpuBuffer<float4> ris_points_;
     GpuBuffer<float2> neighbors_;
@@ -147,10 +147,10 @@ class ReSTIRDI final : private Toolkit {
     }
 
     void bind_screen_buffers(const DISettings &settings) {
-        const auto bind = [&]<typename T>(GpuBuffer<T> &view, const char *name, uint block_size, uint slices) {
+        const auto bind = [&]<typename T>(restir::ScreenField<T> &view, const char *name, uint block_size, uint slices) {
             const auto storage = frame_buffer_->prepare_screen_storage(
                 name, make_uint2(block_size), size_t(block_size) * block_size * slices * sizeof(T));
-            view = GpuBuffer<T>{storage.template view_as<T>()};
+            view = Field2D<T>::from_buffer(extent_, storage.template view_as<T>());
         };
         if (shared_gi_ && shared_gi_->di_region_size()) {
             const size_t pixels = size_t(extent_.x) * extent_.y;
@@ -158,15 +158,18 @@ class ReSTIRDI final : private Toolkit {
             const size_t positions = shared_gi_->di_position_count();
             // The two position arrays surround the original contiguous DI
             // reservoir slices. Omit any trailing alignment from the view.
-            surfaces0_ = storage.view(0u, storage.size() - positions + pixels);
-            reservoirs_ = storage.view(positions, storage.size() - 2u * positions).view_as<restir_di::Reservoir>();
+            surfaces0_ = Field2D<uint4>::from_buffer(extent_, storage.view(0u, storage.size() - positions + pixels));
+            reservoirs_ = Field2D<restir_di::Reservoir>::from_buffer(extent_,
+                storage.view(positions, storage.size() - 2u * positions).view_as<restir_di::Reservoir>());
         } else if (!std::getenv("VISION_EVAL_DEBUG_DIR")) {
             // A denoiser switch must not leave standalone buffers in the
             // persistent screen-storage map when shared GI resumes.
             const size_t pixels = size_t(extent_.x) * extent_.y;
             const size_t tiled = restir_di::reservoir_slice_size(extent_);
-            surfaces0_ = device().create_buffer<uint4>(2u * pixels, "ReSTIR DI surface position and depth");
-            reservoirs_ = device().create_buffer<restir_di::Reservoir>(restir_di::reservoir_slice_count * tiled, "ReSTIR DI packed reservoir");
+            surfaces0_ = device().create_field2d<uint4>(extent_, Storage::Buffer,
+                "ReSTIR DI surface position and depth", 2u * pixels);
+            reservoirs_ = device().create_field2d<restir_di::Reservoir>(extent_, Storage::Buffer,
+                "ReSTIR DI packed reservoir", restir_di::reservoir_slice_count * tiled);
         } else {
             // The debug readback expects both named screen buffers.
             bind(surfaces0_, "ReSTIR DI surface position and depth", 1u, 2u);

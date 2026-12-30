@@ -2,13 +2,14 @@
 
 #include "base/mgr/pipeline.h"
 #include "../radiance_storage.h"
+#include "../screen_field.h"
 
 namespace vision {
 
 class DIRadiance final : private Toolkit {
 private:
     SP<ScreenBuffer> radiance_{make_shared<ScreenBuffer>("DI radiance")};
-    mutable RegistrableBuffer<uint2> raw_radiance_{pipeline()->bindless_array()};
+    mutable restir::RegisteredField<uint2> raw_radiance_{pipeline()->bindless_array()};
     bool compact_{};
     bool prepared_{};
     bool retain_raw_{true};
@@ -16,7 +17,8 @@ private:
     void allocate_compact() {
         // Keep the captured bindless slot valid while this output is disabled.
         const uint count = retain_raw_ ? pipeline()->pixel_num() : 1u;
-        raw_radiance_.super() = device().create_buffer<uint2>(count, radiance_->name() + " rgb21");
+        raw_radiance_.super() = device().create_field2d<uint2>(retain_raw_ ? pipeline()->resolution() : make_uint2(1u),
+            Storage::Buffer, radiance_->name() + " rgb21");
         raw_radiance_.register_self();
         vector<uint2> zero(count, make_uint2(0u));
         raw_radiance_.upload_immediately(zero.data());
