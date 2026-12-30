@@ -53,6 +53,7 @@
 #include <ecs/components.h>
 #include <kernel/command/command_buffer.h>
 #include <kernel/command/thread_affinity.h>
+#include <kernel/execution/task_completion.h>
 #include <core/shared_data_hub.h>
 
 #include <horizon/core/logging.h>
@@ -60,7 +61,6 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
-#include <condition_variable>
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
@@ -134,118 +134,7 @@ inline constexpr std::int64_t kDefaultFramePeriodUs = 8333;
     return std::max(two_frames_ms, kMinSlowWaitDiagnosticMs);
 }
 
-/// 一条结构请求的**结算槽**：等待方（任意线程）与拥有者（DAG 线程）共享。
-///
-/// 关键点：拥有者在**持有槽锁**的状态下创建实体。等待方放弃也需要先拿到槽锁，
-/// 因此不会出现"等待方已放弃、拥有者却刚创建出一个无人签收的实体"的孤儿。
-///
-/// 等待策略不在这里：见 `StructuralCommandChannel::await()` —— 它需要通道的
-/// 心跳与停机状态，才能区分"慢 tick"与"卡死"。
-class StructuralRequest {
-   public:
-    struct Result {
-        EntityId handle{0};  ///< 0 表示失败
-        std::string error;   ///< 失败原因（成功时为空）
-        [[nodiscard]] bool ok() const noexcept { return handle != 0; }
-    };
-
-    explicit StructuralRequest(std::uint64_t id) noexcept : id_(id) {}
-
-    [[nodiscard]] std::uint64_t id() const noexcept { return id_; }
-
-    /// 等待方（任意线程）：等一个切片。返回 true = 已结算（成功或失败）。
-    ///
-    /// 切片只是"多久回头看一眼心跳"，不是截止时间：谁来唤醒、为什么超时由
-    /// `await()` 决定。
-    bool wait_slice(std::chrono::milliseconds slice) {
-        std::unique_lock lock(mutex_);
-        return cv_.wait_for(lock, slice, [this] { return settled_; });
-    }
-
-    /// 已结算的结果副本（未结算时是默认构造的失败值）。
-    [[nodiscard]] Result result() const {
-        std::lock_guard lock(mutex_);
-        return result_;
-    }
-
-    /// 等待方放弃（边界卡死 / DAG 停机）：标记已放弃，拥有者之后取到它也会跳过 ——
-    /// 不会创建无人签收的实体。已结算时原样返回已结算的结果。
-    [[nodiscard]] Result abandon(std::string reason) {
-        {
-            std::lock_guard lock(mutex_);
-            if (settled_) {
-                return result_;
-            }
-            settled_ = true;
-            abandoned_ = true;
-            result_.handle = 0;
-            result_.error = std::move(reason);
-        }
-        cv_.notify_all();
-        return result();
-    }
-
-    /// 拥有者线程：持锁应用并结算。请求已被放弃 / 已结算时返回 false（跳过应用）。
-    template <typename Apply>
-    bool apply(Apply&& apply) {
-        std::unique_lock lock(mutex_);
-        if (settled_) {
-            // 已被等待方放弃（超时）或被停机结算：跳过，绝不创建无人签收的实体。
-            return false;
-        }
-        try {
-            result_.handle = apply();
-            if (result_.handle == 0) {
-                result_.error = "structural command returned an invalid handle";
-            }
-        } catch (const std::exception& error) {
-            result_.handle = 0;
-            result_.error = std::string{"exception while applying the structural command: "} +
-                            error.what();
-        } catch (...) {
-            result_.handle = 0;
-            result_.error = "unknown exception while applying the structural command";
-        }
-        settled_ = true;
-        lock.unlock();
-        cv_.notify_all();
-        return true;
-    }
-
-    /// 停机结算（任意线程）。返回本次是否真的结算了一个在途请求。
-    bool settle_failure(std::string reason) {
-        {
-            std::lock_guard lock(mutex_);
-            if (settled_) {
-                return false;
-            }
-            settled_ = true;
-            result_.handle = 0;
-            result_.error = std::move(reason);
-        }
-        cv_.notify_all();
-        return true;
-    }
-
-    /// 停机式失败结算并取回结果（调用方线程自己用，不计入"等待方放弃"）。
-    [[nodiscard]] Result settle_failure_result(std::string reason) {
-        settle_failure(std::move(reason));
-        return result();
-    }
-
-    [[nodiscard]] bool abandoned() const {
-        std::lock_guard lock(mutex_);
-        return abandoned_;
-    }
-
-   private:
-    std::uint64_t id_{0};
-    mutable std::mutex mutex_;
-    std::condition_variable cv_;
-    bool settled_{false};
-    bool abandoned_{false};
-    Result result_{};
-};
+using StructuralRequest = Kernel::TaskCompletion<EntityId>;
 
 // ============================================================================
 // 每类结构变更携带的初始组件值
@@ -315,6 +204,7 @@ struct ActorBundleHandles {
     EntityId acoustics{0};
     EntityId profile{0};
     EntityId actor{0};
+    bool follow_up_rejected{false};
 };
 
 /// `create_actor_bundle`: create an actor and all of its component entities in **one** tick
@@ -353,7 +243,8 @@ struct CreateActorBundlePayload {
     /// Optional follow-up, run by the owner thread **inside** the bundle apply (after the actor
     /// entity exists, before the request settles). A hook that enqueues scene membership lands
     /// in the same tick boundary: structural commands are applied just before scene commands.
-    std::function<void(EntityId)> after_create{};
+    /// Return false to reject the entire bundle and roll back its entities.
+    std::function<bool(EntityId)> after_create{};
 };
 
 /// `create_camera`
@@ -548,8 +439,10 @@ struct StructuralCommandKey {
 
         // Follow-up work (e.g. scene membership) must see the actor entity and land in this
         // tick boundary; the boundary applies structural commands before scene commands.
-        if (payload.after_create) {
-            payload.after_create(handles.actor);
+        if (payload.after_create && !payload.after_create(handles.actor)) {
+            rollback();
+            if (payload.handles) payload.handles->follow_up_rejected = true;
+            return 0;
         }
         // The caller can read the actor as soon as this request settles, before
         // the DAG publishes its first complete tick.
@@ -1005,7 +898,7 @@ class StructuralCommandChannel {
         for (auto& destroy : destroys) {
             try {
                 StructuralPayload payload{std::move(destroy.payload)};
-                apply_structural_payload(payload);
+                (void)apply_structural_payload(payload);
                 record_applied_destroy();
             } catch (const std::exception& error) {
                 CFW_LOG_ERROR("[Ecs/StructuralCommand] {} #{} failed: {}", destroy.what,
@@ -1112,8 +1005,9 @@ class StructuralCommandChannel {
     // ------------------------------------------------------------ 等待（存活判据）
 
     /// `await()` 的结算结果：结果本身 + 失败属于哪一类（决定计数与日志级别）。
+    template <typename T>
     struct WaitOutcome {
-        StructuralRequest::Result result;  ///< 结算槽里的结果
+        typename Kernel::TaskCompletion<T>::Result result;  ///< 结算槽里的结果
         bool abandoned{false};             ///< 等待方放弃（命令会被拥有者跳过）
         bool no_progress{false};           ///< 无进展预算耗尽（唯一的"真卡死"，计入 timeouts）
         bool unresponsive{false};          ///< 被闩锁立即拒绝（计入 unresponsive_rejections）
@@ -1134,7 +1028,8 @@ class StructuralCommandChannel {
     ///
     /// 无进展超时会打开 `DAG_UNRESPONSIVE` 闩锁：同一次卡死里后续的请求（以及装载
     /// 失败后的回滚销毁）不再各等一个预算，而是立即失败/立即返回。
-    [[nodiscard]] WaitOutcome await(StructuralRequest& request, std::string_view what) {
+    template <typename T>
+    [[nodiscard]] WaitOutcome<T> await(Kernel::TaskCompletion<T>& request, std::string_view what) {
         const auto budget = no_progress_budget();
         const auto diagnostic = slow_wait_diagnostic_threshold();
         const auto slice = std::min<std::chrono::milliseconds>(
@@ -1148,15 +1043,15 @@ class StructuralCommandChannel {
 
         // 已经判定不推进：请求早已入队，直接放弃，不再等第二个预算。
         if (unresponsive()) {
-            WaitOutcome outcome{};
-            outcome.result = request.abandon(std::string{kUnresponsiveReason});
-            outcome.abandoned = true;
-            outcome.unresponsive = true;
+            WaitOutcome<T> outcome{};
+            outcome.abandoned = request.abandon(std::string{kUnresponsiveReason});
+            outcome.result = request.take_result();
+            outcome.unresponsive = outcome.abandoned;
             return outcome;
         }
 
         for (;;) {
-            if (request.wait_slice(slice)) {
+            if (request.wait_for(slice)) {
                 const auto waited = std::chrono::duration_cast<std::chrono::milliseconds>(
                     Clock::now() - started);
                 if (waited >= diagnostic && !warned) {
@@ -1168,8 +1063,8 @@ class StructuralCommandChannel {
                         what, waited.count(), diagnostic.count(), boundaries_seen,
                         static_cast<unsigned long long>(observed));
                 }
-                WaitOutcome outcome{};
-                outcome.result = request.result();
+                WaitOutcome<T> outcome{};
+                outcome.result = request.take_result();
                 return outcome;
             }
 
@@ -1177,9 +1072,10 @@ class StructuralCommandChannel {
             if (stopped()) {
                 // 停机结算：**不是**无进展超时（不计 timeouts），也不是等待方放弃
                 // （命令已被 settle_failure 标记，拥有者不会应用它）。
-                WaitOutcome outcome{};
-                outcome.result = request.settle_failure_result(
+                WaitOutcome<T> outcome{};
+                request.settle_failure(
                     "the systems DAG stopped while the request was still pending");
+                outcome.result = request.take_result();
                 return outcome;
             }
 
@@ -1198,10 +1094,10 @@ class StructuralCommandChannel {
                     continue;  // 陈旧闩锁：边界刚完成，继续等而不是误拒一次
                 }
                 // 另一个等待方先一步把闩锁打开了：别在这里再耗一个预算。
-                WaitOutcome outcome{};
-                outcome.result = request.abandon(std::string{kUnresponsiveReason});
-                outcome.abandoned = true;
-                outcome.unresponsive = true;
+                WaitOutcome<T> outcome{};
+                outcome.abandoned = request.abandon(std::string{kUnresponsiveReason});
+                outcome.result = request.take_result();
+                outcome.unresponsive = outcome.abandoned;
                 return outcome;
             }
 
@@ -1224,10 +1120,10 @@ class StructuralCommandChannel {
                     "[Ecs/StructuralCommand] {}: further structural requests fail immediately "
                     "until a tick boundary completes again",
                     reason);
-                WaitOutcome outcome{};
-                outcome.result = request.abandon(std::move(reason));
-                outcome.abandoned = true;
-                outcome.no_progress = true;
+                WaitOutcome<T> outcome{};
+                outcome.abandoned = request.abandon(std::move(reason));
+                outcome.result = request.take_result();
+                outcome.no_progress = outcome.abandoned;
                 return outcome;
             }
 
@@ -1437,7 +1333,11 @@ inline void on_dag_thread_stopping() {
     }
     channel.record_requested();
 
-    const StructuralCommandChannel::WaitOutcome outcome = channel.await(*request, what);
+    auto outcome = channel.await(*request, what);
+    if (outcome.result.value == EntityId{0}) {
+        outcome.result.value.reset();
+        outcome.result.error = "structural command returned an invalid handle";
+    }
     const StructuralRequest::Result& result = outcome.result;
     if (!result.ok()) {
         // 失败只在这里记一次，并且按**原因**分开计数：
@@ -1474,7 +1374,7 @@ inline void on_dag_thread_stopping() {
         return 0;
     }
     channel.record_applied();
-    return result.handle;
+    return *result.value;
 }
 
 // ---- 创建（返回有效句柄；0 = 失败，调用方按失败处理）----
@@ -1557,7 +1457,7 @@ inline void on_dag_thread_stopping() {
 
     if (channel.affinity().is_owner_thread() || !channel.owner_expected()) {
         channel.record_inline_applied();
-        apply_structural_payload(payload);
+        (void)apply_structural_payload(payload);
         return true;
     }
 

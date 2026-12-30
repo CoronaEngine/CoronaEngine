@@ -677,14 +677,14 @@ Result<Actor> Scene::create_actor(const ActorDesc& desc) {
     // Scene membership must land in the same tick boundary as the entity creation. The hook
     // runs inside the bundle apply, which the boundary executes just before scene commands.
     bundle.after_create = [scene_handle](Corona::EntityId actor) {
-        Corona::push_scene_command(scene_handle, Corona::SceneCommandKind::AddActor, actor);
+        return Corona::push_scene_command(scene_handle, Corona::SceneCommandKind::AddActor, actor);
     };
 
     const auto handles = Corona::Ecs::request_create_actor_bundle(std::move(bundle));
     if (handles.actor == 0) {
         SceneGuard lock(impl_->mutex);
         if (reuse_uid != 0) release_model_reference(*impl_, reuse_uid);
-        return Status::Internal;
+        return handles.follow_up_rejected ? Status::NotReady : Status::Internal;
     }
     record->model_resource_handle = handles.model_resource;
     record->transform_handle = handles.transform;
@@ -752,8 +752,10 @@ Status Scene::destroy_actor(Actor actor) {
     auto* record = live_record(*impl_, actor.id_);
     if (record == nullptr) return Status::StaleHandle;
 
-    Corona::push_scene_command(impl_->scene_handle, Corona::SceneCommandKind::DestroyActor,
-                               record->actor_handle);
+    if (!Corona::push_scene_command(impl_->scene_handle, Corona::SceneCommandKind::DestroyActor,
+                                    record->actor_handle)) {
+        return Status::NotReady;
+    }
     impl_->by_guid.erase(record->guid);
 
     if (record->model_uid != 0) release_model_reference(*impl_, record->model_uid);
@@ -797,8 +799,10 @@ Status Scene::set_enabled(bool enabled) {
     if (!impl_) return Status::ShuttingDown;
     SceneGuard lock(impl_->mutex);
     if (!impl_->alive) return Status::ShuttingDown;
-    Corona::push_scene_command(impl_->scene_handle, Corona::SceneCommandKind::SetEnabled, 0,
-                               enabled);
+    if (!Corona::push_scene_command(impl_->scene_handle, Corona::SceneCommandKind::SetEnabled, 0,
+                                    enabled)) {
+        return Status::NotReady;
+    }
     impl_->enabled = enabled;
     ++impl_->revision;
     return Status::Ok;
@@ -814,8 +818,10 @@ Status Scene::set_simulation_enabled(bool enabled) {
     if (!impl_) return Status::ShuttingDown;
     SceneGuard lock(impl_->mutex);
     if (!impl_->alive) return Status::ShuttingDown;
-    Corona::push_scene_command(impl_->scene_handle,
-                               Corona::SceneCommandKind::SetSimulationEnabled, 0, enabled);
+    if (!Corona::push_scene_command(impl_->scene_handle,
+                                    Corona::SceneCommandKind::SetSimulationEnabled, 0, enabled)) {
+        return Status::NotReady;
+    }
     impl_->simulation_enabled = enabled;
     ++impl_->revision;
     return Status::Ok;
@@ -834,8 +840,10 @@ Status Scene::set_active_camera(Camera camera) {
     if (!camera.scene_) return Status::InvalidArgument;
     const auto* record = live_camera_record(*impl_, camera.id_);
     if (record == nullptr || record->handle == 0) return Status::StaleHandle;
-    Corona::push_scene_command(impl_->scene_handle, Corona::SceneCommandKind::SetActiveCamera,
-                               record->handle);
+    if (!Corona::push_scene_command(impl_->scene_handle, Corona::SceneCommandKind::SetActiveCamera,
+                                    record->handle)) {
+        return Status::NotReady;
+    }
     impl_->active_camera = record->handle;
     changed(*impl_, "CameraChanged", {}, "active");
     return Status::Ok;

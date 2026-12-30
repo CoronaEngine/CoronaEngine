@@ -12,6 +12,10 @@
 
 #include <kernel/command/command_buffer.h>
 
+#include <kernel/execution/task_completion.h>
+
+#include <memory>
+#include <stdexcept>
 #include <cstdio>
 #include <cstdint>
 #include <thread>
@@ -271,10 +275,61 @@ void test_multithreaded_producers_latest_wins() {
     CHECK(stats.dropped == 0);
 }
 
+void test_fifo_batch() {
+    Corona::Kernel::CommandBuffer<std::unique_ptr<int>> queue(2);
+    CHECK(queue.push(std::make_unique<int>(1)));
+    std::unique_ptr<int> batch[]{std::make_unique<int>(2), std::make_unique<int>(3)};
+    CHECK(!queue.push_batch(batch));
+    CHECK(batch[0] && batch[1]);
+    CHECK(queue.stats().dropped == 2 && queue.size() == 1);
+    CHECK(*queue.drain().front() == 1);
+    CHECK(queue.push_batch(batch));
+    CHECK(!batch[0] && !batch[1]);
+    auto all = queue.drain();
+    CHECK(all.size() == 2 && *all[0] == 2 && *all[1] == 3);
+    CHECK(queue.stats().pushed == 3 && queue.stats().drained == 3);
+}
+
+void test_task_completion() {
+    using namespace std::chrono_literals;
+    using Corona::Kernel::TaskCompletion;
+    TaskCompletion<std::unique_ptr<int>> task(1);
+    CHECK(!task.wait_for(0ms));
+    std::thread owner([&] { task.apply([] { return std::make_unique<int>(42); }); });
+    CHECK(task.wait_for(5s));
+    owner.join();
+    CHECK(!task.abandon("late"));
+    auto result = task.take_result();
+    CHECK(result.ok() && **result.value == 42);
+
+    TaskCompletion<int> cancelled(2);
+    CHECK(cancelled.abandon("timeout"));
+    CHECK(!cancelled.settle_failure("stop"));
+    bool ran = false;
+    CHECK(!cancelled.apply([&] { ran = true; return 3; }));
+    CHECK(!ran && cancelled.abandoned());
+    CHECK(cancelled.take_result().error == "timeout");
+
+    TaskCompletion<int> stopped(3);
+    CHECK(stopped.settle_failure("stop"));
+    CHECK(!stopped.abandoned() && !stopped.apply([] { return 4; }));
+    CHECK(stopped.take_result().error == "stop");
+
+    TaskCompletion<int> failed(4);
+    CHECK(failed.apply([]() -> int { throw std::runtime_error("failed"); }));
+    CHECK(failed.take_result().error == "failed");
+
+    TaskCompletion<int> zero(5);
+    CHECK(zero.apply([] { return 0; }));
+    CHECK(zero.take_result().value == 0);
+}
+
 }  // namespace
 
 int main() {
     std::printf("== CommandBuffer tests ==\n");
+    test_fifo_batch();
+    test_task_completion();
     test_fifo_preserves_order();
     test_fifo_rejects_when_full();
     test_latest_wins_coalesces_per_key();

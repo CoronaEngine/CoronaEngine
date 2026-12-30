@@ -171,7 +171,8 @@ Status Scene::set_environment(const EnvironmentDesc& environment, const std::str
     }
 
     // Creating the environment entity waits for a DAG boundary: never hold the scene lock for it.
-    if (environment_handle == 0) {
+    const bool creating = environment_handle == 0;
+    if (creating) {
         Corona::Ecs::CreateEnvironmentPayload payload{};
         payload.environment.sun_position = ktm::fvec3{1.0f, 1.0f, 1.0f};
         environment_handle = Corona::Ecs::request_create_environment(std::move(payload));
@@ -179,11 +180,17 @@ Status Scene::set_environment(const EnvironmentDesc& environment, const std::str
     }
 
     SceneGuard lock(impl_->mutex);
-    if (!impl_->alive) return Status::ShuttingDown;
+    if (!impl_->alive) {
+        if (creating) (void)Corona::Ecs::request_destroy_entity(environment_handle, "orphan_environment");
+        return Status::ShuttingDown;
+    }
     if (impl_->environment_handle == 0) {
+        if (!Corona::push_scene_command(impl_->scene_handle, Corona::SceneCommandKind::SetEnvironment,
+                                        environment_handle)) {
+            (void)Corona::Ecs::request_destroy_entity(environment_handle, "rejected_environment");
+            return Status::NotReady;
+        }
         impl_->environment_handle = environment_handle;
-        Corona::push_scene_command(impl_->scene_handle, Corona::SceneCommandKind::SetEnvironment,
-                                   environment_handle);
     } else if (impl_->environment_handle != environment_handle) {
         // Another thread created the scene's environment first; drop the loser instead of
         // leaving an orphan.
@@ -257,37 +264,18 @@ Result<SoundId> Scene::play_sound(const SoundDesc& sound) {
     record->acoustics_handle = acoustics_handle;
     record->alive = true;
 
-    std::uint64_t sound_bits = 0;
-    {
-        SceneGuard lock(impl_->mutex);
-        if (!impl_->alive) return Status::ShuttingDown;
-        const std::uint64_t index = impl_->sounds.size() + 1;
-        const std::uint32_t generation = record->generation;
-        sound_bits = make_handle(static_cast<std::uint32_t>(index), generation);
-        impl_->sounds.push_back(std::move(record));
-        ++impl_->revision;
+    SceneGuard lock(impl_->mutex);
+    if (!impl_->alive) return Status::ShuttingDown;
+    if (acoustics_handle != 0 && !live_actor(*impl_, sound.source)) return Status::NotFound;
+    const auto index = static_cast<std::uint32_t>(impl_->sounds.size() + 1);
+    const auto sound_bits = make_handle(index, record->generation);
+    impl_->sounds.push_back(std::move(record));
+    if (!Corona::AcousticsCommandChannel::instance().submit(
+            Corona::AcousticsPlayCommand{resource_id, sound.loop, acoustics_handle, volume, sound_bits})) {
+        impl_->sounds.pop_back();
+        return Status::NotReady;
     }
-
-    // Spatial: seed the actor's audio device before the play command is processed. The acoustics update
-    // runs before playback requests in the same tick, so the first frame already has the right
-    // resource/volume.
-    if (acoustics_handle != 0) {
-        Corona::AcousticsUpdateCommand command{};
-        command.acoustics_handle = acoustics_handle;
-        command.fields = Corona::AcousticsField::Volume | Corona::AcousticsField::ResourceId |
-                         Corona::AcousticsField::AudioEnabled;
-        command.volume = volume;
-        command.resource_id = resource_id;
-        command.audio_enabled = true;
-        Corona::AcousticsCommandChannel::instance().commands().push(command);
-    }
-
-    // Queue after the record exists: a scene that died in between must not start a playback
-    // nothing tracks. `sound_bits` is also the playback id used by stop.
-    // acoustics_handle 0 is the non-spatial path: the sound has no position in the scene.
-    Corona::AcousticsCommandChannel::instance().plays().push(
-        Corona::AcousticsPlayCommand{resource_id, sound.loop, acoustics_handle, volume, sound_bits});
-
+    ++impl_->revision;
     return SoundId{sound_bits};
 }
 
@@ -298,15 +286,9 @@ Status Scene::stop_sound(SoundId sound) {
     auto* record = live_sound(*impl_, sound);
     if (record == nullptr) return Status::NotFound;
 
-    Corona::AcousticsCommandChannel::instance().stops().push(
-        Corona::AcousticsStopCommand{record->resource_id, record->acoustics_handle, sound.bits});
-    if (record->acoustics_handle != 0) {
-        // Release the actor's audio device; a later play on the same actor re-seeds it.
-        Corona::AcousticsUpdateCommand command{};
-        command.acoustics_handle = record->acoustics_handle;
-        command.fields = Corona::AcousticsField::ResourceId;
-        command.resource_id = 0;
-        Corona::AcousticsCommandChannel::instance().commands().push(command);
+    if (!Corona::AcousticsCommandChannel::instance().submit(
+            Corona::AcousticsStopCommand{record->resource_id, record->acoustics_handle, sound.bits})) {
+        return Status::NotReady;
     }
     record->alive = false;
     ++record->generation;

@@ -6,7 +6,7 @@
 /// 设计要点（见 docs/dag-command-vs-event.md 第 2.1 节）：
 /// - 连续量用 LatestWins：按 key 合并，只保留最新一条（相机拖拽、滑条）。
 /// - 离散量用 Fifo：按序全量投递，队列满时拒绝并计数（创建、销毁、显隐）。
-/// - 出队顺序由单调 sequence 决定，与生产者线程的调度顺序无关 —— 因此可复现。
+/// - Fifo 按持锁入队顺序出队，LatestWins 按每个 key 最后一次更新的 sequence 出队。
 /// - peek() 给"读己之写"提供待提交视图，替代过去散落在各处的 requested_* 镜像 map。
 ///
 /// 线程模型：内部一把 std::mutex。push()/peek()/size() 可在任意线程调用，
@@ -26,9 +26,9 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
-#include <deque>
 #include <mutex>
 #include <optional>
+#include <span>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -81,12 +81,10 @@ class CommandBuffer {
      *         （必要时挤掉最旧的 key，计入 Stats::dropped）
      */
     bool push(Command command) {
-        const std::uintptr_t key = KeyOf::get(command);
-        std::lock_guard<std::mutex> lock(mutex_);
-
-        Entry entry{next_sequence_++, std::move(command)};
-
         if constexpr (Policy == CoalescePolicy::LatestWins) {
+            const std::uintptr_t key = KeyOf::get(command);
+            std::lock_guard lock(mutex_);
+            Entry entry{next_sequence_++, std::move(command)};
             auto it = latest_.find(key);
             if (it != latest_.end()) {
                 // Partial property commands can preserve unrelated fields while
@@ -111,14 +109,24 @@ class CommandBuffer {
             ++stats_.pushed;
             return true;
         } else {
-            if (fifo_.size() >= capacity_) {
-                ++stats_.dropped;
-                return false;
-            }
-            fifo_.push_back(std::move(entry));
-            ++stats_.pushed;
-            return true;
+            return push_batch(std::span<Command>(&command, 1));
         }
+    }
+
+    // One lock per FIFO batch. A capacity rejection leaves every input intact.
+    [[nodiscard]] bool push_batch(std::span<Command> commands)
+        requires(Policy == CoalescePolicy::Fifo)
+    {
+        std::lock_guard lock(mutex_);
+        if (commands.size() > capacity_ - fifo_.size()) {
+            stats_.dropped += commands.size();
+            return false;
+        }
+        for (auto& command : commands) {
+            fifo_.push_back(std::move(command));
+            ++stats_.pushed;
+        }
+        return true;
     }
 
     // ---------------------------------------------------------------- 消费者
@@ -151,8 +159,8 @@ class CommandBuffer {
             }
         } else {
             out.reserve(fifo_.size());
-            for (auto& entry : fifo_) {
-                out.push_back(std::move(entry.command));
+            for (auto& command : fifo_) {
+                out.push_back(std::move(command));
             }
             fifo_.clear();
         }
@@ -178,9 +186,9 @@ class CommandBuffer {
             }
             return std::nullopt;
         } else {
-            for (const auto& entry : fifo_) {
-                if (KeyOf::get(entry.command) == key) {
-                    return entry.command;
+            for (const auto& command : fifo_) {
+                if (KeyOf::get(command) == key) {
+                    return command;
                 }
             }
             return std::nullopt;
@@ -195,8 +203,8 @@ class CommandBuffer {
         } else {
             const auto before = fifo_.size();
             fifo_.erase(std::remove_if(fifo_.begin(), fifo_.end(),
-                                       [key](const Entry& entry) {
-                                           return KeyOf::get(entry.command) == key;
+                                       [key](const Command& command) {
+                                           return KeyOf::get(command) == key;
                                        }),
                         fifo_.end());
             return fifo_.size() != before;
@@ -252,7 +260,7 @@ class CommandBuffer {
     mutable std::mutex mutex_;
     std::size_t capacity_;
     std::uint64_t next_sequence_{0};
-    std::deque<Entry> fifo_;                                         ///< Fifo 专用
+    std::vector<Command> fifo_;                                      ///< Fifo 整批取出后复用容量
     std::unordered_map<std::uintptr_t, Entry> latest_;               ///< LatestWins 专用
     mutable std::vector<Entry> scratch_;                             ///< drain 复用，避免每 tick 分配
     Stats stats_{};

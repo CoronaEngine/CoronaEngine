@@ -38,13 +38,13 @@ using Corona::Ecs::World;
 void settle() { (void)Corona::apply_pending_scene_commands(); }
 
 Corona::EntityId add_actor(Corona::EntityId scene, Corona::EntityId actor) {
-    Corona::push_scene_command(scene, Corona::SceneCommandKind::AddActor, actor);
+    CHECK(Corona::push_scene_command(scene, Corona::SceneCommandKind::AddActor, actor));
     settle();
     return actor;
 }
 
 Corona::EntityId add_camera(Corona::EntityId scene, Corona::EntityId camera) {
-    Corona::push_scene_command(scene, Corona::SceneCommandKind::AddCamera, camera);
+    CHECK(Corona::push_scene_command(scene, Corona::SceneCommandKind::AddCamera, camera));
     settle();
     return camera;
 }
@@ -148,7 +148,7 @@ int main() {
     CHECK(cache_matches_relation(scene_handle));
 
     // ---- remove keeps the entity, only drops membership --------------------------
-    Corona::push_scene_command(scene_handle, SceneCommandKind::RemoveActor, actor_a);
+    CHECK(Corona::push_scene_command(scene_handle, SceneCommandKind::RemoveActor, actor_a));
     settle();
     CHECK((scene->actor_handles == std::vector<EntityId>{actor_b}));
     CHECK(member_of(actor_a) == nullptr);
@@ -165,12 +165,12 @@ int main() {
     CHECK(member_of(actor_a)->scene == ActorWorld::instance().find(other_scene));
 
     // ---- clear: actors only, camera survives -------------------------------------
-    Corona::push_scene_command(other_scene, SceneCommandKind::ClearActors, 0);
+    CHECK(Corona::push_scene_command(other_scene, SceneCommandKind::ClearActors, 0));
     settle();
     CHECK(other->actor_handles.empty());
     add_camera(other_scene, camera);
     CHECK((other->camera_handles == std::vector<EntityId>{camera}));
-    Corona::push_scene_command(other_scene, SceneCommandKind::ClearCameras, 0);
+    CHECK(Corona::push_scene_command(other_scene, SceneCommandKind::ClearCameras, 0));
     settle();
     CHECK(other->camera_handles.empty());
     CHECK(other->active_camera_handle == 0);
@@ -188,8 +188,15 @@ int main() {
     bundle.transform.scale.z = 2.0f;
     bundle.transform.affine_basis[1][0] = 0.5f;
     bundle.after_create = [scene_handle](Corona::EntityId actor) {
-        Corona::push_scene_command(scene_handle, Corona::SceneCommandKind::AddActor, actor);
+        return Corona::push_scene_command(scene_handle, Corona::SceneCommandKind::AddActor, actor);
     };
+    auto& queue = Corona::SceneCommandChannel::instance().commands();
+    std::vector<Corona::SceneCommand> filler(queue.capacity() - queue.size());
+    CHECK(queue.push_batch(filler));
+    const auto rejected = Corona::Ecs::request_create_actor_bundle(bundle);
+    CHECK(rejected.actor == 0 && rejected.follow_up_rejected);
+    CHECK(transform_count() == baseline);
+    queue.clear();
     const auto created = Corona::Ecs::request_create_actor_bundle(std::move(bundle));
     CHECK(created.actor != 0);
     const auto initial = SharedDataHub::instance().transform_view(created.transform);
@@ -219,7 +226,7 @@ int main() {
     };
     check_pose();
     add_actor(scene_handle, created.actor);
-    Corona::push_scene_command(scene_handle, SceneCommandKind::RemoveActor, created.actor);
+    CHECK(Corona::push_scene_command(scene_handle, SceneCommandKind::RemoveActor, created.actor));
     settle();
     check_pose();
     add_actor(other_scene, created.actor);
@@ -228,24 +235,24 @@ int main() {
     check_pose();
 
     // ---- destroy commands retire the relation entities (device lifetime is separate) -----
-    Corona::push_scene_command(scene_handle, SceneCommandKind::DestroyActor, actor_b);
+    CHECK(Corona::push_scene_command(scene_handle, SceneCommandKind::DestroyActor, actor_b));
     settle();
     CHECK((scene->actor_handles == std::vector<Corona::EntityId>{created.actor}));
     CHECK(ActorWorld::instance().find(actor_b) == Corona::Ecs::kNullEntity);
     CHECK(cache_matches_relation(scene_handle));
 
-    Corona::push_scene_command(other_scene, SceneCommandKind::DestroyCamera, camera);
+    CHECK(Corona::push_scene_command(other_scene, SceneCommandKind::DestroyCamera, camera));
     settle();
     CHECK(ActorWorld::instance().find(camera) == Corona::Ecs::kNullEntity);
 
-    Corona::push_scene_command(other_scene, SceneCommandKind::DestroyScene, 0);
+    CHECK(Corona::push_scene_command(other_scene, SceneCommandKind::DestroyScene, 0));
     settle();
     CHECK(ActorWorld::instance().find(other_scene) == Corona::Ecs::kNullEntity);
     CHECK(other->actor_handles.empty());
     CHECK(other->camera_handles.empty());
 
     // ---- cleanup ------------------------------------------------------------------
-    Corona::push_scene_command(scene_handle, SceneCommandKind::ClearActors, 0);
+    CHECK(Corona::push_scene_command(scene_handle, SceneCommandKind::ClearActors, 0));
     settle();
     Ecs::ActorWorld::instance().destroy_actor(ActorWorld::instance().find(actor_b));
     Ecs::ActorWorld::instance().destroy_actor(ActorWorld::instance().find(actor_a));

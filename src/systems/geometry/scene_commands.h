@@ -85,17 +85,17 @@ class SceneCommandChannel {
 };
 
 /// 入队一条场景命令（任意线程）。
-inline void push_scene_command(EntityId scene_handle, SceneCommandKind kind,
+[[nodiscard]] inline bool push_scene_command(EntityId scene_handle, SceneCommandKind kind,
                                std::uintptr_t target = 0, bool flag = true) {
     if (scene_handle == 0) {
-        return;
+        return false;
     }
     SceneCommand command{};
     command.scene_handle = scene_handle;
     command.kind = kind;
     command.target = target;
     command.flag = flag;
-    SceneCommandChannel::instance().commands().push(command);
+    return SceneCommandChannel::instance().commands().push(command);
 }
 
 /// 按权威关系重建 SceneDevice 的成员缓存。

@@ -266,7 +266,7 @@ void test_remote_state_is_applied_by_the_owner_thread_and_never_echoed() {
     bundle.create_mechanics = true;
     bundle.transform.position = ktm::fvec3{1.0f, 2.0f, 3.0f};
     bundle.after_create = [scene](Corona::EntityId actor) {
-        Corona::push_scene_command(scene, Corona::SceneCommandKind::AddActor, actor);
+        return Corona::push_scene_command(scene, Corona::SceneCommandKind::AddActor, actor);
     };
     const auto fixture = Corona::Ecs::request_create_actor_bundle(std::move(bundle));
     (void)Corona::apply_pending_scene_commands();
@@ -446,7 +446,7 @@ void test_remote_state_is_applied_by_the_owner_thread_and_never_echoed() {
                 "the rejected remote write is counted");
 
     sync.shutdown();
-    Corona::push_scene_command(scene, Corona::SceneCommandKind::DestroyScene);
+    expect_true(Corona::push_scene_command(scene, Corona::SceneCommandKind::DestroyScene), "queue scene destruction");
     (void)Corona::apply_pending_scene_commands();
     for (auto handle : {scene, environment, fixture.actor, fixture.profile, optics,
                         fixture.acoustics, fixture.mechanics, fixture.geometry, transform,

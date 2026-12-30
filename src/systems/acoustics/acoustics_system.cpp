@@ -177,13 +177,7 @@ void AcousticsSystem::process_stop_request(std::uint64_t resource_id, EntityId a
 namespace {
 
 /// 应用入站声学参数命令（P3）：单写者入口，tick 开头一次。
-void apply_pending_acoustics_updates() {
-    auto& channel = Corona::AcousticsCommandChannel::instance();
-    auto commands = channel.commands().drain();
-    if (commands.empty()) {
-        return;
-    }
-
+void apply_pending_acoustics_updates(const std::vector<Corona::AcousticsUpdateCommand>& commands) {
     for (const auto& command : commands) {
         auto* device = Corona::Ecs::try_get<Corona::AcousticsDevice>(command.acoustics_handle);
         if (!device) {
@@ -205,24 +199,22 @@ void apply_pending_acoustics_updates() {
 
 void AcousticsSystem::update() {
     // 即使没有音频设备也要落地参数并发布快照；播放/停止请求直接丢弃，避免队列无界增长。
-    apply_pending_acoustics_updates();
+    auto pending = Corona::AcousticsCommandChannel::instance().drain();
+    apply_pending_acoustics_updates(pending.updates);
     Corona::publish_acoustics_snapshot();
-
-    auto& channel = Corona::AcousticsCommandChannel::instance();
-    auto plays = channel.plays().drain();
-    auto stops = channel.stops().drain();
 
     if (!engine_ready_) {
         return;
     }
 
-    // --- 消费播放/停止命令（FIFO，按入队顺序） ---
-    for (const auto& cmd : plays) {
-        process_play_request(cmd.resource_id, cmd.loop, cmd.volume, cmd.acoustics_handle,
-                             cmd.playback_id);
-    }
-    for (const auto& cmd : stops) {
-        process_stop_request(cmd.resource_id, cmd.acoustics_handle, cmd.playback_id);
+    for (const auto& command : pending.playback) {
+        if (const auto* play = std::get_if<Corona::AcousticsPlayCommand>(&command)) {
+            process_play_request(play->resource_id, play->loop, play->volume,
+                                 play->acoustics_handle, play->playback_id);
+        } else {
+            const auto& stop = std::get<Corona::AcousticsStopCommand>(command);
+            process_stop_request(stop.resource_id, stop.acoustics_handle, stop.playback_id);
+        }
     }
 
     // --- 空间音频：更新 listener（活动相机）与各空间声音位置 ---

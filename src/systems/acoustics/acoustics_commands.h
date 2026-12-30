@@ -8,16 +8,15 @@
 #include <kernel/command/command_buffer.h>
 #include <kernel/core/runtime_context.h>
 #include <kernel/command/snapshot_channel.h>
-#include <kernel/core/runtime_context.h>
 #include <core/shared_data_hub.h>
-#include <kernel/core/runtime_context.h>
 #include <ecs/access.h>
-#include <kernel/core/runtime_context.h>
 
 #include <algorithm>
 #include <cstdint>
+#include <mutex>
 #include <optional>
 #include <utility>
+#include <variant>
 #include <vector>
 
 namespace Corona {
@@ -66,10 +65,6 @@ struct AcousticsPlayCommand {
     EntityId acoustics_handle{0};  ///< 非 0 为空间音频，0 为全局播放
     float volume{1.0f};
     std::uint64_t playback_id{0};  ///< 调用方分配的播放标识，停止时精确匹配
-
-    static std::uintptr_t get(const AcousticsPlayCommand& command) noexcept {
-        return static_cast<std::uintptr_t>(command.playback_id);
-    }
 };
 
 /// 请求停止一条音频（离散命令，按 playback_id 优先匹配）。
@@ -77,10 +72,6 @@ struct AcousticsStopCommand {
     std::uint64_t resource_id{0};
     EntityId acoustics_handle{0};  ///< 非 0 时按声学组件停止空间播放
     std::uint64_t playback_id{0};  ///< 非 0 时优先按播放标识停止
-
-    static std::uintptr_t get(const AcousticsStopCommand& command) noexcept {
-        return static_cast<std::uintptr_t>(command.playback_id);
-    }
 };
 
 struct AcousticsSnapshotRow {
@@ -99,10 +90,8 @@ class AcousticsCommandChannel {
    public:
     using Buffer = Kernel::CommandBuffer<AcousticsUpdateCommand, AcousticsUpdateKey,
                                          Kernel::CoalescePolicy::LatestWins>;
-    using PlayBuffer = Kernel::CommandBuffer<AcousticsPlayCommand, AcousticsPlayCommand,
-                                             Kernel::CoalescePolicy::Fifo>;
-    using StopBuffer = Kernel::CommandBuffer<AcousticsStopCommand, AcousticsStopCommand,
-                                             Kernel::CoalescePolicy::Fifo>;
+    using Playback = std::variant<AcousticsPlayCommand, AcousticsStopCommand>;
+    using PlaybackBuffer = Kernel::CommandBuffer<Playback>;
 
     static AcousticsCommandChannel& instance() {
         if (auto* owned = RuntimeContext::find<AcousticsCommandChannel>()) return *owned;
@@ -111,14 +100,44 @@ class AcousticsCommandChannel {
     }
 
     [[nodiscard]] Buffer& commands() { return commands_; }
-    [[nodiscard]] PlayBuffer& plays() { return plays_; }
-    [[nodiscard]] StopBuffer& stops() { return stops_; }
+    // Keep the device patch and playback in the same consumer tick. A full
+    // playback queue must leave the pending device view untouched.
+    [[nodiscard]] bool submit(Playback playback) {
+        std::lock_guard lock(playback_mutex_);
+        if (!playback_.push(playback)) return false;
+        AcousticsUpdateCommand patch{};
+        if (const auto* play = std::get_if<AcousticsPlayCommand>(&playback)) {
+            patch.acoustics_handle = play->acoustics_handle;
+            patch.fields = AcousticsField::Volume | AcousticsField::ResourceId |
+                           AcousticsField::AudioEnabled;
+            patch.volume = play->volume;
+            patch.resource_id = play->resource_id;
+            patch.audio_enabled = true;
+        } else {
+            patch.acoustics_handle = std::get<AcousticsStopCommand>(playback).acoustics_handle;
+            patch.fields = AcousticsField::ResourceId;
+            patch.resource_id = 0;
+        }
+        if (patch.acoustics_handle != 0) commands_.push(patch);
+        return true;
+    }
+
+    struct Pending {
+        std::vector<AcousticsUpdateCommand> updates;
+        std::vector<Playback> playback;
+    };
+
+    [[nodiscard]] Pending drain() {
+        std::lock_guard lock(playback_mutex_);
+        return {commands_.drain(), playback_.drain()};
+    }
+
     [[nodiscard]] Kernel::SnapshotChannel<AcousticsSnapshot>& snapshots() { return snapshots_; }
 
    private:
     Buffer commands_;
-    PlayBuffer plays_;
-    StopBuffer stops_;
+    std::mutex playback_mutex_;
+    PlaybackBuffer playback_;
     Kernel::SnapshotChannel<AcousticsSnapshot> snapshots_;
 };
 

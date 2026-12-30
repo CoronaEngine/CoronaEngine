@@ -343,23 +343,22 @@ Result<Scene> Engine::create_scene(const SceneDesc& desc) {
 Status Engine::destroy_scene(Scene scene) {
     if (impl_ == nullptr || !scene) return Status::InvalidArgument;
 
-    std::shared_ptr<Scene::Impl> state;
+    auto state = scene.impl_;
+    std::lock_guard<std::recursive_mutex> scene_lock(state->mutex);
+    const auto handle = state->scene_handle;
     {
         std::lock_guard<std::mutex> lock(impl_->scenes_mutex);
-        const auto found = std::find(impl_->scenes.begin(), impl_->scenes.end(), scene.impl_);
+        const auto found = std::find(impl_->scenes.begin(), impl_->scenes.end(), state);
         if (found == impl_->scenes.end()) return Status::NotFound;
-        state = *found;
+        // Keep the scene registered and retryable until membership teardown is queued.
+        if (handle != 0 && !Corona::push_scene_command(handle, Corona::SceneCommandKind::DestroyScene)) {
+            return Status::NotReady;
+        }
         impl_->scenes.erase(found);
     }
-
-    std::lock_guard<std::recursive_mutex> scene_lock(state->mutex);
     state->alive = false;
-    const auto handle = state->scene_handle;
     state->scene_handle = 0;
     if (handle != 0) {
-        // Retire the ActorWorld relation entities too. Structural destroy is applied before
-        // scene commands, so DestroyScene must not depend on the SceneDevice still existing.
-        Corona::push_scene_command(handle, Corona::SceneCommandKind::DestroyScene);
         (void)Corona::Ecs::request_destroy_entity(handle, "destroy_scene");
     }
     detail::release_scene_actors(*state);

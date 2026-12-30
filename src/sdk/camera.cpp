@@ -138,8 +138,11 @@ Result<Camera> Scene::create_camera(const CameraDesc& desc) {
             return Status::ShuttingDown;
         }
 
-        Corona::push_scene_command(impl_->scene_handle, Corona::SceneCommandKind::AddCamera,
-                                   record->handle);
+        if (!Corona::push_scene_command(impl_->scene_handle, Corona::SceneCommandKind::AddCamera,
+                                        record->handle)) {
+            hub.enqueue_camera_release({.camera_handle = record->handle});
+            return Status::NotReady;
+        }
 
         const std::uint64_t index = impl_->cameras.size() + 1;
         const std::uint32_t generation = record->generation;
@@ -163,8 +166,10 @@ Status Scene::destroy_camera(Camera camera) {
     auto* record = live_camera(*impl_, camera.id_);
     if (record == nullptr) return Status::StaleHandle;
 
-    Corona::push_scene_command(impl_->scene_handle, Corona::SceneCommandKind::DestroyCamera,
-                               record->handle);
+    if (!Corona::push_scene_command(impl_->scene_handle, Corona::SceneCommandKind::DestroyCamera,
+                                    record->handle)) {
+        return Status::NotReady;
+    }
     Corona::SharedDataHub::instance().enqueue_camera_release({.camera_handle = record->handle});
     const auto removed = record->handle;
     record->alive = false;

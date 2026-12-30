@@ -3,6 +3,7 @@
 #include <ecs/access.h>
 #include <ecs/components.h>
 #include <ecs/structural_commands.h>
+#include <kernel/execution/task_completion.h>
 #include <core/shared_data_hub.h>
 #include <systems/optics/optics_commands.h>
 
@@ -50,17 +51,7 @@ constexpr std::size_t kMaxQueuedRemoteWrites = 4096;
     return static_cast<Corona::EntityId>(entity_seq + 1);
 }
 
-/// 一次出站帧请求的结算槽 + 结果槽。
-///
-/// 结算本身复用结构命令的 `StructuralRequest`（存活判据、闩锁、停机结算都在那里），
-/// 因此 `request_sync_frame()` 的外部行为与 `request_create_*` 完全同一套规则。
-struct FrameExchange {
-    explicit FrameExchange(std::uint64_t id) : slot(id) {}
-
-    Corona::Ecs::StructuralRequest slot;
-    /// 拥有者线程在持槽锁期间写入；等待方只在槽结算之后读。
-    SyncFrame frame;
-};
+using FrameExchange = Corona::Kernel::TaskCompletion<SyncFrame>;
 
 struct FrameRequestCommand {
     std::shared_ptr<FrameExchange> exchange;
@@ -400,7 +391,7 @@ class SyncBoundaryChannel {
 
         // 存活判据（无墙钟预算、单个慢 tick 继续等、DAG 停机/无进展才失败）与结构命令
         // 共用同一实现：`await()` 只在 settling 时被唤醒，否则按心跳切片检查。
-        const auto outcome = owner.await(exchange->slot, what);
+        auto outcome = owner.await(*exchange, what);
         if (!outcome.result.ok()) {
             if (outcome.abandoned) {
                 record([](SyncBoundaryStats& stats) { ++stats.frames_abandoned; });
@@ -418,7 +409,7 @@ class SyncBoundaryChannel {
             }
             return std::nullopt;
         }
-        return std::move(exchange->frame);
+        return std::move(outcome.result.value);
     }
 
     /// 网络线程：提交一条入站远端状态（不阻塞；应用发生在下一个 tick 边界）。
@@ -528,12 +519,8 @@ class SyncBoundaryChannel {
             if (!command.exchange) {
                 continue;
             }
-            const bool applied = command.exchange->slot.apply([&command]() -> Corona::EntityId {
-                command.exchange->frame = build_frame(command.options);
-                // 同步帧没有实体句柄：非 0 是"帧已构建"的结算标记（构建抛异常时
-                // `StructuralRequest::apply()` 会以失败结算）。
-                return 1;
-            });
+            const bool applied = command.exchange->apply(
+                [&command] { return build_frame(command.options); });
             if (applied) {
                 record([](SyncBoundaryStats& stats) { ++stats.frames_built; });
             } else {

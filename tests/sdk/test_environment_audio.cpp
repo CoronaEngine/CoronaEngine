@@ -1,4 +1,9 @@
 #include <CoronaEngine.h>
+#include <ecs/structural_commands.h>
+#include <atomic>
+#include <chrono>
+#include <semaphore>
+#include <systems/acoustics/acoustics_commands.h>
 
 #include <cmath>
 #include <cstdint>
@@ -18,6 +23,15 @@ void check(bool condition, const char* what, int line) {
     }
 }
 #define CHECK(expr) check((expr), #expr, __LINE__)
+
+std::atomic<bool> pause_requested{false};
+std::binary_semaphore paused{0}, resume_owner{0};
+
+void pause_audio_consumer() {
+    if (!pause_requested.exchange(false)) return;
+    paused.release();
+    (void)resume_owner.try_acquire_for(std::chrono::seconds(10));
+}
 
 bool near(float a, float b) { return std::fabs(a - b) < 1e-4f; }
 
@@ -67,6 +81,27 @@ std::filesystem::path write_wav_fixture() {
 int main() {
     using namespace Corona::Sdk;
 
+    {
+        Corona::AcousticsCommandChannel channel;
+        using Play = Corona::AcousticsPlayCommand;
+        using Stop = Corona::AcousticsStopCommand;
+        CHECK(channel.submit(Play{10, false, 7, 1.0f, 1}));
+        CHECK(channel.submit(Stop{10, 7, 1}));
+        CHECK(channel.submit(Play{11, false, 7, 0.5f, 2}));
+        for (std::size_t i = 3; i < Corona::AcousticsCommandChannel::PlaybackBuffer::kDefaultCapacity; ++i) {
+            CHECK(channel.submit(Stop{}));
+        }
+        CHECK(!channel.submit(Stop{11, 7, 2}));
+        CHECK(!channel.submit(Play{12, false, 7, 0.1f, 3}));
+        const auto pending = channel.drain();
+        CHECK(pending.updates.size() == 1 && pending.updates[0].resource_id == 11);
+        CHECK(pending.playback.size() >= 3 &&
+              std::holds_alternative<Play>(pending.playback[0]) &&
+              std::holds_alternative<Stop>(pending.playback[1]) &&
+              std::holds_alternative<Play>(pending.playback[2]));
+        CHECK(channel.submit(Stop{11, 7, 2}));
+    }
+
     const Status engine_status = Engine::instance().initialize();
     CHECK(engine_status == Status::Ok);
     if (engine_status != Status::Ok) return 1;
@@ -114,6 +149,25 @@ int main() {
     engine.tick(0.0);
     engine.tick(0.0);
     CHECK(scene.sound_count() == 2);
+
+    // A rejected play must not mint an ID. A rejected stop must be retryable.
+    CHECK(Corona::Ecs::add_tick_boundary_task(pause_audio_consumer));
+    pause_requested = true;
+    const bool held = paused.try_acquire_for(std::chrono::seconds(5));
+    CHECK(held);
+    if (held) {
+        auto& channel = Corona::AcousticsCommandChannel::instance();
+        for (std::size_t i = 0; i < Corona::AcousticsCommandChannel::PlaybackBuffer::kDefaultCapacity; ++i) {
+            if (!channel.submit(Corona::AcousticsStopCommand{})) break;
+        }
+        const auto revision = scene.revision();
+        CHECK(scene.play_sound(tone).status() == Status::NotReady);
+        if (first) CHECK(scene.stop_sound(first.value()) == Status::NotReady);
+        CHECK(scene.sound_count() == 2 && scene.revision() == revision);
+    }
+    resume_owner.release();
+    engine.tick(0.0);
+    engine.tick(0.0);
 
     if (first && second) {
         CHECK(scene.stop_sound(first.value()) == Status::Ok);
