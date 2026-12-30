@@ -2,6 +2,7 @@
 
 #include <kernel/command/command_buffer.h>
 #include <kernel/command/snapshot_channel.h>
+#include <kernel/execution/state_query.h>
 
 #include <memory>
 #include <mutex>
@@ -21,7 +22,7 @@ template <typename Snapshot, typename Command, typename Key>
 class StateChannel {
    public:
     using Buffer = CommandBuffer<Command, Key, CoalescePolicy::LatestWins>;
-    using Row = typename decltype(Snapshot::rows)::value_type;
+    using Row = typename StateQuery<Snapshot>::Row;
 
     void push(Command command) { pending_.push(std::move(command)); }
     void clear_pending() { pending_.clear(); }
@@ -51,19 +52,19 @@ class StateChannel {
     }
 
     [[nodiscard]] std::optional<Row> row(EntityId handle) const {
-        return lookup(snapshots_.read(), handle);
+        return StateQuery<Snapshot>::lookup(snapshots_.read(), handle);
     }
 
     // Capture one coherent set of inputs. Producers only take the buffer lock.
     // Search the immutable snapshot and project fields outside both locks.
     [[nodiscard]] std::optional<Row> view(EntityId handle, Row initial = {}) const {
         if (!handle) return std::nullopt;
-        std::shared_ptr<const Snapshot> snapshot;
+        StateQuery<Snapshot> query;
         std::optional<Command> applying;
         std::optional<Command> pending;
         {
             std::shared_lock lock(transition_);
-            snapshot = snapshots_.read();
+            query.snapshot = snapshots_.read();
             for (const auto& patch : applying_) {
                 if (Key::get(patch) == handle) {
                     applying.emplace(patch);
@@ -72,28 +73,11 @@ class StateChannel {
             }
             pending = pending_.peek(handle);
         }
-        auto result = lookup(snapshot, handle);
-        if (!applying && !pending) return result;
-        if (!result) {
-            initial.handle = handle;
-            result.emplace(std::move(initial));
-        }
-        if (applying) Key::project(*result, *applying);
-        if (pending) Key::project(*result, *pending);
-        return result;
+        return std::move(query).resolve(handle, std::move(initial),
+            [](Row& row, const Command& patch) { Key::project(row, patch); }, applying, pending);
     }
 
    private:
-    static std::optional<Row> lookup(const std::shared_ptr<const Snapshot>& snapshot,
-                                     EntityId handle) {
-        if (snapshot && handle) {
-            for (const auto& row : snapshot->rows) {
-                if (row.handle == handle) return row;
-            }
-        }
-        return std::nullopt;
-    }
-
     mutable std::shared_mutex transition_;
     Buffer pending_;
     std::vector<Command> applying_;

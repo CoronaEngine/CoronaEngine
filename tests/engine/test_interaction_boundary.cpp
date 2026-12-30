@@ -132,12 +132,43 @@ void test_camera_pending_overlay() {
             }
         }
     }
+    CHECK(hub.camera_view(handle).position.x == 10.0f);
+    CHECK(hub.camera_view(handle).width == 1024);
+    CHECK(hub.camera_row(handle)->width == 800);
+    CHECK(hub.camera_row(handle)->fov == 45.0f);
+    // Another producer writes after both drains, before the first publication.
+    state.fields = Corona::CameraStateUpdateField::Projection;
+    state.near_plane = 0.25f;
+    state.far_plane = 500.0f;
+    move.position.x = 12.0f;
+    std::thread editor([&] {
+        hub.enqueue_camera_state_update(state);
+        hub.enqueue_camera_move(move);
+    });
+    editor.join();
+    const auto preview = hub.camera_view(handle);
+    CHECK(preview.position.x == 12.0f && preview.near_plane == 0.25f);
+    CHECK(preview.width == 1024 && preview.height == 768);
+    CHECK(hub.camera_row(handle)->width == 800);
     hub.publish_camera_snapshot();
 
-    CHECK(hub.camera_view(handle).position.x == 10.0f);
+    CHECK(hub.camera_view(handle).position.x == 12.0f);
+    CHECK(hub.camera_view(handle).far_plane == 500.0f);
     CHECK(hub.camera_row(handle)->position.x == 10.0f);
     CHECK(hub.camera_row(handle)->width == 1024);
 
+    CHECK(hub.drain_camera_state_updates().size() == 1);
+    CHECK(hub.drain_camera_moves().size() == 1);
+    CHECK(hub.camera_view(handle).near_plane == 0.25f);
+    CHECK(hub.camera_view(handle).position.x == 12.0f);
+    // Release also cancels any newer edits still queued for the same handle.
+    move.position.x = 15.0f;
+    hub.enqueue_camera_move(move);
+    hub.enqueue_camera_release({.camera_handle = handle});
+    CHECK(hub.drain_camera_moves().empty());
+    CHECK(hub.drain_camera_releases().size() == 1);
+    CHECK(hub.camera_view(handle).position.x == 10.0f);
+    CHECK(hub.camera_view(handle).far_plane == hub.camera_row(handle)->far_plane);
     hub.remove_camera_snapshot_row(handle);
     Corona::Ecs::destroy(handle);
 }
@@ -181,6 +212,24 @@ void test_camera_move_coalescing() {
 
     Corona::Ecs::destroy(other);
     Corona::Ecs::destroy(handle);
+}
+
+void test_large_camera_batch() {
+    SharedDataHub hub;
+    constexpr auto count = Corona::Kernel::CommandBuffer<Corona::CameraMoveCommand>::kDefaultCapacity + 1;
+    for (EntityId id = 1; id <= count; ++id) {
+        Corona::CameraMoveCommand move{};
+        move.camera_handle = id;
+        move.position.x = static_cast<float>(id);
+        hub.enqueue_camera_move(move);
+    }
+    CHECK(hub.drain_camera_moves().size() == count);
+    CHECK(hub.camera_view(1).position.x == 1.0f);
+    for (EntityId id = 1; id <= count; ++id) hub.enqueue_camera_release({.camera_handle = id});
+    const auto releases = hub.drain_camera_releases();
+    CHECK(releases.size() == count && releases.front().camera_handle == 1 &&
+          releases.back().camera_handle == count);
+    CHECK(hub.camera_view(1).position.x == 0.0f);
 }
 
 void test_transform_command_and_snapshot() {
@@ -755,6 +804,7 @@ int main() {
     test_camera_seed_and_committed_read();
     test_camera_pending_overlay();
     test_camera_move_coalescing();
+    test_large_camera_batch();
     test_transform_command_and_snapshot();
     test_large_transform_batch();
     test_environment_publication_handoff();

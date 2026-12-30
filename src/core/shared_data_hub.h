@@ -559,8 +559,6 @@ struct TransformSnapshot {
     std::uint64_t tick{0};
     std::vector<TransformSnapshotRow> rows;
     std::uint64_t applied_sequence{0};
-
-    [[nodiscard]] std::optional<TransformSnapshotRow> find(EntityId handle) const;
 };
 
 // ---------------------------------------------------------------------------
@@ -1013,14 +1011,13 @@ class SharedDataHub {
     /// 用一整份新快照替换当前快照（Optics，DAG 线程）
     /// 从相机槽位重建整份快照（Optics，DAG 线程；tick 内应用完命令之后调用）
     void publish_camera_snapshot();
-    /// 当前快照（任意线程，可为 nullptr）
-    /// 创建相机时从槽位播种一行（主线程，仅创建路径），避免首帧读到空快照
+    /// 创建时使用调用方的初始值播种，避免首帧读到空快照。
     void seed_camera_snapshot(EntityId camera_handle, const CameraDevice& device);
     /// 销毁相机时移除该行（避免把已释放的槽位暴露给读者）
     void remove_camera_snapshot_row(EntityId camera_handle);
     /// 读一行的已提交值（快照）
     [[nodiscard]] std::optional<CameraSnapshotRow> camera_row(EntityId camera_handle) const;
-    /// 有效值 = 快照（已提交）+ 待处理命令（pending），用于 get_* 的读己之写
+    /// 快照依次叠加已出队但尚未发布的修改，以及下一批待处理的修改。
     [[nodiscard]] CameraSnapshotRow camera_view(EntityId camera_handle) const;
 
     void enqueue_camera_move(CameraMoveCommand command);
@@ -1067,11 +1064,22 @@ class SharedDataHub {
     // 相机姿态：LatestWins（拖拽在 120Hz 下只需最后一次），P5 起统一走 CommandBuffer
     Kernel::CommandBuffer<CameraMoveCommand, CameraMoveKey,
                           Kernel::CoalescePolicy::LatestWins>
-        camera_moves_;
+        camera_moves_{(std::numeric_limits<std::size_t>::max)()};
     // 默认 surface：标量 + 版本号，不占命令队列（Optics 每 tick 比对版本）。
     mutable std::mutex default_surface_mutex_;
     DefaultSurfaceUpdate default_surface_{};
     std::uint64_t default_surface_version_{0};
+    // Keep only queryable fields across the two separate camera drains.
+    // Renderer settings and authority tokens stay in the original commands.
+    struct CameraPatch : CameraSnapshotRow {
+        CameraStateUpdateField fields{CameraStateUpdateField::None};
+        bool moved{false};
+        void include(const CameraMoveCommand& move);
+        void include(const CameraStateUpdateCommand& state);
+        static void project(CameraSnapshotRow& row, const CameraPatch& patch);
+    };
+    void clear_camera_updates_locked(EntityId camera_handle);
+    std::unordered_map<EntityId, CameraPatch> applying_cameras_;
     mutable std::mutex camera_state_update_mutex_;
     std::unordered_map<EntityId, CameraStateUpdateCommand>
         pending_camera_state_updates_;
@@ -1079,10 +1087,10 @@ class SharedDataHub {
     std::unordered_map<EntityId, std::array<CameraVisionRequest, kCameraVisionSettingCount>>
         requested_camera_vision_;
     std::uint64_t camera_state_update_sequence_{0};
-    // 相机释放：Fifo（不可合并 —— 创建/销毁顺序有意义），P5 起统一走 CommandBuffer
+    // Release is also the rollback path for failed creation. Never drop teardown at a fixed cap.
     Kernel::CommandBuffer<CameraReleaseCommand, CameraReleaseKey,
                           Kernel::CoalescePolicy::Fifo>
-        camera_releases_;
+        camera_releases_{(std::numeric_limits<std::size_t>::max)()};
 };
 
 }  // namespace Corona
