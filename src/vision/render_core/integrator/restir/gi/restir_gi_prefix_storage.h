@@ -82,14 +82,14 @@ template<typename Buffer>
 struct PrefixHeaders {
     Buffer packed;
     [[nodiscard]] Uint4 read(const Uint &index, Bool *transmissive = nullptr) const noexcept {
-        auto value = packed.read(index);
+        auto value = field2d_view(packed).read_at(index);
         if (transmissive) *transmissive = (value.x & PrefixTransmissionBit) != 0u;
         return unpack_prefix_header(value);
     }
     void write(const Uint &index, const Uint4 &header, const Bool &transmissive = Bool{false}) {
         auto value = pack_prefix_header(header);
         value.x |= ocarina::select(transmissive, PrefixTransmissionBit, 0u);
-        packed.write(index, value);
+        field2d_view(packed).write_at(index, value);
     }
 };
 template<typename Buffer>
@@ -198,7 +198,7 @@ template<typename Buffer>
 struct CompactTerminals {
     const Buffer &planes;
     [[nodiscard]] ReSTIRGIPrefixPlaneVar read(const Uint &index) const noexcept {
-        return unpack_terminal(planes.read(index));
+        return unpack_terminal(field2d_view(planes).read_at(index));
     }
 };
 template<typename Buffer>
@@ -213,12 +213,12 @@ struct PrefixStorage {
     Uint pixel_count;
     NativeReblurStorage denoiser;
     [[nodiscard]] ReSTIRGIPrefixPlaneVar read(const Uint &plane, const Uint &pixel = dispatch_id()) const noexcept {
-        if (compact) return unpack_terminal(compact_planes.read(plane * pixel_count + pixel));
-        return planes.read(plane * pixel_count + pixel);
+        if (compact) return unpack_terminal(field2d_view(compact_planes).read_at(plane * pixel_count + pixel));
+        return field2d_view(planes).read_at(plane * pixel_count + pixel);
     }
     void write(const Uint &plane, const ReSTIRGIPrefixPlaneVar &value) const noexcept {
         if (!compact) {
-            planes.write(plane * pixel_count + dispatch_id(), value);
+            field2d_view(planes).write_at(plane * pixel_count + dispatch_id(), value);
             return;
         }
         ReSTIRGICompactPrefixVar p;
@@ -227,7 +227,7 @@ struct PrefixStorage {
         p.direction_vertex = value.direction_vertex;
         p.throughput_flags = value.throughput_flags;
         p.controls = value.interiors_branch;
-        compact_planes.write(plane * pixel_count + dispatch_id(), p);
+        field2d_view(compact_planes).write_at(plane * pixel_count + dispatch_id(), p);
     }
     void enqueue(const Uint &plane, const ReSTIRGIPrefixPlaneVar &node) const noexcept;
     [[nodiscard]] ReSTIRGIPrefixPlaneVar dequeue(const Uint &plane) const noexcept;

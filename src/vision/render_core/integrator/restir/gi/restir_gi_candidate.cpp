@@ -125,13 +125,13 @@ void PrefixStorage::enqueue(const Uint &plane, const ReSTIRGIPrefixPlaneVar &nod
     p.direction_vertex = make_float4(node.direction_vertex.xyz(), cast<float>(control));
     p.throughput_flags = node.throughput_flags;
     p.controls = as<uint4>(Float4{node.virtual_position});
-    compact_planes.write(plane * pixel_count + dispatch_id(), p);
+    field2d_view(compact_planes).write_at(plane * pixel_count + dispatch_id(), p);
 }
 
 ReSTIRGIPrefixPlaneVar PrefixStorage::dequeue(const Uint &plane) const noexcept {
     if (!compact) return read(plane);
     Uint address = plane * pixel_count + dispatch_id();
-    auto p = compact_planes.read(address);
+    auto p = field2d_view(compact_planes).read_at(address);
     Uint control = cast<uint>(p.direction_vertex.w);
     ReSTIRGIPrefixPlaneVar node;
     node.hit_words = p.hit_words;

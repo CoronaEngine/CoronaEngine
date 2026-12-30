@@ -72,36 +72,48 @@ void finalize(ReSTIRGIReservoirVar &r, const Float &numerator, const Float &deno
 [[nodiscard]] Float mis_initial_weight(const Float3 &true_f, const Float3 &rough_f) noexcept;
 }// namespace vision::restir_gi
 
+template<>
+struct ocarina::FieldCodec<vision::ReSTIRGIReservoir> {
+    using storage_type = vision::ReSTIRGIStorage;
+
+    [[nodiscard]] static auto encode(const vision::ReSTIRGIReservoirVar &r) noexcept {
+        return vision::restir_gi::pack(r);
+    }
+    [[nodiscard]] static auto decode(const vision::ReSTIRGIStorageVar &value) noexcept {
+        return vision::restir_gi::unpack(value);
+    }
+};
+
 namespace vision {
 class ReSTIRGI final : public ReSTIR {
     SP<ScreenBuffer> radiance_{make_shared<ScreenBuffer>("ReSTIRGI::radiance_")};
-    RegistrableBuffer<ReSTIRGICandidate> samples_{pipeline()->bindless_array()};
-    mutable RegistrableBuffer<uint2> raw_radiance_{pipeline()->bindless_array()};
+    restir::RegisteredField<ReSTIRGICandidate> samples_{pipeline()->bindless_array()};
+    mutable restir::RegisteredField<uint2> raw_radiance_{pipeline()->bindless_array()};
     bool compact_radiance_{};
     bool radiance_prepared_{};
     bool retain_raw_{true};
     std::string unsupported_backend_;
     // Endpoint position or miss direction in xyz, proposal PDF in w.
-    RegistrableBuffer<float4> restir_gi_proposals_{pipeline()->bindless_array()};
-    RegistrableBuffer<float4> restir_gi_bypass_{pipeline()->bindless_array()};
+    restir::RegisteredField<float4> restir_gi_proposals_{pipeline()->bindless_array()};
+    restir::RegisteredField<float4> restir_gi_bypass_{pipeline()->bindless_array()};
     SP<restir_gi::NativeLightSampler> restir_gi_lights_;
     SP<restir_gi::StandardMaterialInputs> restir_gi_materials_;
-    RegistrableBuffer<uint4> restir_gi_prefix_planes_{pipeline()->bindless_array()};
-    RegistrableBuffer<uint2> restir_gi_prefix_headers_{pipeline()->bindless_array()};
-    RegistrableBuffer<float4> restir_gi_prefix_stable_{pipeline()->bindless_array()};
-    RegistrableBuffer<ReSTIRGIPrefixAux> restir_gi_prefix_aux_{pipeline()->bindless_array()};
+    restir::RegisteredField<uint4> restir_gi_prefix_planes_{pipeline()->bindless_array()};
+    restir::RegisteredField<uint2> restir_gi_prefix_headers_{pipeline()->bindless_array()};
+    restir::RegisteredField<float4> restir_gi_prefix_stable_{pipeline()->bindless_array()};
+    restir::RegisteredField<ReSTIRGIPrefixAux> restir_gi_prefix_aux_{pipeline()->bindless_array()};
     Shader<void(GBufferParam, uint, ReSTIRGICameraParam)> restir_gi_prefix_build_;
     Shader<void(uint, uint, float, uint)> restir_gi_initial_samples_;
     optional<Shader<void(uint, uint, float, uint)>> restir_gi_camera_samples_;
     ocarina::GpuBuffer<path_cost::PathWorkCounters> path_work_counters_;
     bool native_reblur_enabled_{};
     std::string backend_error_;
-    mutable GpuBuffer<float4> native_reblur_diffuse_, native_reblur_specular_;
-    mutable GpuBuffer<float> native_reblur_motion_y_;
+    mutable restir::ScreenField<float4> native_reblur_diffuse_, native_reblur_specular_;
+    mutable restir::ScreenField<float> native_reblur_motion_y_;
 
-    RegistrableBuffer<ReSTIRGIStorage> reservoirs_{pipeline()->bindless_array()};
+    restir::RegisteredField<ReSTIRGIReservoir> reservoirs_{pipeline()->bindless_array()};
     RegistrableBuffer<float2> neighbors_{pipeline()->bindless_array()};
-    RegistrableBuffer<uint> surfaces_{pipeline()->bindless_array()};
+    restir::RegisteredField<uint> surfaces_{pipeline()->bindless_array()};
     bool compact_receivers_{};
     RegistrableBuffer<ReSTIRGIPTReference> references_{pipeline()->bindless_array()};
     Shader<void(GIParam, uint, uint2)> temporal_shader_;
@@ -152,6 +164,7 @@ private:
     [[nodiscard]] GIParam construct_param() const noexcept;
     [[nodiscard]] CommandBatch dispatch_reuse(uint frame, GIParam param) const noexcept;
 
+    using ReservoirCodec = FieldCodec<ReSTIRGIReservoir>;
     [[nodiscard]] Uint reservoir_slot(uint slice) const noexcept;
     [[nodiscard]] ReSTIRGIReservoirVar read(const Uint &index, uint slice) const noexcept;
     void write(const Uint &index, uint slice, const ReSTIRGIReservoirVar &r) const noexcept;

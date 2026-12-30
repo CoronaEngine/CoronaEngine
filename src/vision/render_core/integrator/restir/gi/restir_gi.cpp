@@ -242,12 +242,12 @@ Uint ReSTIRGI::reservoir_slot(uint slice) const noexcept {
 }
 
 ReSTIRGIReservoirVar ReSTIRGI::read(const Uint &index, uint slice) const noexcept {
-    auto buffer = pipeline()->bindless_array().buffer_var<ReSTIRGIStorage>(reservoir_slot(slice));
-    return restir_gi::unpack(buffer.read(index));
+    auto buffer = pipeline()->bindless_array().buffer_var<ReservoirCodec::storage_type>(reservoir_slot(slice));
+    return ReservoirCodec::decode(field2d_view(buffer).read_at(index));
 }
 void ReSTIRGI::write(const Uint &index, uint slice, const ReSTIRGIReservoirVar &r) const noexcept {
-    auto buffer = pipeline()->bindless_array().buffer_var<ReSTIRGIStorage>(reservoir_slot(slice));
-    buffer.write(index, restir_gi::pack(r));
+    auto buffer = pipeline()->bindless_array().buffer_var<ReservoirCodec::storage_type>(reservoir_slot(slice));
+    field2d_view(buffer).write_at(index, ReservoirCodec::encode(r));
 }
 void ReSTIRGI::initialize(const Uint &frame, const Uint2 &pixel) const noexcept {
     auto &sampler = renderer().sampler();
@@ -266,21 +266,21 @@ restir_gi::PTSurfaceView ReSTIRGI::read_pt_surface(const Uint &index, const Uint
     if (previous) plane = 1u - plane;
     if (compact_receivers_) {
         auto buffer = pipeline()->bindless_array().buffer_var<ReSTIRGIBaseSurface>(surfaces_.index_var() + plane);
-        return restir_gi::unpack_pt_surface(restir_gi::expand_surface(buffer.read(index)));
+        return restir_gi::unpack_pt_surface(restir_gi::expand_surface(field2d_view(buffer).read_at(index)));
     }
     auto buffer = pipeline()->bindless_array().buffer_var<ReSTIRGIPTSurface>(surfaces_.index_var() + plane);
-    return restir_gi::unpack_pt_surface(buffer.read(index));
+    return restir_gi::unpack_pt_surface(field2d_view(buffer).read_at(index));
 }
 void ReSTIRGI::write_pt_surface(const Uint &index, const restir_gi::PTSurfaceView &surface) const noexcept {
     auto packed = restir_gi::pack_pt_surface(surface);
     Uint plane = select((frame_index() & 1u) == 0u, 1u, 0u);
     if (compact_receivers_) {
         auto buffer = pipeline()->bindless_array().buffer_var<ReSTIRGIBaseSurface>(surfaces_.index_var() + plane);
-        buffer.write(index, restir_gi::compact_surface(packed));
+        field2d_view(buffer).write_at(index, restir_gi::compact_surface(packed));
         return;
     }
     auto buffer = pipeline()->bindless_array().buffer_var<ReSTIRGIPTSurface>(surfaces_.index_var() + plane);
-    buffer.write(index, packed);
+    field2d_view(buffer).write_at(index, packed);
     if (references_.has_registered()) {
         auto reference = pipeline()->bindless_array().buffer_var<ReSTIRGIPTReference>(references_.index_var());
         reference.write(index, restir_gi::pack_pt_reference(surface));
@@ -502,9 +502,9 @@ void ReSTIRGI::compile_spatial(const DirectShading &shade_direct) {
         initialize(frame, pixel);
         ReuseSampler reuse(pixel, frame, ReuseSampler::Pass::Spatial);
         auto surface = read_pt_surface(index, frame);
-        auto temporal = pipeline()->bindless_array().buffer_var<ReSTIRGIStorage>(reservoir_slot(0u));
-        auto packed_input = temporal.read(index);
-        auto input = restir_gi::unpack(packed_input);
+        auto temporal = pipeline()->bindless_array().buffer_var<ReservoirCodec::storage_type>(reservoir_slot(0u));
+        auto packed_input = field2d_view(temporal).read_at(index);
+        auto input = ReservoirCodec::decode(packed_input);
         ReSTIRGIReservoirVar result;
         $if(surface.valid) {
             Interaction it = surface.it;
@@ -575,17 +575,17 @@ void ReSTIRGI::compile_spatial(const DirectShading &shade_direct) {
             // Final shading must start from the original decoded receiver.
             surface.it.shading = it.shading;
         };
-        auto history = pipeline()->bindless_array().buffer_var<ReSTIRGIStorage>(reservoirs_.index_var() + 1u);
+        auto history = pipeline()->bindless_array().buffer_var<ReservoirCodec::storage_type>(reservoirs_.index_var() + 1u);
         // Keep SDK32 quantization for both current shading and next-frame temporal reuse.
-        auto packed_result = restir_gi::pack(result);
+        auto packed_result = ReservoirCodec::encode(result);
         // A refracted footprint can stretch across many pixels. Feeding
         // spatial winners back into history spreads a rare bright path
         // repeatedly. Shade this frame with the spatial result, but reuse
         // only the temporal reservoir on paths that crossed glass.
         $if(surface.transmission_path()) {
-            history.write(index, packed_input);
+            field2d_view(history).write_at(index, packed_input);
         } $else {
-            history.write(index, packed_result);
+            field2d_view(history).write_at(index, packed_result);
         };
         Float3 radiance = make_float3(0.f);
         if (retain_raw_) radiance = restir_gi_bypass_.read(index).xyz();
@@ -595,7 +595,7 @@ void ReSTIRGI::compile_spatial(const DirectShading &shade_direct) {
         Float hit_distance = 0.f;
         $if(surface.valid) {
             const auto &it = surface.it;
-            auto selected = restir_gi::unpack(packed_result);
+            auto selected = ReservoirCodec::decode(packed_result);
             $if(selected.M != 0u && length_squared(selected.sample.sp->position() - it.pos) > 0.f) {
                 Float3 direction = normalize(selected.sample.sp->position() - it.pos);
                 hit_distance = length(selected.sample.sp->position() - it.pos);
@@ -742,8 +742,9 @@ void ReSTIRGI::allocate_reservoirs() noexcept {
     const size_t region = shared ? (di_position_count() * sizeof(uint4) +
         restir_di::reservoir_slice_size(extent_) * sizeof(restir_di::Reservoir)) / sizeof(ReSTIRGIStorage) : 0u;
     const size_t history = shared ? 2u * region : count;
-    reservoirs_.super() = device().create_buffer<ReSTIRGIStorage>(history + count,
-        shared ? "ReSTIR DI geometry and reservoirs with GI scratch and history" : "ReSTIR GI SDK32 reservoirs x2");
+    reservoirs_.super() = device().create_field2d<ReSTIRGIReservoir>(extent_, Storage::Buffer,
+        shared ? "ReSTIR DI geometry and reservoirs with GI scratch and history" : "ReSTIR GI SDK32 reservoirs x2",
+        history + count);
     reservoirs_.register_self(0u, count);
     if (registered) reservoirs_.register_view_index(1u, history, count);
     else reservoirs_.register_view(history, count);
@@ -759,8 +760,8 @@ void ReSTIRGI::allocate_receivers() noexcept {
     const size_t stride = compact_receivers_ ? sizeof(ReSTIRGIBaseSurface) : sizeof(ReSTIRGIPTSurface);
     const size_t count = size_t(extent_.x) * extent_.y * (stride / sizeof(uint));
     const bool surface_registered = surfaces_.has_registered();
-    surfaces_.super() = device().create_buffer<uint>(count * 2u, compact_receivers_
-        ? "ReSTIR GI Principled receiver72 x2" : "ReSTIR GI Principled receiver88 x2");
+    surfaces_.super() = device().create_field2d<uint>(extent_, Storage::Buffer, compact_receivers_
+        ? "ReSTIR GI Principled receiver72 x2" : "ReSTIR GI Principled receiver88 x2", count * 2u);
     surfaces_.register_self(0u, count);
     if (surface_registered) surfaces_.register_view_index(1u, count, count);
     else surfaces_.register_view(count, count);
@@ -1217,7 +1218,7 @@ void ReSTIRGI::compile_initial_samples(const AreaLightPoint &area_point) noexcep
         Float4 stable = restir_gi::build_pt_prefix(storage, *this, di_active, gbuffer,
                                                   skip_aux ? nullptr : &camera, aux, reuse_camera_hit);
         // Both Fill and REBLUR consume the same deterministic emission.
-        storage.stable_radiance.write(dispatch_id(), cost_mode == "no-observer" ? make_float4(0.f) : stable);
+        field2d_view(storage.stable_radiance).write_at(dispatch_id(), cost_mode == "no-observer" ? make_float4(0.f) : stable);
         restir_gi_prefix_aux_.write(dispatch_id(), aux);
     };
     build.function()->set_block_dim(32u, 1u, 1u);
@@ -1647,7 +1648,7 @@ void ReSTIRGI::compile_initial_samples(const AreaLightPoint &area_point) noexcep
         };
         if (retain_raw_) {
             Float3 stable = make_float3(0.f);
-            if (!skip_observer) stable = storage.stable_radiance.read(index).xyz();
+            if (!skip_observer) stable = field2d_view(storage.stable_radiance).read_at(index).xyz();
             // Reuse only the path residual. Stable emission is identical here,
             // and DI and the selected GI candidate get their own history later.
             Float3 bypass = ocarina::zero_if_nan_inf(indirect) + stable;
@@ -1766,7 +1767,7 @@ void ReSTIRGI::update_resolution(ocarina::uint2 res) noexcept {
         }
     }
 
-    samples_.super() = device().create_buffer<ReSTIRGICandidate>(rp->pixel_num(), "ReSTIRGI::samples_");
+    samples_.super() = device().create_field2d<ReSTIRGICandidate>(rp->resolution(), Storage::Buffer, "ReSTIRGI::samples_");
     samples_.register_self();
     vector<ReSTIRGICandidate> vec(rp->pixel_num());
     samples_.upload_immediately(vec.data());
@@ -1775,7 +1776,8 @@ void ReSTIRGI::update_resolution(ocarina::uint2 res) noexcept {
 void ReSTIRGI::allocate_compact_radiance() noexcept {
     // Preserve bindless indices without reserving full images for unused outputs.
     const uint count = retain_raw_ ? pipeline()->pixel_num() : 1u;
-    raw_radiance_.super() = device().create_buffer<uint2>(count, radiance_->name() + " rgb21");
+    raw_radiance_.super() = device().create_field2d<uint2>(retain_raw_ ? pipeline()->resolution() : make_uint2(1u),
+        Storage::Buffer, radiance_->name() + " rgb21");
     raw_radiance_.register_self();
     vector<uint2> zero(count, make_uint2(0u));
     raw_radiance_.upload_immediately(zero.data());
@@ -1834,7 +1836,7 @@ void ReSTIRGI::prepare(bool compact_radiance, bool retain_raw) noexcept {
 
     set_compact_radiance(compact_radiance, retain_raw);
 
-    samples_.super() = device().create_buffer<ReSTIRGICandidate>(rp->pixel_num(), "ReSTIRGI::samples_");
+    samples_.super() = device().create_field2d<ReSTIRGICandidate>(rp->resolution(), Storage::Buffer, "ReSTIRGI::samples_");
     samples_.register_self();
     vector<ReSTIRGICandidate> vec(rp->pixel_num());
     samples_.upload_immediately(vec.data());
@@ -1843,8 +1845,8 @@ void ReSTIRGI::prepare(bool compact_radiance, bool retain_raw) noexcept {
 
 void ReSTIRGI::allocate_bypass() noexcept {
     const uint pixels = retain_raw_ ? pipeline()->pixel_num() : 1u;
-    restir_gi_bypass_.super() = device().create_buffer<float4>(pixels,
-        "ReSTIRGI::restir_gi_bypass_ [native-standard-v1]");
+    restir_gi_bypass_.super() = device().create_field2d<float4>(retain_raw_ ? pipeline()->resolution() : make_uint2(1u),
+        Storage::Buffer, "ReSTIRGI::restir_gi_bypass_ [native-standard-v1]");
     restir_gi_bypass_.register_self();
     vector<float4> bypass(pixels, make_float4(0.f));
     restir_gi_bypass_.upload_immediately(bypass.data());
@@ -1855,10 +1857,10 @@ void ReSTIRGI::prepare_proposals() noexcept {
     // Fill overwrites every proposal. Final MIS is its last reader, before
     // shared ReBLUR starts writing the resolved image on the same stream.
     if (!retain_raw_ && frame_buffer().rt_buffer_size() == pixels) {
-        restir_gi_proposals_.update_buffer(GpuBuffer<float4>{frame_buffer().rt_buffer().view()});
+        restir_gi_proposals_.update_buffer(Field2D<float4>::from_buffer(pipeline()->resolution(), frame_buffer().rt_buffer().view()));
         return;
     }
-    restir_gi_proposals_.super() = device().create_buffer<float4>(pixels,
+    restir_gi_proposals_.super() = device().create_field2d<float4>(pipeline()->resolution(), Storage::Buffer,
         "ReSTIRGI::restir_gi_proposals_ [position-or-wi-pdf]");
     restir_gi_proposals_.register_self();
     vector<float4> proposals(pixels, make_float4(0.f, 0.f, 0.f, -1.f));
@@ -1884,7 +1886,8 @@ bool ReSTIRGI::compact_prefix() const noexcept {
 void ReSTIRGI::prepare_prefix_planes() noexcept {
     const size_t stride = compact_prefix() ? sizeof(ReSTIRGICompactPrefix) : sizeof(ReSTIRGIPrefixPlane);
     const size_t count = size_t(pipeline()->pixel_num()) * StablePlaneCount * (stride / sizeof(uint4));
-    restir_gi_prefix_planes_.super() = device().create_buffer<uint4>(count, "ReSTIR shared stable planes x3");
+    restir_gi_prefix_planes_.super() = device().create_field2d<uint4>(pipeline()->resolution(), Storage::Buffer,
+        "ReSTIR shared stable planes x3", count);
     restir_gi_prefix_planes_.register_self();
 }
 
@@ -1894,13 +1897,13 @@ void ReSTIRGI::prepare_restir_gi_candidate_buffers() noexcept {
     prepare_proposals();
     allocate_bypass();
     prepare_prefix_planes();
-    restir_gi_prefix_headers_.super() = device().create_buffer<uint2>(pixels,
+    restir_gi_prefix_headers_.super() = device().create_field2d<uint2>(pipeline()->resolution(), Storage::Buffer,
         "ReSTIR shared stable plane headers");
     restir_gi_prefix_headers_.register_self();
-    restir_gi_prefix_stable_.super() = device().create_buffer<float4>(pixels,
+    restir_gi_prefix_stable_.super() = device().create_field2d<float4>(pipeline()->resolution(), Storage::Buffer,
         "ReSTIR stable emission and combined REBLUR bypass");
     restir_gi_prefix_stable_.register_self();
-    restir_gi_prefix_aux_.super() = device().create_buffer<ReSTIRGIPrefixAux>(pixels,
+    restir_gi_prefix_aux_.super() = device().create_field2d<ReSTIRGIPrefixAux>(pipeline()->resolution(), Storage::Buffer,
         "ReSTIR shared prefix throughput and half motion [24B-v5]");
     restir_gi_prefix_aux_.register_self();
 }
@@ -1921,9 +1924,12 @@ void ReSTIRGI::prepare_native_reblur_buffers() noexcept {
     const auto count = size_t(pixels) * (StablePlaneCount + uint(split_native_reblur()));
     if (native_reblur_diffuse_.size() == count &&
         native_reblur_motion_y_.size() == size_t(pixels) * 3u) return;
-    native_reblur_diffuse_ = device().create_buffer<float4>(count, "ReSTIR native REBLUR diffuse");
-    native_reblur_specular_ = device().create_buffer<float4>(count, "ReSTIR native REBLUR specular");
-    native_reblur_motion_y_ = device().create_buffer<float>(size_t(pixels) * 3u, "ReSTIR GI native REBLUR FP32 motion Y x3");
+    native_reblur_diffuse_ = device().create_field2d<float4>(pipeline()->resolution(), Storage::Buffer,
+        "ReSTIR native REBLUR diffuse", count);
+    native_reblur_specular_ = device().create_field2d<float4>(pipeline()->resolution(), Storage::Buffer,
+        "ReSTIR native REBLUR specular", count);
+    native_reblur_motion_y_ = device().create_field2d<float>(pipeline()->resolution(), Storage::Buffer,
+        "ReSTIR GI native REBLUR FP32 motion Y x3", size_t(pixels) * 3u);
 }
 
 void ReSTIRGI::compile_denoiser_passes() noexcept {
