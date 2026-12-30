@@ -22,7 +22,7 @@ def test_save_state_keeps_the_live_route_for_new_actors():
         "actors": [{
             "guid": "new-1",
             "name": "Palm_01.obj",
-            "route": "C:/models/palm/Palm_01.obj",
+            "model_path": "C:/models/palm/Palm_01.obj",
             "transform": {"position": [0, 0, 0]},
             "visible": True,
             "materials": [],

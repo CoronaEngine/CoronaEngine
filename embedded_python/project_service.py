@@ -323,8 +323,7 @@ def save_project(*, metadata=None):
     with _lock:
         project = _require_project()
         try:
-            native.require().engine.flush()
-            reads = live.scene_reads(project["world"])
+            reads = live.reflected_value(project["world"].snapshot())
         except (ReferenceError, RuntimeError, ValueError) as error:
             raise BridgeError("SERVICE_FAILED", f"reading scene for save failed: {error}") from error
         state = live.save_state(project["parsed"], reads, project["cameras"])

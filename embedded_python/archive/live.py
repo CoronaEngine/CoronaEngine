@@ -342,34 +342,10 @@ def reflected_value(value):
             if (item := getattr(value, name)) is not None}
 
 
-def scene_reads(scene):
-    """Read only the object properties needed by the archive writer."""
-    actors = []
-    for actor in scene.actors:
-        row = {"guid": actor.guid, "name": actor.name, "route": actor.model_path,
-               "visible": actor.visible, "transform": reflected_value(actor.transform),
-               "materials": reflected_value(actor.materials)}
-        if actor.has_body:
-            row["mechanics"] = reflected_value(actor.mechanics)
-        actors.append(row)
-    cameras = [{"id": camera.id, "pose": reflected_value(camera.pose),
-                "view": reflected_value(camera.view), "projection": reflected_value(camera.projection),
-                "vision": reflected_value(camera.vision)} for camera in scene.cameras]
-    active = scene.active_camera
-    return {
-        "environment": reflected_value(scene.environment),
-        "active_camera": active.id if active is not None else None,
-        "scene": {"name": scene.name, "enabled": scene.enabled, "simulation": scene.simulation_enabled},
-        "actors": actors,
-        "cameras": cameras,
-    }
-
-
 def save_state(parsed, reads, cameras=None):
-    """The write-side state for `save_scene`, built from live reads plus the parsed base.
+    """Combine the reflected scene snapshot with archive-only fields from the parsed base.
 
-    `cameras` maps a bridge camera handle to the archive camera id (`[{"id", "camera"}]`); the
-    SDK has no camera identity of its own, so the caller owns that mapping.
+    `cameras` maps reflected camera handles to persistent archive ids.
     """
     scene = parsed["scene"]
     base = {actor["actor_guid"]: actor for actor in scene["actors"]}
@@ -380,7 +356,7 @@ def save_state(parsed, reads, cameras=None):
         source = base.get(guid, {})
         source_mechanics = source.get("mechanics") or {}
         mechanics = {}
-        if live_actor.get("has_body") or "mechanics" in live_actor:
+        if "mechanics" in live_actor:
             live_mechanics = live_actor.get("mechanics") or {}
             body = live_mechanics.get("body") or source_mechanics.get("body_type")
             if body:
@@ -396,7 +372,7 @@ def save_state(parsed, reads, cameras=None):
         actor_row = {
             "actor_guid": guid,
             "name": live_actor.get("name") or source.get("name", ""),
-            "route": live_actor.get("route") or source.get("route", ""),
+            "route": live_actor.get("model_path") or source.get("route", ""),
             "import_flags": int(source.get("import_flags", 0) or 0),
             "import_scale": float(source.get("import_scale", 1.0)),
             "geometry": _geometry(live_actor.get("transform")),

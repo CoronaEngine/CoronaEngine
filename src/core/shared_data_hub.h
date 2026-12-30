@@ -997,6 +997,9 @@ class SharedDataHub {
     /// 有效值 = 创建或应用变换后的预览（否则用已提交快照）+ 下一批待处理命令。
     [[nodiscard]] std::optional<TransformSnapshotRow> transform_view(
         EntityId transform_handle) const;
+    /// One publication and one cut of pending edits, in caller order.
+    [[nodiscard]] std::vector<std::optional<TransformSnapshotRow>> transform_views(
+        const std::vector<EntityId>& handles) const;
     void clear_transform_updates(EntityId transform_handle);
 
     // ---- 几何场景状态快照：外部读者不再对 GeometryStorage 加读锁 ----

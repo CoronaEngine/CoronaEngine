@@ -566,6 +566,42 @@ std::optional<TransformSnapshotRow> SharedDataHub::transform_view(
                                     pending);
 }
 
+std::vector<std::optional<TransformSnapshotRow>> SharedDataHub::transform_views(
+    const std::vector<EntityId>& handles) const {
+    using Query = Kernel::StateQuery<TransformSnapshot>;
+    std::vector<std::optional<TransformSnapshotRow>> rows(handles.size());
+    if (handles.empty()) return rows;
+    std::vector<std::optional<TransformUpdateCommand>> pending(handles.size());
+    std::shared_ptr<const TransformSnapshot> snapshot;
+    {
+        std::lock_guard lock(transform_update_mutex_);
+        snapshot = transform_snapshot_.read();
+        for (std::size_t i = 0; i < handles.size(); ++i) {
+            const auto it = transform_previews_.find(handles[i]);
+            if (it != transform_previews_.end()) rows[i] = it->second;
+            pending[i] = transform_updates_.peek(handles[i]);
+        }
+    }
+
+    // Index the pinned publication once, outside the producer lock.
+    std::unordered_map<EntityId, const TransformSnapshotRow*> index;
+    if (snapshot) {
+        index.reserve(snapshot->rows.size());
+        for (const auto& row : snapshot->rows) index.emplace(row.handle, &row);
+    }
+    for (std::size_t i = 0; i < handles.size(); ++i) {
+        if (!rows[i]) {
+            const auto it = index.find(handles[i]);
+            if (it != index.end()) rows[i] = *it->second;
+        }
+        Query query;
+        query.preview = std::move(rows[i]);
+        rows[i] = std::move(query).resolve(handles[i], {}, apply_transform_fields<TransformSnapshotRow>,
+                                           pending[i]);
+    }
+    return rows;
+}
+
 void SharedDataHub::enqueue_camera_move(CameraMoveCommand command) {
     if (command.camera_handle == 0) {
         return;

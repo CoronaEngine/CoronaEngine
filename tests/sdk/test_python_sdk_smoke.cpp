@@ -260,8 +260,11 @@ camera.fov = 65.0
 assert camera.active
 assert world.camera_by_id(camera.id).pose.fov == 65.0
 from archive import live
-snapshot = live.scene_reads(world)
+captured = world.snapshot()
+assert isinstance(captured, ce.SceneSnapshot)
+snapshot = live.reflected_value(captured)
 row = next(r for r in snapshot["actors"] if r["guid"] == actor.guid)
+assert "mechanics" not in row
 assert row["transform"]["position"] == [2, 3, 4]
 material = row["materials"][0]
 assert material["base_color"] == [1, 0.5, 0, 1]
@@ -279,6 +282,8 @@ def expired(fn):
 expired(lambda: camera.fov)
 expired(lambda: eyes[0].id)
 assert not world.cameras and world.active_camera is None
+assert captured.cameras[0].pose.fov == 65.0
+assert world.snapshot().active_camera is None
 second = ce.engine.create_scene("other")
 other = second.id
 desc = ce.actor_desc()
@@ -414,11 +419,12 @@ payload = {"project_root": "", "scene": {
     "active_camera_id": "b"}}
 built = project_service._build(payload)
 loaded = built["world"]
-ce.engine.flush()
 assert loaded.active_camera.id == built["cameras"][1]["camera"]
 assert loaded.active_camera.fov == 62 and not loaded.active_camera.vision.denoise
 assert loaded.environment.gravity.y == -3
-row = live.scene_reads(loaded)["actors"][0]
+saved = live.reflected_value(loaded.snapshot())
+assert saved["active_camera"] == built["cameras"][1]["camera"]
+row = saved["actors"][0]
 assert row["transform"]["position"] == [4, 5, 6] and abs(row["transform"]["rotation"]["yaw"] - 0.5) < 0.001
 assert row["materials"][0]["double_sided"] is False and row["materials"][0]["metallic"] == 0
 # Execute generated Blueprint code against real proxies with no string dispatcher.

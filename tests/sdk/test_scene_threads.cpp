@@ -18,7 +18,7 @@
 
 namespace {
 
-int g_failures = 0;
+std::atomic<int> g_failures{0};
 
 void check(bool condition, const char* what, int line) {
     if (!condition) {
@@ -103,6 +103,18 @@ int main() {
     const auto reader = [&]() {
         std::uint64_t cursor = 0;
         while (!stop_readers.load(std::memory_order_acquire)) {
+            const auto snapshot = scene.snapshot();
+            CHECK(snapshot.has_value());
+            if (snapshot) {
+                for (const auto& row : snapshot->actors) {
+                    CHECK(!row.guid.empty() && row.guid == row.name);
+                    CHECK(!row.mechanics);
+                }
+                if (snapshot->active_camera) {
+                    CHECK(snapshot->cameras.size() == 1 &&
+                          snapshot->cameras.front().id == *snapshot->active_camera);
+                }
+            }
             const auto actors = scene.actors();
             for (const auto& actor : actors) {
                 if (!actor) continue;
@@ -219,6 +231,7 @@ int main() {
     CHECK(scene.camera_count() == 0);
 
     CHECK(engine.destroy_scene(scene) == Status::Ok);
+    CHECK(!scene.snapshot());
 
     if (g_failures == 0) std::printf("SdkSceneThreadsTests: all checks passed\n");
     Engine::instance().shutdown();

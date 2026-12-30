@@ -151,6 +151,7 @@ struct SceneEntry {
     void stop_sound(uint64_t sound);
     uint64_t play_sound(SoundDesc sound, uint32_t source);
     std::vector<TriggerEvent> poll_triggers(uint32_t);
+    SceneSnapshot snapshot() const;
     SceneChanges changes_since(uint64_t sequence) const { return scene.changes_since(sequence); }
     std::vector<ActorEvent> poll_actor_events() const;
     std::vector<std::weak_ptr<ModelEntry>> models() const;

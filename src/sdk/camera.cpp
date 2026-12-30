@@ -40,14 +40,6 @@ bool valid_denoiser(std::string_view denoiser) {
     return value == "scene" || value == "reblur" || value == "relax";
 }
 
-detail::CameraRecord* live_camera(detail::SceneState& state, CameraId id);
-
-std::uintptr_t camera_handle_of(detail::SceneState& scene, CameraId id) {
-    SceneGuard lock(scene.mutex);
-    const auto* record = live_camera(scene, id);
-    return record != nullptr ? record->handle : 0;
-}
-
 detail::CameraRecord* live_camera(detail::SceneState& state, CameraId id) {
     if (id.bits == 0) return nullptr;
     const auto index = static_cast<std::uint32_t>(id.bits & 0xffffffffu);
@@ -332,8 +324,6 @@ Status Camera::set_vision(const VisionSettings& settings, const std::string& res
     if (!valid_render_mode(settings.render_mode) || !valid_denoiser(settings.denoiser)) {
         return Status::InvalidArgument;
     }
-    const auto handle = camera_handle_of(*scene_, id_);
-    if (handle == 0) return Status::StaleHandle;
 
     nlohmann::json restir, reblur;
     if (!restir_settings.empty()) {
@@ -346,6 +336,11 @@ Status Camera::set_vision(const VisionSettings& settings, const std::string& res
         reblur = nlohmann::json::parse(reblur_settings, nullptr, false);
         if (!reblur.is_object()) return Status::InvalidArgument;
     }
+    // Serialize the whole settings edit with scene snapshots, after validation.
+    SceneGuard lock(scene_->mutex);
+    const auto* record = live_camera(*scene_, id_);
+    if (!record || !record->handle) return Status::StaleHandle;
+    const auto handle = record->handle;
     using Corona::API::VisionSettingsFamily;
     if (restir.is_object()) Corona::API::set_vision_settings(VisionSettingsFamily::Restir, restir, handle);
     if (reblur.is_object()) Corona::API::set_vision_settings(VisionSettingsFamily::Reblur, reblur, handle);
@@ -358,8 +353,10 @@ Status Camera::set_vision(const VisionSettings& settings, const std::string& res
 VisionSettings Camera::vision() const {
     VisionSettings settings;
     if (!scene_) return settings;
-    const auto handle = camera_handle_of(*scene_, id_);
-    if (handle == 0) return settings;
+    SceneGuard lock(scene_->mutex);
+    const auto* record = live_camera(*scene_, id_);
+    if (!record || !record->handle) return settings;
+    const auto handle = record->handle;
     settings.render_mode = Corona::API::get_vision_render_mode(handle);
     settings.denoiser = Corona::API::get_vision_denoiser(handle);
     settings.denoise = Corona::API::get_vision_denoise(handle);
