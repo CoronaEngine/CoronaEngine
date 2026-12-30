@@ -158,9 +158,7 @@ static void check_packed_layers(relax_test::Fixture &shared) {
         Uint i = dispatch_id(), n = dispatch_dim().x * dispatch_dim().y;
         Uint4 id = as<uint4>(geometry.read(n + i));
         Float4 nr = geometry.read(i);
-        Uint4 a = vision::relax::pack_attributes(id, make_float4(nr.xyz(), 1.f));
-        spatial.write(make_int2(dispatch_idx().xy()), make_uint2(a.w, as<uint>(geometry.read(i).w)));
-        a.w = vision::relax::pack_previous_normal(vision::relax::unpack_normal(a));
+        Uint4 a = vision::relax::write_spatial(spatial, id, make_float4(nr.xyz(), 1.f), nr.w);
         identity.write(i, select(geometry.read(i).w > 0.f, as<float4>(a), make_float4(0.f)));
     };
     auto encode = device.compile(pack, "RELAX-test-compact-geometry");

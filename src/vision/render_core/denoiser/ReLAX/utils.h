@@ -38,38 +38,8 @@ inline Var<Guide> load_guide(Var<FilterParam> &p, const Uint &index) {
     return g;
 }
 
-// The prefix has a 9-bit branch and reserves bits 5..15 in the guide
-// flags. Keep both identifiers and the signed FP16 depth delta lossless.
-inline Uint4 pack_attributes(const Uint4 &id, const Float4 &nr) {
-    // Use the NRD input basis before octahedral quantization. Reflecting
-    // after quantization would move the normal by up to one grid cell.
-    Float3 n = make_float3(nr.xy(), -nr.z);
-    Float2 xy = n.xy() / max(1e-8f, abs(n.x) + abs(n.y) + abs(n.z));
-    Float2 flip = make_float2(select(xy.x >= 0.f, 1.f, -1.f), select(xy.y >= 0.f, 1.f, -1.f));
-    xy = select(n.z < 0.f, (1.f - abs(xy.yx())) * flip, xy);
-    Uint2 uv = make_uint2(round(xy * 511.5f + 511.5f));
-    Uint code = uv.x | (uv.y << 10u) | (cast<uint>(round(saturate(nr.w) * 1023.f)) << 20u);
-    return make_uint4(id.x, id.y, id.w | (id.z << 5u), code);
-}
-
 inline Uint4 unpack_identity(const Uint4 &a) {
     return make_uint4(a.x, a.y, (a.z >> 5u) & 511u, a.z & 0xffff001fu);
-}
-
-inline Float4 unpack_normal(const Uint4 &a) {
-    Uint code = a.w;
-    Float2 xy = make_float2(make_uint2(code & 1023u, (code >> 10u) & 1023u)) * (1.f / 511.5f) - 1.f;
-    Float z = 1.f - abs(xy.x) - abs(xy.y);
-    Float t = max(-z, 0.f);
-    xy += make_float2(select(xy.x >= 0.f, -t, t), select(xy.y >= 0.f, -t, t));
-    Float3 n = make_float3(xy, -z);
-    return make_float4(n * rsqrt(max(dot(n, n), 1e-20f)), cast<float>(code >> 20u) * (1.f / 1023.f));
-}
-
-// NRD keeps previous normals and roughness in RGBA8_UNORM.
-inline Uint pack_previous_normal(const Float4 &nr) {
-    Uint4 v = make_uint4(round(saturate(make_float4(nr.xyz() * .5f + .5f, nr.w)) * 255.f));
-    return v.x | (v.y << 8u) | (v.z << 16u) | (v.w << 24u);
 }
 
 inline Float4 previous_normal_rgba(const Uint &bits) {
@@ -85,32 +55,45 @@ inline Float4 ray_position(Var<FilterParam> &p, const Int2 &pixel, const Float &
     return make_float4(p.camera.as_vec3() + dir * z, z);
 }
 
-// Match pixel_index at the image border, including the clamping tile halo.
-inline Uint2 read_spatial(Var<FilterParam> &p, const Int2 &pixel, bool previous = false) {
-    Int2 xy = clamp(pixel, make_int2(0), make_int2(p.size) - 1);
-    return previous ? field2d_view<uint2>(p.prev_spatial).read(xy) : field2d_view<uint2>(p.spatial).read(xy);
+// Bind the two spatial readers at DSL recording time. Keep the shader
+// parameter layout unchanged, including the noncompact specializations.
+struct FilterView : FilterParamVar {
+    explicit FilterView(FilterParamVar &&args) : FilterParamVar(std::move(args)) {}
+    FilterView(const FilterView &) = delete;
+    SpatialReader spatial{FilterParamVar::spatial, size};
+    SpatialReader prev_spatial{FilterParamVar::prev_spatial, size};
+};
+
+inline Var<Guide> load_geometry(Var<FilterParam> &p, const Uint &index) {
+    Var<Guide> g;
+    g.position = field2d_view(p.positions).read_at(index);
+    Uint4 a = as<uint4>(field2d_view(p.identities).read_at(index));
+    g.normal_roughness = field2d_view(p.normals).read_at(index);
+    g.identity = a;
+    return g;
 }
 
 // Spatial taps never need the anchor, motion or demodulation columns.
-inline Var<Guide> load_geometry(Var<FilterParam> &p, const Uint &index, bool compact = false, const Int2 &pixel = make_int2(0)) {
+inline Var<Guide> load_geometry(FilterView &p, const Uint &index, bool compact, const Int2 &pixel = make_int2(0)) {
+    if (!compact) return load_geometry(p, index);
     Var<Guide> g;
-    g.position = compact ? ray_position(p, pixel, as<float>(read_spatial(p, pixel).y)) : field2d_view(p.positions).read_at(index);
+    g.position = ray_position(p, pixel, p.spatial.read(pixel).depth());
     Uint4 a = as<uint4>(field2d_view(p.identities).read_at(index));
-    g.normal_roughness = compact ? unpack_normal(make_uint4(0u, 0u, 0u, read_spatial(p, pixel).x)) : field2d_view(p.normals).read_at(index);
-    g.identity = compact ? unpack_identity(a) : a;
+    g.normal_roughness = p.spatial.read(pixel).normal_roughness();
+    g.identity = unpack_identity(a);
     return g;
 }
 
 // A-trous needs just the same packed normal and axial depth as reprojection.
 // Dot products between normals are rotation invariant. Only the center
 // normal needs to be in view space for the plane distance test.
-inline Var<Guide> spatial_guide(Var<FilterParam> &p, const Int2 &pixel) {
-    Uint2 packed = read_spatial(p, pixel);
-    Float z = as<float>(packed.y);
+inline Var<Guide> spatial_guide(FilterView &p, const Int2 &pixel) {
+    auto sample = p.spatial.read(pixel);
+    Float z = sample.depth();
     Float2 xy = (make_float2(pixel) + .5f - .5f * make_float2(p.size)) * p.unproject;
     Var<Guide> g;
     g.position = make_float4(make_float3(xy, 1.f) * z, z);
-    g.normal_roughness = unpack_normal(make_uint4(0u, 0u, 0u, packed.x));
+    g.normal_roughness = sample.normal_roughness();
     g.identity = make_uint4(1u);
     return g;
 }

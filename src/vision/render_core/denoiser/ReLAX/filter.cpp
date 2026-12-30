@@ -5,12 +5,12 @@ namespace vision::relax {
 void Filter::CompactGeometry::prepare(Device &device, uint2 size) {
     identity = device.create_field2d<float4>(size, Storage::Buffer, "RELAX receiver identity");
     meta = device.create_field2d<uint>(size, Storage::Buffer, "RELAX packed temporal metadata");
-    spatial = device.create_field2d<uint2>(size, Storage::Texture, "RELAX normal and depth");
+    spatial = device.create_field2d<Spatial>(size, Storage::Texture, "RELAX normal and depth");
 }
 
 size_t Filter::CompactGeometry::allocated_bytes() const noexcept {
     const auto size = spatial.extent();
-    return identity.buffer().size_in_byte() + meta.buffer().size_in_byte() + size_t(size.x) * size.y * sizeof(uint2);
+    return identity.buffer().size_in_byte() + meta.buffer().size_in_byte() + size_t(size.x) * size.y * sizeof(FieldCodec<Spatial>::storage_type);
 }
 
 void Filter::reset() noexcept {

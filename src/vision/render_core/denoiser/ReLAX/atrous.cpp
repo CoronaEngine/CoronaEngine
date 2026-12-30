@@ -25,14 +25,15 @@ Float2 offset_random(const Uint2 &pixel, const Uint &frame) {
 
 void Filter::compile_atrous(Device &device) {
     auto compile = [&](bool first, bool last, bool compact = false) {
-        Kernel kernel = [first, last, compact](Var<FilterParam> p) {
+        Kernel kernel = [first, last, compact](Var<FilterParam> args) {
+            FilterView p{std::move(args)};
             ocarina::configure_block(16u, last ? 8u : 4u);
             Uint idx = dispatch_id(); Int2 pixel = make_int2(dispatch_idx().xy());
             if (first && !compact) {
                 // Clear all missing stamps on reset, including after a frame counter restart.
                 $if(p.history_valid != 0u) { skip_empty_group(p); };
             } else skip_empty_group(p);
-            Bool missing = compact ? as<float>(read_spatial(p, pixel).y) <= 0.f : empty_plane(p, idx);
+            Bool missing = compact ? p.spatial.read(pixel).depth() <= 0.f : empty_plane(p, idx);
             $if(missing) {
                 if (first && !compact) {
                     $if(p.history_valid == 0u) {
@@ -41,7 +42,7 @@ void Filter::compile_atrous(Device &device) {
                     };
                 }
                 if (last) {
-                    Bool present = compact ? read_spatial(p, pixel).x != 0u : field2d_view(p.positions).read_at(idx).x != 0.f;
+                    Bool present = compact ? p.spatial.read(pixel).miss_present() : field2d_view(p.positions).read_at(idx).x != 0.f;
                     $if(p.compose != 0u && present) {
                         Float3 raw = field2d_view(p.raw_diffuse).read_at(idx).xyz() + field2d_view(p.raw_specular).read_at(idx).xyz();
                         field2d_view(p.composite).write_at(idx, make_float4(field2d_view(p.base_radiance).read_at(idx).xyz() + raw, 1.f));
@@ -171,7 +172,7 @@ void Filter::compile_atrous(Device &device) {
                     // The first step always has unit stride. Share its 3x3
                     // illumination footprint with the variance estimate.
                     const int slot = 3 * y + x + 4;
-                    Bool empty = compact ? as<float>(read_spatial(p, pixel + make_int2(x, y)).y) <= 0.f : empty_plane(p, tap);
+                    Bool empty = compact ? p.spatial.read(pixel + make_int2(x, y)).depth() <= 0.f : empty_plane(p, tap);
                     taps_d[slot] = select(empty, make_float4(0.f), read_d(tap));
                     taps_s[slot] = select(empty, make_float4(0.f), read_s(tap));
                     d += taps_d[slot] * w; s += taps_s[slot] * w;

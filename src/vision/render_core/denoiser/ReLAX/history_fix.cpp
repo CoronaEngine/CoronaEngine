@@ -3,7 +3,8 @@
 
 namespace vision::relax {
 static Shader<void(FilterParam)> compile_fix(Device &device, bool compact) {
-    Kernel fix = [compact](Var<FilterParam> p) {
+    Kernel fix = [compact](Var<FilterParam> args) {
+        FilterView p{std::move(args)};
         ocarina::configure_block(16u, 4u);
         Uint idx = dispatch_id(); Int2 pixel = make_int2(dispatch_idx().xy());
         skip_empty_group(p);
@@ -17,7 +18,7 @@ static Shader<void(FilterParam)> compile_fix(Device &device, bool compact) {
                 d = data.diffuse_fast; s = data.specular_fast;
             }
         };
-        Bool missing = compact ? read_spatial(p, pixel).y == 0u : empty_plane(p, idx);
+        Bool missing = compact ? p.spatial.read(pixel).missing() : empty_plane(p, idx);
         $if(missing) { $return(); };
         auto geometry_at = [&](const Uint &i, const Int2 &pos) {
             return compact ? spatial_guide(p, pos) : load_geometry(p, i);

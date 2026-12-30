@@ -1,5 +1,6 @@
 #pragma once
 #include "config.h"
+#include "spatial.h"
 #include "math/geometry.h"
 #include "gpu_runtime/runtime.h"
 #include <array>
@@ -91,7 +92,7 @@ class Filter {
     struct CompactGeometry {
         Field2D<float4> identity;
         Field2D<uint> meta;
-        Field2D<uint2> spatial;
+        Field2D<Spatial> spatial;
         void prepare(Device &device, uint2 size);
         [[nodiscard]] size_t allocated_bytes() const noexcept;
     };

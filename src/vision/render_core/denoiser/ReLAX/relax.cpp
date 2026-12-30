@@ -267,7 +267,7 @@ Shader<void(PrefixParam)> ReLAX::compile_prefix(bool compact) {
             // Zero depth skips filtering. Remember occupied misses (sky) for composition.
             Float4 miss = make_float4(cast<float>(present), 0.f, 0.f, 0.f);
             if (compact) {
-                field2d_view<uint2>(p.spatial).write(make_int2(dispatch_idx().xy()), make_uint2(cast<uint>(present), 0u));
+                write_spatial_miss(p.spatial, present);
             } else { field2d_view(p.output).write_at(i, miss); }
             $return();
         };
@@ -308,9 +308,7 @@ Shader<void(PrefixParam)> ReLAX::compile_prefix(bool compact) {
             field2d_view(p.factors).write_at(n + i, a.y);
             field2d_view(p.factors).write_at(2u * n + i, b.x);
             field2d_view(p.factors).write_at(3u * n + i, b.y);
-            Uint4 attributes = pack_attributes(guide.identity, guide.normal_roughness);
-            field2d_view<uint2>(p.spatial).write(make_int2(dispatch_idx().xy()), make_uint2(attributes.w, as<uint>(guide.position.w)));
-            attributes.w = pack_previous_normal(unpack_normal(attributes));
+            Uint4 attributes = write_spatial(p.spatial, guide.identity, guide.normal_roughness, guide.position.w);
             field2d_view(p.geometry).write_at(i, as<float4>(attributes));
         } else {
             field2d_view(p.output).write_at(i, guide.position);
