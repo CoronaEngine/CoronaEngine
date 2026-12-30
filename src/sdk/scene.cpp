@@ -291,7 +291,7 @@ void push_visibility(detail::ActorRecord& record, bool visible) {
     command.optics_handle = record.optics_handle;
     command.fields = Corona::OpticsField::Visible;
     command.visible = visible;
-    Corona::OpticsCommandChannel::instance().commands().push(command);
+    Corona::OpticsCommandChannel::instance().push(command);
     record.visible = visible;
 }
 
@@ -337,7 +337,7 @@ void push_materials(detail::ActorRecord& record, const std::vector<MaterialOverr
     command.fields = Corona::OpticsField::MaterialOverrides;
     command.material_overrides =
         std::make_shared<const Corona::Materials::Overrides>(to_engine_overrides(overrides));
-    Corona::OpticsCommandChannel::instance().commands().push(command);
+    Corona::OpticsCommandChannel::instance().push(command);
 }
 
 using SdkJson = nlohmann::json;
@@ -428,7 +428,7 @@ void push_principled(detail::ActorRecord& record,
     command.fields = Corona::OpticsField::Principled;
     command.principled = std::make_shared<const Corona::Materials::Principled>(
         to_engine_principled(appearance));
-    Corona::OpticsCommandChannel::instance().commands().push(command);
+    Corona::OpticsCommandChannel::instance().push(command);
 }
 
 // One counted cache pin per scene and model, shared by all local handles and actors.
@@ -1381,7 +1381,7 @@ Status Actor::set_mechanics(const MechanicsState& state) {
     SceneGuard lock(scene_->mutex);
     const auto* record = live_record(*scene_, id_);
     if (!record) return Status::StaleHandle;
-    Corona::MechanicsCommandChannel::instance().commands().push(command);
+    Corona::MechanicsCommandChannel::instance().push(command);
     changed(*scene_, "ActorPropertyChanged", record->guid, "mechanics");
     return Status::Ok;
 }

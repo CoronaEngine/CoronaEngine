@@ -177,7 +177,7 @@ void AcousticsSystem::process_stop_request(std::uint64_t resource_id, EntityId a
 namespace {
 
 /// 应用入站声学参数命令（P3）：单写者入口，tick 开头一次。
-void apply_pending_acoustics_updates(const std::vector<Corona::AcousticsUpdateCommand>& commands) {
+void apply_pending_acoustics_updates(std::span<const Corona::AcousticsUpdateCommand> commands) {
     for (const auto& command : commands) {
         auto* device = Corona::Ecs::try_get<Corona::AcousticsDevice>(command.acoustics_handle);
         if (!device) {

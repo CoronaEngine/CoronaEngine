@@ -8,16 +8,11 @@
 /// 通道放在领域自己的头里（理由见 mechanics_commands.h）：不进 shared_data_hub.h，
 /// 避免每加一个命令类型就让全仓 600 个 TU 重编。
 
-#include <kernel/command/command_buffer.h>
 #include <kernel/core/runtime_context.h>
+#include <kernel/execution/state_channel.h>
 #include <systems/optics/material_source.h>
-#include <kernel/core/runtime_context.h>
-#include <kernel/command/snapshot_channel.h>
-#include <kernel/core/runtime_context.h>
 #include <core/shared_data_hub.h>
-#include <kernel/core/runtime_context.h>
 #include <ecs/access.h>
-#include <kernel/core/runtime_context.h>
 
 #include <algorithm>
 #include <chrono>
@@ -99,24 +94,29 @@ struct OpticsUpdateKey {
         return command.optics_handle;
     }
 
-    static void merge(OpticsUpdateCommand& pending, const OpticsUpdateCommand& next) noexcept {
-        if (has_optics_field(next.fields, OpticsField::Visible)) pending.visible = next.visible;
-        if (has_optics_field(next.fields, OpticsField::EnableLighting)) pending.enable_lighting = next.enable_lighting;
-        if (has_optics_field(next.fields, OpticsField::Metallic)) pending.metallic = next.metallic;
-        if (has_optics_field(next.fields, OpticsField::Roughness)) pending.roughness = next.roughness;
-        if (has_optics_field(next.fields, OpticsField::Subsurface)) pending.subsurface = next.subsurface;
-        if (has_optics_field(next.fields, OpticsField::Specular)) pending.specular = next.specular;
-        if (has_optics_field(next.fields, OpticsField::SpecularTint)) pending.specular_tint = next.specular_tint;
-        if (has_optics_field(next.fields, OpticsField::Anisotropic)) pending.anisotropic = next.anisotropic;
-        if (has_optics_field(next.fields, OpticsField::Sheen)) pending.sheen = next.sheen;
-        if (has_optics_field(next.fields, OpticsField::SheenTint)) pending.sheen_tint = next.sheen_tint;
-        if (has_optics_field(next.fields, OpticsField::Clearcoat)) pending.clearcoat = next.clearcoat;
-        if (has_optics_field(next.fields, OpticsField::ClearcoatGloss)) pending.clearcoat_gloss = next.clearcoat_gloss;
-        if (has_optics_field(next.fields, OpticsField::Ambient)) pending.ambient = next.ambient;
-        if (has_optics_field(next.fields, OpticsField::Diffuse)) pending.diffuse = next.diffuse;
-        if (has_optics_field(next.fields, OpticsField::SpecularColor)) pending.specular_color = next.specular_color;
-        if (has_optics_field(next.fields, OpticsField::Shininess)) pending.shininess = next.shininess;
+    // Queue coalescing and read-your-writes use the same field mask.
+    template <typename Target>
+    static void project(Target& target, const OpticsUpdateCommand& next) {
+        if (has_optics_field(next.fields, OpticsField::Visible)) target.visible = next.visible;
+        if (has_optics_field(next.fields, OpticsField::EnableLighting)) target.enable_lighting = next.enable_lighting;
+        if (has_optics_field(next.fields, OpticsField::Metallic)) target.metallic = next.metallic;
+        if (has_optics_field(next.fields, OpticsField::Roughness)) target.roughness = next.roughness;
+        if (has_optics_field(next.fields, OpticsField::Subsurface)) target.subsurface = next.subsurface;
+        if (has_optics_field(next.fields, OpticsField::Specular)) target.specular = next.specular;
+        if (has_optics_field(next.fields, OpticsField::SpecularTint)) target.specular_tint = next.specular_tint;
+        if (has_optics_field(next.fields, OpticsField::Anisotropic)) target.anisotropic = next.anisotropic;
+        if (has_optics_field(next.fields, OpticsField::Sheen)) target.sheen = next.sheen;
+        if (has_optics_field(next.fields, OpticsField::SheenTint)) target.sheen_tint = next.sheen_tint;
+        if (has_optics_field(next.fields, OpticsField::Clearcoat)) target.clearcoat = next.clearcoat;
+        if (has_optics_field(next.fields, OpticsField::ClearcoatGloss)) target.clearcoat_gloss = next.clearcoat_gloss;
+        if (has_optics_field(next.fields, OpticsField::Ambient)) target.ambient = next.ambient;
+        if (has_optics_field(next.fields, OpticsField::Diffuse)) target.diffuse = next.diffuse;
+        if (has_optics_field(next.fields, OpticsField::SpecularColor)) target.specular_color = next.specular_color;
+        if (has_optics_field(next.fields, OpticsField::Shininess)) target.shininess = next.shininess;
+    }
 
+    static void merge(OpticsUpdateCommand& pending, const OpticsUpdateCommand& next) noexcept {
+        project(pending, next);
         constexpr auto material_fields = OpticsField::MaterialOverrides | OpticsField::Principled |
                                          OpticsField::MediumInterface;
         if (has_optics_field(next.fields, material_fields)) {
@@ -230,23 +230,14 @@ class OpticsScreenshotCommandChannel {
     Buffer commands_;
 };
 
-class OpticsCommandChannel {
+class OpticsCommandChannel
+    : public Kernel::StateChannel<OpticsSnapshot, OpticsUpdateCommand, OpticsUpdateKey> {
    public:
-    using Buffer = Kernel::CommandBuffer<OpticsUpdateCommand, OpticsUpdateKey,
-                                         Kernel::CoalescePolicy::LatestWins>;
-
     static OpticsCommandChannel& instance() {
         if (auto* owned = RuntimeContext::find<OpticsCommandChannel>()) return *owned;
         static OpticsCommandChannel legacy;
         return legacy;
     }
-
-    [[nodiscard]] Buffer& commands() { return commands_; }
-    [[nodiscard]] Kernel::SnapshotChannel<OpticsSnapshot>& snapshots() { return snapshots_; }
-
-   private:
-    Buffer commands_;
-    Kernel::SnapshotChannel<OpticsSnapshot> snapshots_;
 };
 
 inline OpticsSnapshotRow make_optics_row(EntityId handle, const OpticsDevice& device) {
@@ -284,58 +275,17 @@ inline void publish_optics_snapshot() {
         }
         snapshot.rows.push_back(make_optics_row(handle, device));
     }
-    OpticsCommandChannel::instance().snapshots().publish(std::move(snapshot));
+    OpticsCommandChannel::instance().publish(std::move(snapshot));
 }
 
 [[nodiscard]] inline std::optional<OpticsSnapshotRow> optics_row(EntityId handle) {
-    if (handle == 0) {
-        return std::nullopt;
-    }
-    auto snapshot = OpticsCommandChannel::instance().snapshots().read();
-    if (!snapshot) {
-        return std::nullopt;
-    }
-    for (const auto& row : snapshot->rows) {
-        if (row.handle == handle) {
-            return row;
-        }
-    }
-    return std::nullopt;
+    return OpticsCommandChannel::instance().row(handle);
 }
 
-/// 有效值 = 快照（已提交）+ 待处理命令（pending）
+/// 已发布快照叠加正在应用、尚未入帧的属性修改。
 [[nodiscard]] inline std::optional<OpticsSnapshotRow> optics_view(
     EntityId handle, bool initial_visibility = true) {
-    if (handle == 0) {
-        return std::nullopt;
-    }
-    std::optional<OpticsSnapshotRow> view = optics_row(handle);
-    if (const auto pending = OpticsCommandChannel::instance().commands().peek(handle)) {
-        if (!view.has_value()) {
-            view.emplace();
-            view->handle = handle;
-            // A pending material edit can precede the first published snapshot.
-            view->visible = initial_visibility;
-        }
-        const auto& f = pending->fields;
-        if (has_optics_field(f, OpticsField::Visible)) view->visible = pending->visible;
-        if (has_optics_field(f, OpticsField::EnableLighting)) view->enable_lighting = pending->enable_lighting;
-        if (has_optics_field(f, OpticsField::Metallic)) view->metallic = pending->metallic;
-        if (has_optics_field(f, OpticsField::Roughness)) view->roughness = pending->roughness;
-        if (has_optics_field(f, OpticsField::Subsurface)) view->subsurface = pending->subsurface;
-        if (has_optics_field(f, OpticsField::Specular)) view->specular = pending->specular;
-        if (has_optics_field(f, OpticsField::SpecularTint)) view->specular_tint = pending->specular_tint;
-        if (has_optics_field(f, OpticsField::Anisotropic)) view->anisotropic = pending->anisotropic;
-        if (has_optics_field(f, OpticsField::Sheen)) view->sheen = pending->sheen;
-        if (has_optics_field(f, OpticsField::SheenTint)) view->sheen_tint = pending->sheen_tint;
-        if (has_optics_field(f, OpticsField::Clearcoat)) view->clearcoat = pending->clearcoat;
-        if (has_optics_field(f, OpticsField::ClearcoatGloss)) view->clearcoat_gloss = pending->clearcoat_gloss;
-        if (has_optics_field(f, OpticsField::Ambient)) view->ambient = pending->ambient;
-        if (has_optics_field(f, OpticsField::Diffuse)) view->diffuse = pending->diffuse;
-        if (has_optics_field(f, OpticsField::SpecularColor)) view->specular_color = pending->specular_color;
-        if (has_optics_field(f, OpticsField::Shininess)) view->shininess = pending->shininess;
-    }
-    return view;
+    return OpticsCommandChannel::instance().view(handle, OpticsSnapshotRow{.visible = initial_visibility});
 }
 
 }  // namespace Corona

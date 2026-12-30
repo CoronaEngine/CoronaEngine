@@ -5,9 +5,8 @@
 /// 可写标量：volume / audio_enabled / resource_id；play()/stop() 也走这里的 FIFO 命令队列，
 /// 不再使用事件总线。
 
-#include <kernel/command/command_buffer.h>
 #include <kernel/core/runtime_context.h>
-#include <kernel/command/snapshot_channel.h>
+#include <kernel/execution/state_channel.h>
 #include <core/shared_data_hub.h>
 #include <ecs/access.h>
 
@@ -50,10 +49,16 @@ struct AcousticsUpdateKey {
         return command.acoustics_handle;
     }
 
+    // Queue coalescing and read-your-writes use the same field mask.
+    template <typename Target>
+    static void project(Target& target, const AcousticsUpdateCommand& next) {
+        if (has_acoustics_field(next.fields, AcousticsField::Volume)) target.volume = next.volume;
+        if (has_acoustics_field(next.fields, AcousticsField::AudioEnabled)) target.audio_enabled = next.audio_enabled;
+        if (has_acoustics_field(next.fields, AcousticsField::ResourceId)) target.resource_id = next.resource_id;
+    }
+
     static void merge(AcousticsUpdateCommand& pending, const AcousticsUpdateCommand& next) noexcept {
-        if (has_acoustics_field(next.fields, AcousticsField::Volume)) pending.volume = next.volume;
-        if (has_acoustics_field(next.fields, AcousticsField::AudioEnabled)) pending.audio_enabled = next.audio_enabled;
-        if (has_acoustics_field(next.fields, AcousticsField::ResourceId)) pending.resource_id = next.resource_id;
+        project(pending, next);
         pending.fields = pending.fields | next.fields;
     }
 };
@@ -86,10 +91,9 @@ struct AcousticsSnapshot {
     std::vector<AcousticsSnapshotRow> rows;
 };
 
-class AcousticsCommandChannel {
+class AcousticsCommandChannel
+    : public Kernel::StateChannel<AcousticsSnapshot, AcousticsUpdateCommand, AcousticsUpdateKey> {
    public:
-    using Buffer = Kernel::CommandBuffer<AcousticsUpdateCommand, AcousticsUpdateKey,
-                                         Kernel::CoalescePolicy::LatestWins>;
     using Playback = std::variant<AcousticsPlayCommand, AcousticsStopCommand>;
     using PlaybackBuffer = Kernel::CommandBuffer<Playback>;
 
@@ -99,7 +103,6 @@ class AcousticsCommandChannel {
         return legacy;
     }
 
-    [[nodiscard]] Buffer& commands() { return commands_; }
     // Keep the device patch and playback in the same consumer tick. A full
     // playback queue must leave the pending device view untouched.
     [[nodiscard]] bool submit(Playback playback) {
@@ -118,27 +121,23 @@ class AcousticsCommandChannel {
             patch.fields = AcousticsField::ResourceId;
             patch.resource_id = 0;
         }
-        if (patch.acoustics_handle != 0) commands_.push(patch);
+        if (patch.acoustics_handle != 0) push(patch);
         return true;
     }
 
     struct Pending {
-        std::vector<AcousticsUpdateCommand> updates;
+        std::span<const AcousticsUpdateCommand> updates;
         std::vector<Playback> playback;
     };
 
     [[nodiscard]] Pending drain() {
         std::lock_guard lock(playback_mutex_);
-        return {commands_.drain(), playback_.drain()};
+        return {begin_apply(), playback_.drain()};
     }
 
-    [[nodiscard]] Kernel::SnapshotChannel<AcousticsSnapshot>& snapshots() { return snapshots_; }
-
    private:
-    Buffer commands_;
     std::mutex playback_mutex_;
     PlaybackBuffer playback_;
-    Kernel::SnapshotChannel<AcousticsSnapshot> snapshots_;
 };
 
 inline AcousticsSnapshotRow make_acoustics_row(EntityId handle, const AcousticsDevice& device) {
@@ -162,48 +161,16 @@ inline void publish_acoustics_snapshot() {
         }
         snapshot.rows.push_back(make_acoustics_row(handle, device));
     }
-    AcousticsCommandChannel::instance().snapshots().publish(std::move(snapshot));
+    AcousticsCommandChannel::instance().publish(std::move(snapshot));
 }
 
 [[nodiscard]] inline std::optional<AcousticsSnapshotRow> acoustics_row(EntityId handle) {
-    if (handle == 0) {
-        return std::nullopt;
-    }
-    auto snapshot = AcousticsCommandChannel::instance().snapshots().read();
-    if (!snapshot) {
-        return std::nullopt;
-    }
-    for (const auto& row : snapshot->rows) {
-        if (row.handle == handle) {
-            return row;
-        }
-    }
-    return std::nullopt;
+    return AcousticsCommandChannel::instance().row(handle);
 }
 
-/// 有效值 = 快照（已提交）+ 待处理命令（pending）。
-/// 没有快照但有 pending 时也要能读出来 —— 例如"刚绑定资源就 play()"。
+/// 已发布快照叠加正在应用、尚未入帧的属性修改。
 [[nodiscard]] inline std::optional<AcousticsSnapshotRow> acoustics_view(EntityId handle) {
-    if (handle == 0) {
-        return std::nullopt;
-    }
-    std::optional<AcousticsSnapshotRow> view = acoustics_row(handle);
-    if (const auto pending = AcousticsCommandChannel::instance().commands().peek(handle)) {
-        if (!view.has_value()) {
-            view.emplace();
-            view->handle = handle;
-        }
-        if (has_acoustics_field(pending->fields, AcousticsField::Volume)) {
-            view->volume = pending->volume;
-        }
-        if (has_acoustics_field(pending->fields, AcousticsField::AudioEnabled)) {
-            view->audio_enabled = pending->audio_enabled;
-        }
-        if (has_acoustics_field(pending->fields, AcousticsField::ResourceId)) {
-            view->resource_id = pending->resource_id;
-        }
-    }
-    return view;
+    return AcousticsCommandChannel::instance().view(handle);
 }
 
 }  // namespace Corona

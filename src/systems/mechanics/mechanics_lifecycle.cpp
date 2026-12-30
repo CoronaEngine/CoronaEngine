@@ -235,7 +235,7 @@ namespace {
 /// 同一个 mechanics_handle 的连续命令已在入队侧合并成最后一条。
 void apply_pending_mechanics_updates() {
     auto& channel = Corona::MechanicsCommandChannel::instance();
-    auto commands = channel.commands().drain();
+    auto commands = channel.begin_apply();
     if (commands.empty()) {
         return;
     }

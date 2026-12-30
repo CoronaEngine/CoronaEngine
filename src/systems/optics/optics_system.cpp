@@ -1374,7 +1374,7 @@ void OpticsSystem::retire_closed_windows() {
 
 void apply_pending_optics_updates() {
     auto& channel = Corona::OpticsCommandChannel::instance();
-    auto commands = channel.commands().drain();
+    auto commands = channel.begin_apply();
     if (commands.empty()) {
         return;
     }

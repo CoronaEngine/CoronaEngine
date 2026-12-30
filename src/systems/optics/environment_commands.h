@@ -11,14 +11,10 @@
 ///
 /// `authored_lighting`（shared_ptr<json>）是结构负载，不进这条通道。
 
-#include <kernel/command/command_buffer.h>
 #include <kernel/core/runtime_context.h>
-#include <kernel/command/snapshot_channel.h>
-#include <kernel/core/runtime_context.h>
+#include <kernel/execution/state_channel.h>
 #include <core/shared_data_hub.h>
-#include <kernel/core/runtime_context.h>
 #include <ecs/access.h>
-#include <kernel/core/runtime_context.h>
 
 #include <algorithm>
 #include <cstdint>
@@ -82,24 +78,34 @@ struct EnvironmentUpdateKey {
         return command.environment_handle;
     }
 
+    // Queue coalescing and read-your-writes use the same field mask.
+    template <typename Target>
+    static void project(Target& target, const EnvironmentUpdateCommand& next) {
+        if (has_environment_field(next.fields, EnvironmentField::SunDirection)) target.sun_direction = next.sun_direction;
+        if (has_environment_field(next.fields, EnvironmentField::SunIntensity)) target.sun_intensity = next.sun_intensity;
+        if (has_environment_field(next.fields, EnvironmentField::SkyIntensity)) target.sky_intensity = next.sky_intensity;
+        if (has_environment_field(next.fields, EnvironmentField::Gravity)) target.gravity = next.gravity;
+        if (has_environment_field(next.fields, EnvironmentField::FloorY)) target.floor_y = next.floor_y;
+        if (has_environment_field(next.fields, EnvironmentField::FloorRestitution)) target.floor_restitution = next.floor_restitution;
+        if (has_environment_field(next.fields, EnvironmentField::FixedDt)) target.fixed_dt = next.fixed_dt;
+        if (has_environment_field(next.fields, EnvironmentField::Exposure)) target.exposure = next.exposure;
+        if (has_environment_field(next.fields, EnvironmentField::SunColor)) target.sun_color = next.sun_color;
+        if (has_environment_field(next.fields, EnvironmentField::AuthoredLighting)) {
+            target.authored_lighting_revision = next.authored_lighting_revision;
+        }
+        if (has_environment_field(next.fields, EnvironmentField::VisionDisplay)) {
+            target.vision_display = next.vision_display;
+        }
+    }
+
     static void merge(EnvironmentUpdateCommand& pending, const EnvironmentUpdateCommand& next) noexcept {
-        if (has_environment_field(next.fields, EnvironmentField::SunDirection)) pending.sun_direction = next.sun_direction;
-        if (has_environment_field(next.fields, EnvironmentField::SunIntensity)) pending.sun_intensity = next.sun_intensity;
-        if (has_environment_field(next.fields, EnvironmentField::SkyIntensity)) pending.sky_intensity = next.sky_intensity;
-        if (has_environment_field(next.fields, EnvironmentField::Gravity)) pending.gravity = next.gravity;
-        if (has_environment_field(next.fields, EnvironmentField::FloorY)) pending.floor_y = next.floor_y;
-        if (has_environment_field(next.fields, EnvironmentField::FloorRestitution)) pending.floor_restitution = next.floor_restitution;
-        if (has_environment_field(next.fields, EnvironmentField::FixedDt)) pending.fixed_dt = next.fixed_dt;
+        project(pending, next);
         // Imported scenes set scalar properties first, then the authored lighting
         // payload. Without this branch the merged command keeps the earlier
         // command's null payload while gaining the AuthoredLighting bit, which
         // clears the scene's only light source.
         if (has_environment_field(next.fields, EnvironmentField::AuthoredLighting)) {
             pending.authored_lighting = next.authored_lighting;
-            pending.authored_lighting_revision = next.authored_lighting_revision;
-        }
-        if (has_environment_field(next.fields, EnvironmentField::VisionDisplay)) {
-            pending.vision_display = next.vision_display;
         }
         pending.fields = pending.fields | next.fields;
     }
@@ -127,23 +133,14 @@ struct EnvironmentSnapshot {
     std::vector<EnvironmentSnapshotRow> rows;
 };
 
-class EnvironmentCommandChannel {
+class EnvironmentCommandChannel
+    : public Kernel::StateChannel<EnvironmentSnapshot, EnvironmentUpdateCommand, EnvironmentUpdateKey> {
    public:
-    using Buffer = Kernel::CommandBuffer<EnvironmentUpdateCommand, EnvironmentUpdateKey,
-                                         Kernel::CoalescePolicy::LatestWins>;
-
     static EnvironmentCommandChannel& instance() {
         if (auto* owned = RuntimeContext::find<EnvironmentCommandChannel>()) return *owned;
         static EnvironmentCommandChannel legacy;
         return legacy;
     }
-
-    [[nodiscard]] Buffer& commands() { return commands_; }
-    [[nodiscard]] Kernel::SnapshotChannel<EnvironmentSnapshot>& snapshots() { return snapshots_; }
-
-   private:
-    Buffer commands_;
-    Kernel::SnapshotChannel<EnvironmentSnapshot> snapshots_;
 };
 
 inline EnvironmentSnapshotRow make_environment_row(EntityId handle,
@@ -176,14 +173,14 @@ inline void publish_environment_snapshot() {
         }
         snapshot.rows.push_back(make_environment_row(handle, device));
     }
-    EnvironmentCommandChannel::instance().snapshots().publish(std::move(snapshot));
+    EnvironmentCommandChannel::instance().publish(std::move(snapshot));
 }
 
 /// 应用入站 Environment 命令（tick 边界阶段，所有节点之前）。
 /// 应用完立即发布快照：外部读到的是"本 tick 开始时的最终环境"。
 inline bool apply_pending_environment_updates() {
     auto& channel = EnvironmentCommandChannel::instance();
-    auto commands = channel.commands().drain();
+    auto commands = channel.begin_apply();
     bool applied = false;
 
     if (!commands.empty()) {
@@ -240,48 +237,12 @@ inline bool apply_pending_environment_updates() {
 }
 
 [[nodiscard]] inline std::optional<EnvironmentSnapshotRow> environment_row(EntityId handle) {
-    if (handle == 0) {
-        return std::nullopt;
-    }
-    auto snapshot = EnvironmentCommandChannel::instance().snapshots().read();
-    if (!snapshot) {
-        return std::nullopt;
-    }
-    for (const auto& row : snapshot->rows) {
-        if (row.handle == handle) {
-            return row;
-        }
-    }
-    return std::nullopt;
+    return EnvironmentCommandChannel::instance().row(handle);
 }
 
-/// 有效值 = 快照（已提交）+ 待处理命令（pending）
+/// 已发布快照叠加正在应用、尚未入帧的属性修改。
 [[nodiscard]] inline std::optional<EnvironmentSnapshotRow> environment_view(EntityId handle) {
-    if (handle == 0) {
-        return std::nullopt;
-    }
-    std::optional<EnvironmentSnapshotRow> view = environment_row(handle);
-    if (const auto pending = EnvironmentCommandChannel::instance().commands().peek(handle)) {
-        if (!view.has_value()) {
-            view.emplace();
-            view->handle = handle;
-        }
-        const auto fields = pending->fields;
-        if (has_environment_field(fields, EnvironmentField::SunDirection)) view->sun_direction = pending->sun_direction;
-        if (has_environment_field(fields, EnvironmentField::SunIntensity)) view->sun_intensity = pending->sun_intensity;
-        if (has_environment_field(fields, EnvironmentField::SkyIntensity)) view->sky_intensity = pending->sky_intensity;
-        if (has_environment_field(fields, EnvironmentField::Gravity)) view->gravity = pending->gravity;
-        if (has_environment_field(fields, EnvironmentField::FloorY)) view->floor_y = pending->floor_y;
-        if (has_environment_field(fields, EnvironmentField::FloorRestitution)) view->floor_restitution = pending->floor_restitution;
-        if (has_environment_field(fields, EnvironmentField::FixedDt)) view->fixed_dt = pending->fixed_dt;
-        if (has_environment_field(fields, EnvironmentField::Exposure)) view->exposure = pending->exposure;
-        if (has_environment_field(fields, EnvironmentField::AuthoredLighting)) {
-            view->authored_lighting_revision = pending->authored_lighting_revision;
-        }
-        if (has_environment_field(fields, EnvironmentField::SunColor)) view->sun_color = pending->sun_color;
-        if (has_environment_field(fields, EnvironmentField::VisionDisplay)) view->vision_display = pending->vision_display;
-    }
-    return view;
+    return EnvironmentCommandChannel::instance().view(handle);
 }
 
 }  // namespace Corona

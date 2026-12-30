@@ -12,6 +12,7 @@
 
 #include <kernel/command/snapshot_channel.h>
 #include <kernel/command/thread_affinity.h>
+#include <kernel/execution/state_channel.h>
 
 #include <atomic>
 #include <cstdio>
@@ -45,6 +46,56 @@ struct CameraSnapshot {
     std::uint64_t tick{0};
     std::vector<CameraRow> rows;
 };
+
+struct CameraKey {
+    static EntityId get(const CameraRow& row) { return row.handle; }
+    static void project(CameraRow& target, const CameraRow& patch) { target = patch; }
+};
+
+void test_state_handoff() {
+    Corona::Kernel::StateChannel<CameraSnapshot, CameraRow, CameraKey> channel;
+    channel.push({1, 1, 999});
+    CHECK(!channel.idle() && !channel.row(1));
+    const auto batch = channel.begin_apply();
+    CHECK(batch.size() == 1 && !channel.idle());
+    CHECK(!channel.view(0) && !channel.view(2));
+    const auto first = channel.view(1);
+    CHECK(first && first->a == 1 && !channel.row(1));
+    bool rejected = false;
+    try {
+        (void)channel.begin_apply();
+    } catch (const std::logic_error&) {
+        rejected = true;
+    }
+    CHECK(rejected);
+    channel.publish({1, {{1, 1, 999}}});
+    CHECK(channel.idle());
+
+    // A reader may skip revisions, but must never regress when a patch leaves
+    // the queue or observe a snapshot mixed with an older applying batch.
+    std::atomic<bool> started{false}, done{false};
+    bool consistent = true;
+    std::thread reader([&] {
+        int last = 1;
+        do {
+            auto view = channel.view(1);
+            if (!view || view->a < last || view->a + view->b != 1000) consistent = false;
+            if (view) last = view->a;
+            started = true;
+        } while (!done);
+    });
+    while (!started) std::this_thread::yield();
+    for (int i = 2; i <= 2000; ++i) {
+        channel.push({1, i, 1000 - i});
+        const auto applying = channel.begin_apply();
+        channel.publish({static_cast<std::uint64_t>(i), {applying.front()}});
+    }
+    done = true;
+    reader.join();
+    CHECK(consistent);
+    const auto final = channel.row(1);
+    CHECK(final && final->a == 2000);
+}
 
 void test_read_before_publish() {
     Corona::Kernel::SnapshotChannel<CameraSnapshot> channel;
@@ -194,6 +245,7 @@ void test_thread_affinity() {
 
 int main() {
     std::printf("== SnapshotChannel / ThreadAffinity tests ==\n");
+    test_state_handoff();
     test_read_before_publish();
     test_publish_and_revision();
     test_old_snapshot_survives();

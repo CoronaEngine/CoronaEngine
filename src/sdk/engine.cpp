@@ -280,7 +280,7 @@ Status Engine::flush() {
                structural.commands().empty() && structural.pending_destroy_count() == 0 &&
                Corona::SceneCommandChannel::instance().commands().empty() &&
                Corona::MechanicsStructuralChannel::instance().commands().empty() &&
-               Corona::EnvironmentCommandChannel::instance().commands().empty();
+               Corona::EnvironmentCommandChannel::instance().idle();
     };
 
     using Clock = std::chrono::steady_clock;

@@ -13,6 +13,7 @@ set(CORONA_ENGINE_KERNEL_HEADER_FILES
     ${PROJECT_SOURCE_DIR}/src/kernel/entity_id.h
     ${PROJECT_SOURCE_DIR}/src/kernel/engine_events.h
     ${PROJECT_SOURCE_DIR}/src/kernel/execution/task_completion.h
+    ${PROJECT_SOURCE_DIR}/src/kernel/execution/state_channel.h
     ${PROJECT_SOURCE_DIR}/src/kernel/command/command_buffer.h
     ${PROJECT_SOURCE_DIR}/src/kernel/command/snapshot_channel.h
     ${PROJECT_SOURCE_DIR}/src/kernel/command/thread_affinity.h

@@ -17,6 +17,7 @@
 #include <systems/mechanics/mechanics_commands.h>
 #include <systems/mechanics/mechanics_structural_commands.h>
 #include <systems/optics/optics_commands.h>
+#include <systems/optics/environment_commands.h>
 #include <systems/acoustics/acoustics_commands.h>
 #include <systems/acoustics/acoustics_system.h>
 
@@ -274,10 +275,63 @@ void test_large_transform_batch() {
     hub.publish_transform_snapshot();
 }
 
+void test_environment_publication_handoff() {
+    using namespace Corona;
+    auto& channel = EnvironmentCommandChannel::instance();
+    const auto handle = Ecs::create_environment_entity(Ecs::CreateEnvironmentPayload{});
+    CHECK(handle != 0);
+    publish_environment_snapshot();
+    const auto before = environment_row(handle);
+    CHECK(before.has_value());
+
+    EnvironmentUpdateCommand first{};
+    first.environment_handle = handle;
+    first.fields = EnvironmentField::FloorY;
+    first.floor_y = -4.0f;
+    channel.push(first);
+    first.fields = EnvironmentField::Exposure | EnvironmentField::SunColor;
+    first.exposure = 2.0f;
+    first.sun_color = vec3(0.5f, 0.25f, 1.0f);
+    channel.push(first);
+
+    const auto applying = channel.begin_apply();
+    CHECK(applying.size() == 1 && applying[0].exposure == 2.0f);
+    CHECK(channel.pending().empty() && !channel.idle());
+    std::thread writer([&] {
+        EnvironmentUpdateCommand second{};
+        second.environment_handle = handle;
+        second.fields = EnvironmentField::Exposure;
+        second.exposure = 3.0f;
+        channel.push(second);
+    });
+    writer.join();
+
+    const auto preview = environment_view(handle);
+    CHECK(preview && preview->floor_y == -4.0f && preview->sun_color.y == 0.25f);
+    CHECK(preview && preview->exposure == 3.0f);
+    CHECK(before && environment_row(handle)->exposure == before->exposure);
+    auto& device = Ecs::get<EnvironmentDevice>(handle);
+    device.exposure = 2.0f;
+    device.floor_y = -4.0f;
+    device.sun_color = first.sun_color;
+    publish_environment_snapshot();
+    CHECK(!channel.idle());
+    CHECK(environment_row(handle)->exposure == 2.0f);
+    CHECK(environment_view(handle)->exposure == 3.0f);
+    CHECK(apply_pending_environment_updates());
+    CHECK(channel.idle() && environment_row(handle)->exposure == 3.0f);
+
+    channel.push(first);
+    (void)channel.begin_apply();
+    Ecs::destroy(handle);
+    publish_environment_snapshot();
+    CHECK(channel.idle() && !environment_view(handle));
+}
+
 void test_mechanics_command_and_snapshot() {
     auto& hub = SharedDataHub::instance();
     auto& channel = Corona::MechanicsCommandChannel::instance();
-    channel.commands().clear();
+    channel.clear_pending();
 
     const auto handle = Corona::Ecs::create_mechanics_entity(Corona::Ecs::CreateMechanicsPayload{});
     CHECK(handle != 0);
@@ -300,7 +354,7 @@ void test_mechanics_command_and_snapshot() {
     command.fields = Corona::MechanicsField::Mass | Corona::MechanicsField::BodyType;
     command.mass = 7.5f;
     command.body_type = Corona::BodyType::Static;
-    channel.commands().push(command);
+    channel.push(command);
 
     CHECK(Corona::mechanics_view(handle)->mass == 7.5f);
     CHECK(Corona::mechanics_view(handle)->body_type == Corona::BodyType::Static);
@@ -309,8 +363,9 @@ void test_mechanics_command_and_snapshot() {
 
     // LatestWins：同 handle 再推一条，合并成最后一条
     command.mass = 8.5f;
-    channel.commands().push(command);
-    const auto drained = channel.commands().drain();
+    channel.push(command);
+    const auto drained = channel.begin_apply();
+    CHECK(Corona::mechanics_view(handle)->mass == 8.5f);
     CHECK(drained.size() == 1);
     CHECK(drained[0].mass == 8.5f);
     CHECK(Corona::has_mechanics_field(drained[0].fields, Corona::MechanicsField::BodyType));
@@ -330,14 +385,14 @@ void test_mechanics_command_and_snapshot() {
     CHECK(Corona::mechanics_view(handle)->mass == 8.5f);
     CHECK(Corona::mechanics_row(handle)->mass == 8.5f);
 
-    channel.commands().clear();
+    channel.clear_pending();
     Corona::Ecs::destroy(handle);
 }
 
 void test_optics_command_and_snapshot() {
     auto& hub = SharedDataHub::instance();
     auto& channel = Corona::OpticsCommandChannel::instance();
-    channel.commands().clear();
+    channel.clear_pending();
 
     const auto handle = Corona::Ecs::create_optics_entity(Corona::Ecs::CreateOpticsPayload{});
     CHECK(handle != 0);
@@ -351,10 +406,10 @@ void test_optics_command_and_snapshot() {
     Corona::OpticsUpdateCommand material{};
     material.optics_handle = handle;
     material.fields = Corona::OpticsField::MaterialOverrides;
-    channel.commands().push(material);
+    channel.push(material);
     CHECK(!Corona::optics_view(handle, false)->visible);
     CHECK(Corona::optics_view(handle, true)->visible);
-    channel.commands().clear();
+    channel.clear_pending();
     Corona::publish_optics_snapshot();
     CHECK(Corona::optics_view(handle, false)->visible);
     CHECK(Corona::optics_row(handle).has_value());
@@ -367,7 +422,7 @@ void test_optics_command_and_snapshot() {
     command.fields = Corona::OpticsField::Metallic | Corona::OpticsField::Visible;
     command.metallic = 0.9f;
     command.visible = false;
-    channel.commands().push(command);
+    channel.push(command);
 
     CHECK(Corona::optics_view(handle)->metallic == 0.9f);
     CHECK(Corona::optics_view(handle)->visible == false);
@@ -376,8 +431,9 @@ void test_optics_command_and_snapshot() {
 
     // LatestWins：同 handle 再推一条，合并成最后一条
     command.metallic = 0.95f;
-    channel.commands().push(command);
-    const auto drained = channel.commands().drain();
+    channel.push(command);
+    const auto drained = channel.begin_apply();
+    CHECK(Corona::optics_view(handle)->metallic == 0.95f);
     CHECK(drained.size() == 1);
     CHECK(drained[0].metallic == 0.95f);
     CHECK(Corona::has_optics_field(drained[0].fields, Corona::OpticsField::Visible));
@@ -392,14 +448,14 @@ void test_optics_command_and_snapshot() {
     CHECK(Corona::optics_row(handle)->metallic == 0.95f);
     CHECK(Corona::optics_row(handle)->visible == false);
 
-    channel.commands().clear();
+    channel.clear_pending();
     Corona::Ecs::destroy(handle);
 }
 
 void test_acoustics_command_and_snapshot() {
     auto& hub = SharedDataHub::instance();
     auto& channel = Corona::AcousticsCommandChannel::instance();
-    channel.commands().clear();
+    channel.clear_pending();
 
     const auto handle = Corona::Ecs::create_acoustics_entity(Corona::Ecs::CreateAcousticsPayload{});
     CHECK(handle != 0);
@@ -420,14 +476,15 @@ void test_acoustics_command_and_snapshot() {
     command.fields = Corona::AcousticsField::ResourceId | Corona::AcousticsField::Volume;
     command.resource_id = 99;
     command.volume = 0.8f;
-    channel.commands().push(command);
+    channel.push(command);
 
     CHECK(Corona::acoustics_view(handle)->resource_id == 99);
     CHECK(Corona::acoustics_view(handle)->volume == 0.8f);
     CHECK(Corona::acoustics_row(handle)->resource_id == 42);  // 已提交值不变
 
     // 应用 + 发布后收敛
-    const auto drained = channel.commands().drain();
+    const auto drained = channel.begin_apply();
+    CHECK(Corona::acoustics_view(handle)->resource_id == 99);
     CHECK(drained.size() == 1);
     for (const auto& incoming : drained) {
         if (auto device = Corona::Ecs::try_get<Corona::AcousticsDevice>(incoming.acoustics_handle)) {
@@ -449,12 +506,12 @@ void test_acoustics_command_and_snapshot() {
     bind.acoustics_handle = fresh;
     bind.fields = Corona::AcousticsField::ResourceId;
     bind.resource_id = 7;
-    channel.commands().push(bind);
+    channel.push(bind);
     CHECK(Corona::acoustics_view(fresh)->resource_id == 7);
-    channel.commands().clear();
+    channel.clear_pending();
     Corona::Ecs::destroy(fresh);
 
-    channel.commands().clear();
+    channel.clear_pending();
     Corona::Ecs::destroy(handle);
 }
 
@@ -619,29 +676,29 @@ void test_acoustics_owner_snapshot() {
     // With no scene or playback, the real owner tick can consume component
     // commands without opening an audio device. Do not publish on its behalf.
     auto& channel = Corona::AcousticsCommandChannel::instance();
-    channel.commands().clear();
+    channel.clear_pending();
     const auto handle = Corona::Ecs::create_acoustics_entity(Corona::Ecs::CreateAcousticsPayload{});
     Corona::AcousticsUpdateCommand command{};
     command.acoustics_handle = handle;
     command.fields = Corona::AcousticsField::Volume;
     command.volume = 0.75f;
-    channel.commands().push(command);
+    channel.push(command);
     command.fields = Corona::AcousticsField::AudioEnabled;
     command.audio_enabled = false;
-    channel.commands().push(command);
+    channel.push(command);
     command.fields = Corona::AcousticsField::ResourceId;
     command.resource_id = 42;
-    channel.commands().push(command);
+    channel.push(command);
     command.fields = Corona::AcousticsField::Volume;
     command.volume = 0.25f;
-    channel.commands().push(command);
+    channel.push(command);
     const auto pending = Corona::acoustics_view(handle);
     CHECK(pending && pending->volume == 0.25f);
     CHECK(pending && !pending->audio_enabled);
     CHECK(pending && pending->resource_id == 42);
     Corona::Systems::AcousticsSystem owner;
     owner.update();
-    CHECK(!channel.commands().peek(handle).has_value());
+    CHECK(!channel.pending().peek(handle).has_value());
     const auto committed = Corona::acoustics_view(handle);
     CHECK(committed.has_value());
     CHECK(committed && committed->volume == 0.25f);
@@ -652,7 +709,7 @@ void test_acoustics_owner_snapshot() {
     Corona::Ecs::destroy(handle);
     owner.update();
     CHECK(!Corona::acoustics_view(handle).has_value());
-    channel.snapshots().publish(Corona::AcousticsSnapshot{});
+    channel.publish(Corona::AcousticsSnapshot{});
 }
 
 void test_transform_writer_order() {
@@ -700,6 +757,7 @@ int main() {
     test_camera_move_coalescing();
     test_transform_command_and_snapshot();
     test_large_transform_batch();
+    test_environment_publication_handoff();
     test_mechanics_command_and_snapshot();
     test_optics_command_and_snapshot();
     test_acoustics_command_and_snapshot();
