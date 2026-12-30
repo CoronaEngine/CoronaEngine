@@ -77,19 +77,6 @@ class FakeScene:
         self.has_authored_lighting = False
         engine.scenes[self.id] = self
 
-    def snapshot(self):
-        self.engine.calls.append("scene.snapshot")
-        return {
-            "scene": {"name": self.name, "enabled": self.enabled, "simulation": self.simulation_enabled},
-            "environment": self.environment,
-            "active_camera": self.active_camera.id if self.active_camera else None,
-            "actors": [{key: vars(actor)[key] for key in
-                        ("guid", "name", "model_path", "visible", "transform", "materials", "mechanics")
-                        if vars(actor).get(key) is not None} for actor in self.actors],
-            "cameras": [{key: vars(camera)[key] for key in ("id", "pose", "view", "projection", "vision")}
-                        for camera in self.cameras],
-        }
-
     def destroy(self):
         del self.engine.scenes[self.id]
 
@@ -124,6 +111,7 @@ class FakeScene:
 class FakeEngine:
     def __init__(self):
         self.calls = []
+        self._reflection = {"read_consistent": self.read_consistent}
         self.scenes = {}
         self.next_id = 1
         self.actors = {}
@@ -150,6 +138,10 @@ class FakeEngine:
 
     def environment_desc(self):
         return {"sun_direction": [0, 1, 0], "sun_intensity": 200.0, "sky_intensity": 300.0}
+
+    def read_consistent(self, project):
+        self.calls.append("read")
+        return project()
 
 
 @pytest.fixture(autouse=True)
@@ -239,26 +231,26 @@ def test_save_without_a_project_is_refused(engine):
     assert raised.value.code == "NO_ACTIVE_PROJECT"
 
 
-def test_save_reads_one_scene_snapshot(engine, project):
+def test_save_reads_properties_without_flushing(engine, project):
     project_service.open_project(str(project))
     engine.calls.clear()
 
     written = project_service.save_project()
 
-    assert engine.calls == ["scene.snapshot"]
+    assert engine.calls == ["read"]
     assert Path(written["filepath"]).is_file()
     assert "g1" in Path(written["filepath"]).read_text(encoding="utf-8")
 
 
-def test_failed_snapshot_leaves_archive_untouched(engine, project, monkeypatch):
-    def expired(self):
+def test_failed_read_leaves_archive_untouched(engine, project, monkeypatch):
+    def expired(project):
         raise RuntimeError("camera expired")
 
     project_service.open_project(str(project))
     manifest = json.loads((project / "project.json").read_text(encoding="utf-8"))
     path = project / manifest["scenes"][0]["path"]
     before = path.read_bytes()
-    monkeypatch.setattr(FakeScene, "snapshot", expired)
+    monkeypatch.setitem(engine._reflection, "read_consistent", expired)
     with pytest.raises(BridgeError) as raised:
         project_service.save_project()
     assert raised.value.code == "SERVICE_FAILED"

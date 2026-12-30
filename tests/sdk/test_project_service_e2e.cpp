@@ -259,10 +259,8 @@ assert "scene" in result, result
         light({{"sun_intensity", 0}});
         light({{"sun_direction", {1, 0.5, 0}}, {"sky_intensity", 175.5}});
         CHECK(js("get", {{"target", owner}, {"name", "environment"}})["sun_intensity"] == 0);
-        auto snapshot = js("invoke", {{"target", owner}, {"name", "snapshot"}});
-        CHECK(snapshot.at("actors").at(0).at("guid") == "g1");
-        CHECK(snapshot.at("active_camera") == snapshot.at("cameras").at(0).at("id"));
-        CHECK(snapshot.at("environment").at("sun_intensity") == 0);
+        CHECK(!schema["types"]["Scene"]["methods"].contains("snapshot"));
+        CHECK(!schema["structures"].contains("SceneSnapshot"));
         auto ref = js("get", {{"target", owner}, {"name", "actors"}}).at(0);
         auto rows = js("get", {{"target", owner}, {"name", "actors"},
                                {"fields", {"id", "guid", "transform", "asset_state"}}});

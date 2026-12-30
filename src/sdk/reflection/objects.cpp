@@ -181,20 +181,6 @@ std::vector<std::weak_ptr<SceneEntry>> scenes() {
     return result;
 }
 
-SceneSnapshot SceneEntry::snapshot() const {
-    auto state = scene.snapshot();
-    if (!state) fail("scene expired during snapshot");
-    // Resolve bridge identities after releasing the scene lock. The object
-    // table takes its own lock before checking camera generations.
-    const auto active = state->active_camera;
-    for (auto& row : state->cameras) {
-        const bool selected = active == row.id;
-        row.id = camera_id_for(id, scene.camera(CameraId{row.id}));
-        if (selected) state->active_camera = row.id;
-    }
-    return std::move(*state);
-}
-
 std::vector<std::weak_ptr<ActorEntry>> SceneEntry::actors() const {
     std::vector<std::weak_ptr<ActorEntry>> result;
     for (const auto& actor : scene.actors())

@@ -9,6 +9,7 @@
 // every other thread only calls the SDK.
 
 #include <CoronaEngine.h>
+#include <kernel/execution/read_scope.h>
 
 #include <atomic>
 #include <cstdio>
@@ -103,18 +104,7 @@ int main() {
     const auto reader = [&]() {
         std::uint64_t cursor = 0;
         while (!stop_readers.load(std::memory_order_acquire)) {
-            const auto snapshot = scene.snapshot();
-            CHECK(snapshot.has_value());
-            if (snapshot) {
-                for (const auto& row : snapshot->actors) {
-                    CHECK(!row.guid.empty() && row.guid == row.name);
-                    CHECK(!row.mechanics);
-                }
-                if (snapshot->active_camera) {
-                    CHECK(snapshot->cameras.size() == 1 &&
-                          snapshot->cameras.front().id == *snapshot->active_camera);
-                }
-            }
+            Corona::Kernel::ReadScope read;
             const auto actors = scene.actors();
             for (const auto& actor : actors) {
                 if (!actor) continue;
@@ -131,8 +121,12 @@ int main() {
             (void)scene.assets();
             (void)scene.bounds();
             (void)scene.camera_count();
-            (void)scene.cameras();
-            (void)scene.active_camera();
+            const auto cameras = scene.cameras();
+            const auto active = scene.active_camera();
+            const auto selected = active.id().bits;
+            const bool consistent = !selected ||
+                (cameras.size() == 1 && cameras.front().id().bits == selected);
+            if (read.valid()) CHECK(consistent);
             (void)scene.enabled();
             (void)scene.simulation_enabled();
             (void)scene.revision();
@@ -231,7 +225,6 @@ int main() {
     CHECK(scene.camera_count() == 0);
 
     CHECK(engine.destroy_scene(scene) == Status::Ok);
-    CHECK(!scene.snapshot());
 
     if (g_failures == 0) std::printf("SdkSceneThreadsTests: all checks passed\n");
     Engine::instance().shutdown();

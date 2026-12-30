@@ -83,10 +83,6 @@ void register_sdk_values(Reflection::Registration& batch) {
     descriptor<MoveInput>(batch, "move_input");
     descriptor<SoundDesc>(batch, "sound_desc");
     batch.reflect<MoveState, SdkReflection>();
-    batch.reflect<SceneProperties, SdkReflection>();
-    batch.reflect<ActorSnapshot, SdkReflection>();
-    batch.reflect<SceneCameraSnapshot, SdkReflection>();
-    batch.reflect<SceneSnapshot, SdkReflection>();
     batch.reflect("engine.state", &engine_state);
 }
 

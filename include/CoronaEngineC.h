@@ -203,6 +203,10 @@ typedef struct reflection_api {
     void (ABI_CALL* release_result)(const reflection_result* result);
     abi_status (ABI_CALL* retain)(uint64_t borrowed, uint64_t* owned);
     abi_status (ABI_CALL* release)(uint64_t owned);
+    /* Synchronously run a read-only projection on this thread. Discard the
+     * result on ABI_NOT_READY (a participating source changed during the read).
+     * The callback is invoked once and must not throw across the ABI. */
+    abi_status (ABI_CALL* read_consistent)(abi_status (ABI_CALL* read)(void*), void* context);
 } reflection_api;
 
 /* Initialize and shut down on the host thread. Acquire a fresh snapshot

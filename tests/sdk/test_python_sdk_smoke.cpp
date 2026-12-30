@@ -260,9 +260,31 @@ camera.fov = 65.0
 assert camera.active
 assert world.camera_by_id(camera.id).pose.fov == 65.0
 from archive import live
-captured = world.snapshot()
-assert isinstance(captured, ce.SceneSnapshot)
-snapshot = live.reflected_value(captured)
+)PY"
+R"PY(
+assert not hasattr(world, "snapshot") and not hasattr(ce, "SceneSnapshot")
+# Inject an intervening SDK edit after enumeration, then check the rejected
+# projection never escapes and the next read starts clean.
+attempts = []
+def read_with_conflict():
+    rows = world.actors
+    attempts.append(len(rows))
+    if len(attempts) == 1:
+        actor.name = "retry"
+        return "obsolete"
+    return rows[0].name
+assert native.read_consistent(read_with_conflict) == "retry" and len(attempts) == 2
+actor.name = "py-box"
+def fail_projection():
+    _ = world.actors
+    raise ValueError("projection error")
+try:
+    native.read_consistent(fail_projection)
+except ValueError as exc:
+    assert str(exc) == "projection error"
+else:
+    raise AssertionError("projection error was swallowed")
+snapshot = native.read_consistent(lambda: live.scene_reads(world))
 row = next(r for r in snapshot["actors"] if r["guid"] == actor.guid)
 assert "mechanics" not in row
 assert row["transform"]["position"] == [2, 3, 4]
@@ -282,8 +304,8 @@ def expired(fn):
 expired(lambda: camera.fov)
 expired(lambda: eyes[0].id)
 assert not world.cameras and world.active_camera is None
-assert captured.cameras[0].pose.fov == 65.0
-assert world.snapshot().active_camera is None
+assert snapshot["cameras"][0]["pose"]["fov"] == 65.0
+assert native.read_consistent(lambda: live.scene_reads(world))["active_camera"] is None
 second = ce.engine.create_scene("other")
 other = second.id
 desc = ce.actor_desc()
@@ -422,7 +444,7 @@ loaded = built["world"]
 assert loaded.active_camera.id == built["cameras"][1]["camera"]
 assert loaded.active_camera.fov == 62 and not loaded.active_camera.vision.denoise
 assert loaded.environment.gravity.y == -3
-saved = live.reflected_value(loaded.snapshot())
+saved = native.read_consistent(lambda: live.scene_reads(loaded))
 assert saved["active_camera"] == built["cameras"][1]["camera"]
 row = saved["actors"][0]
 assert row["transform"]["position"] == [4, 5, 6] and abs(row["transform"]["rotation"]["yaw"] - 0.5) < 0.001

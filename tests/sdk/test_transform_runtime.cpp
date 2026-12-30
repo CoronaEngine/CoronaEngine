@@ -1,4 +1,5 @@
 #include <CoronaEngine.h>
+#include <kernel/execution/read_scope.h>
 #include <core/engine.h>
 #include <core/scene_runtime.h>
 #include <core/shared_data_hub.h>
@@ -114,9 +115,6 @@ int main(int argc, char** argv) {
     auto& hub = Corona::SharedDataHub::instance();
     CHECK(wait_until([] { return owner_held.load(); }));
     CHECK(!hub.transform_row(handle.load()));
-    const auto initial = scene.snapshot();
-    CHECK(initial && initial->actors.size() == 1 && initial->actors.front().mechanics &&
-          initial->actors.front().transform.position.x == 1.0f);
     CHECK(actor.transform().position.x == 1.0f);
     CHECK(actor.matrix()[3][0] == 1.0f && actor.matrix()[2][2] == 4.0f);
     hold_owner = false;
@@ -150,13 +148,19 @@ int main(int argc, char** argv) {
         CHECK(actor.transform().position.x == edit.position.x);
         CHECK(actor.matrix()[3][0] == edit.position.x);
     }
-    // The owner is blocked. Reading editable state must not wait for publication.
-    const auto pending = scene.snapshot();
-    CHECK(pending && pending->actors.size() == 1);
-    if (pending && pending->actors.size() == 1) {
-        const auto& pose = pending->actors.front().transform;
-        CHECK(pose.position.x == 42.0f && pose.rotation.yaw == 0.75f && pose.scale.z == 2.0f);
+    {
+        Corona::Kernel::ReadScope read;
+        CHECK(scene.actors().size() == 1);
+        CHECK(actor.transform().position.x == 42.0f);
+        CHECK(read.valid());
+        auto newer = edit;
+        newer.position.x = 43.0f;
+        CHECK(actor.set_transform(newer) == Status::Ok);
+        CHECK(actor.transform().position.x == 42.0f);
+        CHECK(!read.valid());
     }
+    CHECK(actor.transform().position.x == 43.0f);
+    CHECK(actor.set_transform(edit) == Status::Ok);
     const auto target = hub.transform_progress().submitted();
     CHECK(hub.transform_progress().published() < target);
     if (mode == "mechanics") {
@@ -183,8 +187,6 @@ int main(int argc, char** argv) {
     matrix[1][1] = -2.0f;
     matrix[3][0] = 73.0f;
     CHECK(actor.set_matrix(matrix) == Status::Ok);
-    CHECK(pending && pending->actors.size() == 1 &&
-          pending->actors.front().transform.position.x == 42.0f);
     const auto actual = actor.matrix();
     for (int c = 0; c < 4; ++c)
         for (int r = 0; r < 4; ++r) CHECK(actual[c][r] == matrix[c][r]);

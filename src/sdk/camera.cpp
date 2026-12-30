@@ -347,6 +347,7 @@ Status Camera::set_vision(const VisionSettings& settings, const std::string& res
     Corona::API::set_vision_render_mode(settings.render_mode, handle);
     Corona::API::set_vision_denoiser(settings.denoiser, handle);
     Corona::API::set_vision_denoise(settings.denoise, handle);
+    changed(*scene_, "CameraChanged", {}, "vision");
     return Status::Ok;
 }
 

@@ -150,7 +150,6 @@ void register_scene_objects(Reflection::Registration& batch) {
         .reflect<&SceneEntry::stop_sound>().param("sound")
         .reflect<&SceneEntry::apply_lighting>().meta("editor", false).param("environment").param("lighting")
         .reflect<&SceneEntry::play_sound>().param("desc").param("source", 0u)
-        .method("snapshot", &SceneEntry::snapshot)
         .reflect<&SceneEntry::changes_since>().param("sequence")
         .reflect<&SceneEntry::poll_actor_events>().meta("editor", false)
         .reflect<&SceneEntry::poll_triggers>().meta("editor", false).param("observer")

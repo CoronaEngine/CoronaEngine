@@ -2,6 +2,7 @@
 
 #include <ecs/structural_commands.h>
 #include <kernel/core/kernel_context.h>
+#include <kernel/execution/read_scope.h>
 #include <kernel/system/i_system_manager.h>
 #include <resource/model_import_options.h>
 #include <resource/resource_manager.h>
@@ -536,53 +537,6 @@ std::string Scene::name() const {
     return impl_->name;
 }
 
-namespace {
-Transform sdk_transform(const std::optional<TransformSnapshotRow>& view) {
-    if (!view) return Transform{};
-    Transform result;
-    result.position = view->position;
-    result.rotation = EulerRadians{view->euler_rotation.x, view->euler_rotation.y,
-                                   view->euler_rotation.z};
-    result.scale = view->scale;
-    return result;
-}
-}  // namespace
-
-std::optional<SceneSnapshot> Scene::snapshot() const {
-    if (!impl_) return std::nullopt;
-    SceneGuard lock(impl_->mutex);
-    if (!impl_->alive) return std::nullopt;
-
-    SceneSnapshot result;
-    result.scene = {impl_->name, impl_->enabled, impl_->simulation_enabled};
-    result.environment = environment();
-    const auto members = actors();
-    std::vector<EntityId> handles;
-    handles.reserve(members.size());
-    for (const auto& actor : members) {
-        handles.push_back(live_record(*impl_, actor.id_)->transform_handle);
-    }
-    const auto transforms = SharedDataHub::instance().transform_views(handles);
-    result.actors.reserve(members.size());
-    for (std::size_t i = 0; i < members.size(); ++i) {
-        const auto& actor = members[i];
-        auto& row = result.actors.emplace_back();
-        row.guid = actor.guid();
-        row.name = actor.name();
-        row.model_path = actor.model_path();
-        row.visible = actor.visible();
-        row.transform = sdk_transform(transforms[i]);
-        row.materials = actor.material_overrides();
-        if (actor.has_body()) row.mechanics = actor.mechanics();
-    }
-    if (const auto active = active_camera()) result.active_camera = active.id().bits;
-    for (const auto& camera : cameras()) {
-        result.cameras.push_back({camera.id().bits, camera.pose(), camera.view(),
-                                  camera.projection(), camera.vision()});
-    }
-    return result;
-}
-
 std::uint64_t Scene::revision() const {
     if (!impl_) return 0;
     SceneGuard lock(impl_->mutex);
@@ -833,11 +787,45 @@ Actor Scene::actor_by_guid(std::string_view guid) const {
     return actor(decode(found->second));
 }
 
+namespace {
+// A scene enumeration starts a versioned read. Keep only the values that
+// change independently of SDK edits (physics can publish during iteration).
+struct SceneRead {
+    std::shared_ptr<detail::SceneState> scene;
+    std::uint64_t revision;
+    std::unordered_map<EntityId, std::optional<TransformSnapshotRow>> transforms;
+
+    bool valid() const {
+        SceneGuard lock(scene->mutex);
+        return scene->alive && scene->revision == revision;
+    }
+};
+
+// Caller holds the scene lock. No lock crosses a reflection or script call.
+const SceneRead& pin_scene(Kernel::ReadScope& scope, const std::shared_ptr<detail::SceneState>& scene) {
+    return scope.pin(scene.get(), [&] {
+        SceneRead read{scene, scene->revision, {}};
+        std::vector<EntityId> handles;
+        handles.reserve(scene->actors.size());
+        for (const auto& record : scene->actors) {
+            if (record && record->alive) handles.push_back(record->transform_handle);
+        }
+        auto rows = SharedDataHub::instance().transform_views(handles);
+        read.transforms.reserve(handles.size());
+        for (std::size_t i = 0; i < handles.size(); ++i) {
+            read.transforms.emplace(handles[i], std::move(rows[i]));
+        }
+        return read;
+    });
+}
+}  // namespace
+
 std::vector<Actor> Scene::actors() const {
     std::vector<Actor> result;
     if (!impl_) return result;
     SceneGuard lock(impl_->mutex);
     if (!impl_->alive) return result;
+    if (auto* scope = Kernel::ReadScope::current()) pin_scene(*scope, impl_);
     result.reserve(impl_->actors.size());
     for (std::size_t index = 0; index < impl_->actors.size(); ++index) {
         const auto& record = impl_->actors[index];
@@ -1074,8 +1062,17 @@ Transform Actor::transform() const {
     auto* record = live_record(*scene_, id_);
     if (record == nullptr || record->transform_handle == 0) return Transform{};
 
-    const auto view = Corona::SharedDataHub::instance().transform_view(record->transform_handle);
-    return sdk_transform(view);
+    auto* scope = Kernel::ReadScope::current();
+    const auto view = scope
+        ? pin_scene(*scope, scene_).transforms.at(record->transform_handle)
+        : Corona::SharedDataHub::instance().transform_view(record->transform_handle);
+    if (!view) return Transform{};
+    Transform result;
+    result.position = view->position;
+    result.rotation = EulerRadians{view->euler_rotation.x, view->euler_rotation.y,
+                                   view->euler_rotation.z};
+    result.scale = view->scale;
+    return result;
 }
 
 Status Actor::set_transform(const Transform& transform) {

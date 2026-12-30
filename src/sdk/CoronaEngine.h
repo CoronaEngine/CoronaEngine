@@ -506,38 +506,6 @@ struct SceneChanges {
 /// returned value on scope exit. Empty means unattributed. Never used for authorization.
 [[nodiscard]] std::string exchange_operation_id(std::string id);
 
-struct SceneProperties {
-    std::string name;
-    bool enabled{};
-    bool simulation{};
-};
-
-struct ActorSnapshot {
-    std::string guid;
-    std::string name;
-    std::string model_path;
-    bool visible{};
-    Transform transform;
-    std::vector<MaterialOverride> materials;
-    std::optional<MechanicsState> mechanics;
-};
-
-struct SceneCameraSnapshot {
-    std::uint64_t id{};
-    Pose pose;
-    View view;
-    Projection projection;
-    VisionSettings vision;
-};
-
-struct SceneSnapshot {
-    SceneProperties scene;
-    EnvironmentState environment;
-    std::optional<std::uint64_t> active_camera;
-    std::vector<ActorSnapshot> actors;
-    std::vector<SceneCameraSnapshot> cameras;
-};
-
 /// A scene holds the actors and cameras the host builds. Proxies are cheap values: they are
 /// `{engine, scene}` plus an index, and a destroyed scene makes every proxy read as false.
 class Scene {
@@ -553,9 +521,6 @@ class Scene {
     /// Bumped by every mutation that landed. `revision()` before and after a multi-object read
     /// answers "did anything change under me".
     [[nodiscard]] std::uint64_t revision() const;
-
-    /// Detached editable state, including pending writes. Camera ids are CameraId::bits.
-    [[nodiscard]] std::optional<SceneSnapshot> snapshot() const;
 
     /// Independent per-scene cursors. Start at zero. On reset_required discard
     /// incremental state and refresh from a snapshot using the returned sequence.

@@ -3,6 +3,7 @@
 #include <CoronaEngineC.h>
 
 #include <algorithm>
+#include <cstddef>
 #include <deque>
 #include <map>
 #include <memory>
@@ -24,10 +25,17 @@ struct Error : std::runtime_error {
 };
 
 inline const reflection_api& checked(const reflection_api* api) {
-    if (!api || api->header.version != ABI_VERSION || api->header.size < sizeof(reflection_api) ||
+    if (!api || api->header.version != ABI_VERSION || api->header.size < offsetof(reflection_api, read_consistent) ||
         !api->acquire_snapshot || !api->release_snapshot || !api->release_result || !api->retain || !api->release)
         throw Error(ABI_NOT_READY, "Invalid reflection API");
     return *api;
+}
+
+// Older hosts end at release. Do not copy beyond the advertised prefix.
+inline reflection_api copy_api(const reflection_api& source) {
+    const auto& api = checked(&source);
+    return {api.header, api.acquire_snapshot, api.release_snapshot, api.release_result,
+            api.retain, api.release, api.header.size >= sizeof(reflection_api) ? api.read_consistent : nullptr};
 }
 
 template<class T>
@@ -52,7 +60,7 @@ struct Snapshot {
     std::unique_ptr<const reflection_snapshot, decltype(abi.release_snapshot)> view{nullptr, abi.release_snapshot};
     std::map<std::pair<uint64_t, uint64_t>, const reflection_type*> types;
 
-    explicit Snapshot(const reflection_api& api) : abi(checked(&api)) {
+    explicit Snapshot(const reflection_api& api) : abi(copy_api(api)) {
         const reflection_snapshot* data = nullptr;
         auto status = abi.acquire_snapshot(&data);
         view.reset(data);
