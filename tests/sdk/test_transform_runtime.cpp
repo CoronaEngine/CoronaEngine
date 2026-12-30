@@ -4,6 +4,7 @@
 #include <core/shared_data_hub.h>
 #include <ecs/structural_commands.h>
 #include <systems/optics/optics_commands.h>
+#include <systems/geometry/scene_commands.h>
 
 #include <atomic>
 #include <chrono>
@@ -122,6 +123,21 @@ int main(int argc, char** argv) {
     CHECK(!scene.simulation_enabled());
     hold_owner = true;
     CHECK(wait_until([] { return owner_held.load(); }));
+    if (mode == "mechanics") {
+        // A scene-only flush must wait even when there is no transform receipt.
+        CHECK(scene.set_enabled(true) == Status::Ok);
+        auto& queue = Corona::SceneCommandChannel::instance().commands();
+        const auto submitted = queue.stats().pushed;
+        CHECK(queue.stats().applied < submitted);
+        CHECK(engine.flush() == Status::Internal);
+        CHECK(queue.stats().applied < submitted);
+        hold_owner = false;
+        CHECK(engine.flush() == Status::Ok);
+        CHECK(queue.stats().applied >= submitted);
+        CHECK(wait_until([] { return !owner_held.load(); }));
+        hold_owner = true;
+        CHECK(wait_until([] { return owner_held.load(); }));
+    }
     auto edit = actor.transform();
     edit.rotation.yaw = 0.75f;
     edit.scale.z = 2.0f;
@@ -131,22 +147,22 @@ int main(int argc, char** argv) {
         CHECK(actor.transform().position.x == edit.position.x);
         CHECK(actor.matrix()[3][0] == edit.position.x);
     }
-    const auto target = hub.submitted_transform_sequence();
-    CHECK(hub.published_transform_sequence() < target);
+    const auto target = hub.transform_progress().submitted();
+    CHECK(hub.transform_progress().published() < target);
     if (mode == "mechanics") {
         auto& channel = Corona::Ecs::StructuralCommandChannel::instance();
         const auto budget = channel.no_progress_budget();
         channel.set_no_progress_budget(std::chrono::milliseconds(20));
         CHECK(engine.flush() == Status::Internal);
         channel.set_no_progress_budget(budget);
-        CHECK(hub.published_transform_sequence() < target);
+        CHECK(hub.transform_progress().published() < target);
         CHECK(actor.transform().position.x == 42.0f);
     }
     auto flush = std::async(std::launch::async, [&] { return engine.flush(); });
     CHECK(flush.wait_for(std::chrono::milliseconds(20)) == std::future_status::timeout);
     hold_owner = false;
     CHECK(flush.get() == Status::Ok);
-    CHECK(hub.published_transform_sequence() >= target);
+    CHECK(hub.transform_progress().published() >= target);
     const auto row = hub.transform_row(handle.load());
     CHECK(row && row->position.x == 42.0f);
     CHECK(row && row->euler_rotation.y == 0.75f && row->scale.z == 2.0f);
@@ -176,7 +192,7 @@ int main(int argc, char** argv) {
         ScreenshotDesc shot{};
         shot.path = "transform-cutoff.png";
         CHECK(actor.set_transform(edit) == Status::Ok);
-        const auto required = hub.submitted_transform_sequence();
+        const auto required = hub.transform_progress().submitted();
         const auto request = scene.request_screenshot(shot);
         CHECK(static_cast<bool>(request));
         auto requests = Corona::OpticsScreenshotCommandChannel::instance().commands().drain();

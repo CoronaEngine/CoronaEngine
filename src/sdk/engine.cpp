@@ -3,12 +3,10 @@
 #include <ecs/structural_commands.h>
 #include <resource/resource_manager.h>
 #include <systems/geometry/scene_commands.h>
-#include <systems/mechanics/mechanics_structural_commands.h>
-#include <systems/optics/environment_commands.h>
+#include <core/runtime_support.h>
 #include <core/engine.h>
 #include <core/engine_extensions.h>
 #include <core/scene_runtime.h>
-#include <core/shared_data_hub.h>
 #include "scene_state.h"
 #include "scene_events.h"
 #include <atomic>
@@ -213,25 +211,9 @@ void Engine::tick(double delta_seconds) {
     if (impl_->runtime == nullptr) return;
 
     const auto started = std::chrono::steady_clock::now();
-    const auto before = Corona::tick_boundary_count();
-    const auto& hub = Corona::SharedDataHub::instance();
-    const auto target = hub.submitted_transform_sequence();
+    const auto target = Corona::capture_tick_target();
     impl_->runtime->step();
-
-    // The boundary counter only advances when a shared tick boundary is installed by the systems
-    // DAG hook (the full runtime or the scene runtime). A runtime assembled without any DAG
-    // systems has no such boundary, so waiting would burn the full budget on every frame; that
-    // path gets pacing only.
-    if (Corona::Ecs::StructuralCommandChannel::instance().tick_boundary_installed()) {
-        // Advance: when tick() returns, at least one engine frame has run. Bounded so a paused
-        // DAG cannot hang the host.
-        const auto deadline = started + std::chrono::milliseconds(200);
-        while ((Corona::tick_boundary_count() == before ||
-                hub.published_transform_sequence() < target) &&
-               std::chrono::steady_clock::now() < deadline) {
-            std::this_thread::sleep_for(std::chrono::milliseconds(1));
-        }
-    }
+    Corona::wait_for_tick(target, started + std::chrono::milliseconds(200));
 
     // Pace: honour the host's requested wall time for this frame.
     if (delta_seconds > 0.0) {
@@ -270,34 +252,7 @@ Status Engine::flush() {
     std::lock_guard<std::mutex> host_lock(impl_->host_mutex);
     if (impl_->runtime == nullptr) return Status::ShuttingDown;
 
-    // A drained transform can still be in simulation. Wait for the snapshot covering this
-    // call's edits, without chasing newer edits submitted by concurrent producers.
-    auto& structural = Corona::Ecs::StructuralCommandChannel::instance();
-    const auto& hub = Corona::SharedDataHub::instance();
-    const auto target = hub.submitted_transform_sequence();
-    const auto settled = [&] {
-        return hub.published_transform_sequence() >= target &&
-               structural.commands().empty() && structural.pending_destroy_count() == 0 &&
-               Corona::SceneCommandChannel::instance().commands().empty() &&
-               Corona::MechanicsStructuralChannel::instance().commands().empty() &&
-               Corona::EnvironmentCommandChannel::instance().idle();
-    };
-
-    using Clock = std::chrono::steady_clock;
-    // A transform receipt can include a slow first render. Preserve the shorter
-    // queue-only timeout when no transform is awaiting publication.
-    const auto deadline = Clock::now() + (hub.published_transform_sequence() < target
-        ? structural.no_progress_budget() : std::chrono::milliseconds(100));
-    while (!settled()) {
-        if (structural.stopped() || !structural.tick_boundary_installed() ||
-            structural.affinity().is_owner_thread() || Clock::now() >= deadline) {
-            // The boundary is not advancing: the DAG is paused or wedged. Report it instead of
-            // pretending the writes landed.
-            return Status::Internal;
-        }
-        std::this_thread::sleep_for(std::chrono::milliseconds(1));
-    }
-    return Status::Ok;
+    return Corona::wait_for_scene_writes() ? Status::Ok : Status::Internal;
 }
 
 

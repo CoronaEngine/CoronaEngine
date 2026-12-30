@@ -84,6 +84,7 @@ inline bool apply_pending_mechanics_structural_commands() {
                 break;
         }
     }
+    channel.commands().acknowledge(commands.size());
     return true;
 }
 

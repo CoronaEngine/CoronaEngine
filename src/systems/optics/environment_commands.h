@@ -163,6 +163,7 @@ inline EnvironmentSnapshotRow make_environment_row(EntityId handle,
 
 /// 从槽位重建整份快照（只应在 tick 边界、应用完命令之后调用）
 inline void publish_environment_snapshot() {
+    EnvironmentCommandChannel::instance().finish_apply();
     EnvironmentSnapshot snapshot;
     snapshot.tick = EnvironmentCommandChannel::instance().snapshots().revision() + 1;
     for (const auto entity : Corona::Ecs::view<EnvironmentDevice>()) {

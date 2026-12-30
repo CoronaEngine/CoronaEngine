@@ -1559,7 +1559,7 @@ Result<ScreenshotId> Scene::request_screenshot(const ScreenshotDesc& desc) {
     // Queue after the record exists: an immediate rejection (bad camera/deadline) still has a
     // state cell to answer through.
     command.required_transform_sequence =
-        Corona::SharedDataHub::instance().submitted_transform_sequence();
+        Corona::SharedDataHub::instance().transform_progress().submitted();
     if (!Corona::OpticsScreenshotCommandChannel::instance().commands().push(std::move(command))) {
         promise->set_value(false);
     }

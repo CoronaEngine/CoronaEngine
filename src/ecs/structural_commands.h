@@ -54,6 +54,7 @@
 #include <kernel/command/command_buffer.h>
 #include <kernel/command/thread_affinity.h>
 #include <kernel/execution/task_completion.h>
+#include <kernel/execution/progress.h>
 #include <core/shared_data_hub.h>
 
 #include <horizon/core/logging.h>
@@ -628,6 +629,11 @@ class StructuralCommandChannel {
     StructuralCommandChannel& operator=(const StructuralCommandChannel&) = delete;
 
     [[nodiscard]] Buffer& commands() noexcept { return commands_; }
+    [[nodiscard]] Kernel::ProgressSignal& progress_signal() noexcept { return progress_signal_; }
+    [[nodiscard]] Kernel::ExecutionProgress destroy_progress() const {
+        std::lock_guard lock(destroy_mutex_);
+        return destroy_progress_;
+    }
 
     /// registry 的拥有者线程（DAG 线程）。重入判定与越界断言都用它。
     [[nodiscard]] Kernel::ThreadAffinity& affinity() noexcept { return affinity_; }
@@ -748,6 +754,7 @@ class StructuralCommandChannel {
     /// 与 Python 桥 `transition_and_cancel` 同一原则：停机不能让任何请求悬空。
     std::size_t on_dag_stopping(std::string_view reason) {
         stopped_.store(true, std::memory_order_release);
+        progress_signal_.notify();
         // 先让外部收口方清掉"等下一次边界"的状态，再结算结构请求：两边互不依赖，
         // 但清理先做，日志里"结算了多少"后面不会再被停机任务影响。
         run_boundary_stop_tasks();
@@ -888,6 +895,7 @@ class StructuralCommandChannel {
                     CFW_LOG_ERROR("[Ecs/StructuralCommand] {} failed: unknown exception", command.what);
                 }
             }
+            commands_.acknowledge(count);
             carryover_.erase(carryover_.begin(),
                              carryover_.begin() + static_cast<std::ptrdiff_t>(count));
         }
@@ -908,6 +916,11 @@ class StructuralCommandChannel {
                               destroy.what,
                               static_cast<unsigned long long>(destroy.handle));
             }
+        }
+
+        if (!destroys.empty()) {
+            std::lock_guard lock(destroy_mutex_);
+            destroy_progress_.finish_apply();
         }
 
         // 额外拥有者任务（网络同步的入站写入 / 出站序列化）：在实体集合已经定型
@@ -971,6 +984,7 @@ class StructuralCommandChannel {
             std::lock_guard lock(destroy_mutex_);
             const EntityId handle = payload.handle;
             destroy_queue_.push_back(DeferredDestroy{payload, what, handle});
+            destroy_progress_.submit();
         }
         record_deferred_destroy();
         return true;
@@ -991,6 +1005,7 @@ class StructuralCommandChannel {
             out.push_back(entry);
         }
         destroy_queue_.clear();
+        destroy_progress_.begin_apply();
         return out;
     }
 
@@ -1204,6 +1219,8 @@ class StructuralCommandChannel {
     std::atomic<std::int64_t> no_progress_override_ms_{structural_no_progress_override_ms()};
 
     /// 延迟销毁队列：自己的锁、**不设固定容量**（规模 = 被卸载场景的实体数）。
+    Kernel::ProgressSignal progress_signal_;
+    Kernel::ExecutionProgress destroy_progress_;
     mutable std::mutex destroy_mutex_;
     std::deque<DeferredDestroy> destroy_queue_;
 

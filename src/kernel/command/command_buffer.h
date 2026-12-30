@@ -65,6 +65,7 @@ class CommandBuffer {
         std::uint64_t drained{0};    ///< 成功出队的命令数
         std::uint64_t coalesced{0};  ///< 被更新的同 key 命令覆盖掉的旧命令数
         std::uint64_t dropped{0};    ///< 因容量上限被丢弃 / 拒绝的命令数
+        std::uint64_t applied{0};    ///< FIFO commands retired by an acknowledging owner
     };
 
     explicit CommandBuffer(std::size_t capacity = kDefaultCapacity)
@@ -223,6 +224,13 @@ class CommandBuffer {
     [[nodiscard]] bool empty() const { return size() == 0; }
 
     [[nodiscard]] std::size_t capacity() const noexcept { return capacity_; }
+
+    // Only the owner knows when a drained FIFO batch has actually finished.
+    // Budgeted consumers acknowledge the processed prefix, including skips.
+    void acknowledge(std::size_t count) requires(Policy == CoalescePolicy::Fifo) {
+        std::lock_guard lock(mutex_);
+        stats_.applied += count;
+    }
 
     [[nodiscard]] Stats stats() const {
         std::lock_guard<std::mutex> lock(mutex_);

@@ -549,8 +549,11 @@ void test_a_large_teardown_never_drops_a_destroy() {
     CHECK(destroy_ms < 2000);
     CHECK(channel.stats().deferred_destroys == stats_before.deferred_destroys + kCount);
 
+    const auto before_apply = channel.destroy_progress();
+    CHECK(before_apply.submitted() > before_apply.applied());
     // 一个边界把它们全部落地。
     Corona::Ecs::apply_pending_structural_commands();
+    CHECK(channel.destroy_progress().applied() == before_apply.submitted());
     CHECK(channel.pending_destroy_count() == 0);
     CHECK(channel.stats().applied_destroys == stats_before.applied_destroys + kCount);
     CHECK(entity_count() == entities_before - static_cast<std::size_t>(kCount));  // 全部落地

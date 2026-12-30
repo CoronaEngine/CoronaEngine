@@ -283,11 +283,16 @@ void test_fifo_batch() {
     CHECK(batch[0] && batch[1]);
     CHECK(queue.stats().dropped == 2 && queue.size() == 1);
     CHECK(*queue.drain().front() == 1);
+    CHECK(queue.stats().applied == 0);
+    queue.acknowledge(1);
     CHECK(queue.push_batch(batch));
     CHECK(!batch[0] && !batch[1]);
     auto all = queue.drain();
     CHECK(all.size() == 2 && *all[0] == 2 && *all[1] == 3);
     CHECK(queue.stats().pushed == 3 && queue.stats().drained == 3);
+    CHECK(queue.stats().applied == 1);
+    queue.acknowledge(2);
+    CHECK(queue.stats().applied == queue.stats().pushed);
 }
 
 void test_task_completion() {

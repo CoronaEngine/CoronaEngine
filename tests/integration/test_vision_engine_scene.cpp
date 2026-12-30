@@ -64,7 +64,7 @@ struct VisionEngineSceneTest {
         edit.fields = TransformField::Position;
         edit.position.x = 12.f;
         hub.enqueue_transform_update(edit);
-        const auto target = hub.submitted_transform_sequence();
+        const auto target = hub.transform_progress().submitted();
         auto submit = [](EntityId camera, std::uint64_t sequence) {
             OpticsScreenshotCommand request{};
             request.camera_handle = camera;
@@ -84,13 +84,13 @@ struct VisionEngineSceneTest {
         expect(delayed.wait_for(std::chrono::seconds(0)) == std::future_status::timeout,
                "a deferred screenshot was discarded");
         hub.apply_pending_transform_updates();
-        expect(hub.published_transform_sequence() < target && find_transform(pose)->position.x == 12.f,
+        expect(hub.transform_progress().published() < target && find_transform(pose)->position.x == 12.f,
                "the frame must have applied its edits before final snapshot publication");
         optics.begin_screenshot_frame();
         expect(optics.has_pending_screenshot(first), "the first eligible frame skipped its capture");
         hub.publish_transform_snapshot();
         hub.enqueue_transform_update(edit);
-        auto cancelled = submit(second, hub.submitted_transform_sequence());
+        auto cancelled = submit(second, hub.transform_progress().submitted());
         optics.begin_screenshot_frame();
         optics.fail_pending_screenshots(0);
         expect(!ready.get() && !delayed.get() && !cancelled.get(),
@@ -1480,7 +1480,7 @@ struct VisionEngineSceneTest {
             auto completion = std::make_shared<std::promise<bool>>();
             auto done = completion->get_future();
             OpticsScreenshotCommand request{handle, path, completion, std::chrono::steady_clock::now() + 90s};
-            request.required_transform_sequence = hub.submitted_transform_sequence();
+            request.required_transform_sequence = hub.transform_progress().submitted();
             OpticsScreenshotCommandChannel::instance().commands().push(std::move(request));
             if (after_cutoff) {
                 system.update();

@@ -115,6 +115,7 @@ void test_camera_pending_overlay() {
     CHECK(hub.camera_view(handle).width == 1024);
     CHECK(hub.camera_row(handle)->width == 800);
 
+    const auto first = hub.camera_progress();
     for (const auto& incoming : hub.drain_camera_moves()) {
         if (auto camera = Corona::find_camera(incoming.camera_handle)) {
             camera->position = incoming.position;
@@ -150,8 +151,16 @@ void test_camera_pending_overlay() {
     CHECK(preview.position.x == 12.0f && preview.near_plane == 0.25f);
     CHECK(preview.width == 1024 && preview.height == 768);
     CHECK(hub.camera_row(handle)->width == 800);
+    const auto second = hub.camera_progress();
+    CHECK(second.moves.submitted() > first.moves.submitted());
+    CHECK(second.settings.submitted() > first.settings.submitted());
+    CHECK(second.moves.applied() < first.moves.submitted());
+    CHECK(second.settings.applied() < first.settings.submitted());
     hub.publish_camera_snapshot();
 
+    const auto published = hub.camera_progress();
+    CHECK(published.moves.published() == first.moves.submitted());
+    CHECK(published.settings.published() == first.settings.submitted());
     CHECK(hub.camera_view(handle).position.x == 12.0f);
     CHECK(hub.camera_view(handle).far_plane == 500.0f);
     CHECK(hub.camera_row(handle)->position.x == 10.0f);
@@ -271,28 +280,28 @@ void test_transform_command_and_snapshot() {
     // An edit arriving after the cutoff must overlay the current batch, survive
     // its publication, and only be acknowledged by the following snapshot.
     hub.enqueue_transform_update(update);
-    const auto first = hub.submitted_transform_sequence();
+    const auto first = hub.transform_progress().submitted();
     CHECK(hub.apply_pending_transform_updates() == 1);
-    CHECK(hub.applied_transform_sequence() == first);
-    CHECK(hub.published_transform_sequence() < first);
+    CHECK(hub.transform_progress().applied() == first);
+    CHECK(hub.transform_progress().published() < first);
     update.fields = Corona::TransformField::Scale;
     update.scale.z = 3.0f;
     std::thread editor([&] { hub.enqueue_transform_update(update); });
     editor.join();
-    const auto second = hub.submitted_transform_sequence();
+    const auto second = hub.transform_progress().submitted();
     CHECK(second > first);
     CHECK(hub.transform_view(handle)->position.x == 9.0f);
     CHECK(hub.transform_view(handle)->scale.z == 3.0f);
     CHECK(hub.transform_row(handle)->position.x == 5.0f);
     Corona::find_transform(handle)->position.y = -2.0f;  // simulation
     hub.publish_transform_snapshot();
-    CHECK(hub.published_transform_sequence() == first);
+    CHECK(hub.transform_progress().published() == first);
     CHECK(hub.transform_row(handle)->scale.z == 1.0f);
     CHECK(hub.transform_view(handle)->position.y == -2.0f);
     CHECK(hub.transform_view(handle)->scale.z == 3.0f);
     CHECK(hub.apply_pending_transform_updates() == 1);
     hub.publish_transform_snapshot();
-    CHECK(hub.published_transform_sequence() == second);
+    CHECK(hub.transform_progress().published() == second);
     CHECK(hub.transform_row(handle)->scale.z == 3.0f);
     Corona::Ecs::destroy(handle);
     hub.publish_transform_snapshot();
@@ -313,10 +322,10 @@ void test_large_transform_batch() {
         edit.position.x = static_cast<float>(i);
         hub.enqueue_transform_update(edit);
     }
-    const auto target = hub.submitted_transform_sequence();
+    const auto target = hub.transform_progress().submitted();
     CHECK(hub.apply_pending_transform_updates() == count);
     hub.publish_transform_snapshot();
-    CHECK(hub.published_transform_sequence() == target);
+    CHECK(hub.transform_progress().published() == target);
     for (std::size_t i = 0; i < count; ++i) {
         CHECK(find_transform(handles[i])->position.x == static_cast<float>(i + 1));
         Ecs::destroy(handles[i]);
@@ -343,6 +352,7 @@ void test_environment_publication_handoff() {
     first.sun_color = vec3(0.5f, 0.25f, 1.0f);
     channel.push(first);
 
+    const auto target = channel.progress().submitted();
     const auto applying = channel.begin_apply();
     CHECK(applying.size() == 1 && applying[0].exposure == 2.0f);
     CHECK(channel.pending().empty() && !channel.idle());
@@ -365,6 +375,8 @@ void test_environment_publication_handoff() {
     device.sun_color = first.sun_color;
     publish_environment_snapshot();
     CHECK(!channel.idle());
+    CHECK(channel.progress().published() == target);
+    CHECK(channel.progress().submitted() > target);
     CHECK(environment_row(handle)->exposure == 2.0f);
     CHECK(environment_view(handle)->exposure == 3.0f);
     CHECK(apply_pending_environment_updates());

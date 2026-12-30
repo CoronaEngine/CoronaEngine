@@ -3,6 +3,9 @@
 #include <kernel/command/command_buffer.h>
 #include <kernel/command/snapshot_channel.h>
 #include <kernel/execution/state_query.h>
+#include <kernel/execution/progress.h>
+
+#include <limits>
 
 #include <memory>
 #include <mutex>
@@ -24,8 +27,22 @@ class StateChannel {
     using Buffer = CommandBuffer<Command, Key, CoalescePolicy::LatestWins>;
     using Row = typename StateQuery<Snapshot>::Row;
 
-    void push(Command command) { pending_.push(std::move(command)); }
-    void clear_pending() { pending_.clear(); }
+    std::uint64_t push(Command command) {
+        std::unique_lock lock(transition_);
+        pending_.push(std::move(command));
+        return progress_.submit();
+    }
+
+    void clear_pending() {
+        std::unique_lock lock(transition_);
+        pending_.clear();
+    }
+
+    [[nodiscard]] ExecutionProgress progress() const {
+        std::shared_lock lock(transition_);
+        return progress_;
+    }
+
     [[nodiscard]] const Buffer& pending() const { return pending_; }
     [[nodiscard]] const SnapshotChannel<Snapshot>& snapshots() const { return snapshots_; }
 
@@ -42,12 +59,21 @@ class StateChannel {
             throw std::logic_error("previous state batch is still awaiting publication");
         }
         pending_.drain_into(applying_);
+        progress_.begin_apply();
         return applying_;
+    }
+
+    // Call after writing the devices, before building a potentially large snapshot.
+    void finish_apply() {
+        std::unique_lock lock(transition_);
+        progress_.finish_apply();
     }
 
     void publish(Snapshot snapshot) {
         std::unique_lock lock(transition_);
         snapshots_.publish(std::move(snapshot));
+        progress_.finish_apply();
+        progress_.publish();
         applying_.clear();
     }
 
@@ -79,7 +105,9 @@ class StateChannel {
 
    private:
     mutable std::shared_mutex transition_;
-    Buffer pending_;
+    ExecutionProgress progress_;
+    // One patch per handle. Never silently evict an acknowledged edit.
+    Buffer pending_{(std::numeric_limits<std::size_t>::max)()};
     std::vector<Command> applying_;
     SnapshotChannel<Snapshot> snapshots_;
 };

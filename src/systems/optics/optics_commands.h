@@ -265,6 +265,7 @@ inline OpticsSnapshotRow make_optics_row(EntityId handle, const OpticsDevice& de
 
 /// 拥有者线程：从槽位重建整份快照（Optics 的写入完成之后调用）
 inline void publish_optics_snapshot() {
+    OpticsCommandChannel::instance().finish_apply();
     OpticsSnapshot snapshot;
     snapshot.tick = OpticsCommandChannel::instance().snapshots().revision() + 1;
     for (const auto entity : Corona::Ecs::view<OpticsDevice>()) {

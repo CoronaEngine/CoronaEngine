@@ -222,7 +222,17 @@ CameraSnapshotRow make_camera_row(EntityId handle, const CameraDevice& camera) {
 }  // namespace
 
 
+SharedDataHub::CameraProgress SharedDataHub::camera_progress() const {
+    std::lock_guard lock(camera_state_update_mutex_);
+    return camera_progress_;
+}
+
 void SharedDataHub::publish_camera_snapshot() {
+    {
+        std::lock_guard lock(camera_state_update_mutex_);
+        camera_progress_.moves.finish_apply();
+        camera_progress_.settings.finish_apply();
+    }
     CameraSnapshot snapshot;
     auto cameras = Ecs::all_components<Corona::CameraDevice>();
     for (auto camera_it = cameras.begin(); camera_it != cameras.end(); ++camera_it) {
@@ -235,6 +245,8 @@ void SharedDataHub::publish_camera_snapshot() {
     std::lock_guard lock(camera_state_update_mutex_);
     snapshot.tick = camera_snapshot_.revision() + 1;
     camera_snapshot_.publish(std::move(snapshot));
+    camera_progress_.moves.publish();
+    camera_progress_.settings.publish();
     applying_cameras_.clear();
 }
 
@@ -393,7 +405,7 @@ CameraSnapshotRow SharedDataHub::camera_view(EntityId camera_handle) const {
 void SharedDataHub::seed_transform_preview(EntityId handle, const ModelTransform& pose) {
     std::lock_guard lock(transform_update_mutex_);
     transform_previews_[handle] = snapshot_pose(handle, pose);
-    ++submitted_transform_sequence_;
+    transform_progress_.submit();
 }
 
 void SharedDataHub::enqueue_transform_update(TransformUpdateCommand command) {
@@ -404,12 +416,13 @@ void SharedDataHub::enqueue_transform_update(TransformUpdateCommand command) {
     // 单调序列排序，因此应用顺序与生产者线程的调度顺序无关。
     std::lock_guard lock(transform_update_mutex_);
     transform_updates_.push(std::move(command));
-    ++submitted_transform_sequence_;
+    transform_progress_.submit();
 }
 
 std::size_t SharedDataHub::apply_pending_transform_updates() {
     std::lock_guard lock(transform_update_mutex_);
     const auto commands = transform_updates_.drain();
+    transform_progress_.begin_apply();
     std::size_t applied = 0;
     for (const auto& command : commands) {
         if (const auto* pose = apply_transform_update(command)) {
@@ -419,23 +432,13 @@ std::size_t SharedDataHub::apply_pending_transform_updates() {
         }
     }
     // A cancelled or destroyed handle also settles its place in the batch.
-    applied_transform_sequence_ = submitted_transform_sequence_;
+    transform_progress_.finish_apply();
     return applied;
 }
 
-std::uint64_t SharedDataHub::submitted_transform_sequence() const {
+Kernel::ExecutionProgress SharedDataHub::transform_progress() const {
     std::lock_guard lock(transform_update_mutex_);
-    return submitted_transform_sequence_;
-}
-
-std::uint64_t SharedDataHub::applied_transform_sequence() const {
-    std::lock_guard lock(transform_update_mutex_);
-    return applied_transform_sequence_;
-}
-
-std::uint64_t SharedDataHub::published_transform_sequence() const {
-    const auto snapshot = transform_snapshot_.read();
-    return snapshot ? snapshot->applied_sequence : 0;
+    return transform_progress_;
 }
 
 void SharedDataHub::clear_transform_updates(EntityId transform_handle) {
@@ -455,8 +458,8 @@ void SharedDataHub::publish_transform_snapshot() {
         snapshot.rows.push_back(snapshot_pose(handle, Ecs::get<ModelTransform>(handle)));
     }
     std::lock_guard lock(transform_update_mutex_);
-    snapshot.applied_sequence = applied_transform_sequence_;
     transform_snapshot_.publish(std::move(snapshot));
+    transform_progress_.publish();
     transform_previews_.clear();
 }
 
@@ -569,12 +572,15 @@ void SharedDataHub::enqueue_camera_move(CameraMoveCommand command) {
     }
     // LatestWins：同一台相机只保留最后一条；出队顺序由 CommandBuffer 内部
     // 单调序列决定，与生产者线程的调度顺序无关。
+    std::lock_guard lock(camera_state_update_mutex_);
     camera_moves_.push(std::move(command));
+    camera_progress_.moves.submit();
 }
 
 std::vector<CameraMoveCommand> SharedDataHub::drain_camera_moves() {
     std::lock_guard lock(camera_state_update_mutex_);
     auto moves = camera_moves_.drain();
+    camera_progress_.moves.begin_apply();
     for (const auto& move : moves) applying_cameras_[move.camera_handle].include(move);
     return moves;
 }
@@ -615,7 +621,7 @@ void SharedDataHub::enqueue_camera_state_update(CameraStateUpdateCommand command
     if (pending.camera_handle == 0) {
         pending.camera_handle = command.camera_handle;
     }
-    pending.sequence = ++camera_state_update_sequence_;
+    pending.sequence = camera_progress_.settings.submit();
     pending.fields = pending.fields | command.fields;
 
     if (has_camera_state_field(command.fields, CameraStateUpdateField::Projection)) {
@@ -729,6 +735,7 @@ std::vector<CameraStateUpdateCommand> SharedDataHub::drain_camera_state_updates(
             updates.push_back(std::move(command));
         }
         pending_camera_state_updates_.clear();
+        camera_progress_.settings.begin_apply();
     }
 
     std::sort(updates.begin(), updates.end(), [](const auto& lhs, const auto& rhs) {

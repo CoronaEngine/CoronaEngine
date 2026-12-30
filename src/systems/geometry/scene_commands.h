@@ -155,7 +155,8 @@ inline void rebuild_scene_member_cache(Corona::SceneDevice& scene, Ecs::Entity s
 /// 成员类命令只改权威关系；处理完本批命令后，对涉及的场景各重建一次缓存。
 /// 幂等：没有命令时直接返回 false，不拿任何锁。
 inline bool apply_pending_scene_commands() {
-    auto commands = SceneCommandChannel::instance().commands().drain();
+    auto& queue = SceneCommandChannel::instance().commands();
+    auto commands = queue.drain();
     if (commands.empty()) {
         return false;
     }
@@ -327,10 +328,6 @@ inline bool apply_pending_scene_commands() {
         }
     }
 
-    if (touched_scenes.empty()) {
-        return true;
-    }
-
     // 缓存每个边界只重建一次；active camera 的失效回退也在这里收口。
     auto& actors = Ecs::ActorWorld::instance();
     for (const auto scene_handle : touched_scenes) {
@@ -349,6 +346,7 @@ inline bool apply_pending_scene_commands() {
                 scene->camera_handles.empty() ? 0 : scene->camera_handles.front();
         }
     }
+    queue.acknowledge(commands.size());
     return true;
 }
 

@@ -15,6 +15,8 @@
 #include <kernel/execution/state_channel.h>
 
 #include <atomic>
+#include <chrono>
+#include <future>
 #include <cstdio>
 #include <cstdint>
 #include <thread>
@@ -51,6 +53,54 @@ struct CameraKey {
     static EntityId get(const CameraRow& row) { return row.handle; }
     static void project(CameraRow& target, const CameraRow& patch) { target = patch; }
 };
+
+void test_progress_signal() {
+    using namespace std::chrono_literals;
+    using Clock = std::chrono::steady_clock;
+    Corona::Kernel::ProgressSignal signal;
+    std::atomic<int> progress{0};
+    std::promise<void> entered;
+    auto waiter = std::async(std::launch::async, [&] {
+        bool first = true;
+        return signal.wait_until(Clock::now() + 2s, [&] {
+            if (first) {
+                first = false;
+                entered.set_value();
+            }
+            return progress.load() >= 2;
+        });
+    });
+    entered.get_future().wait();
+    progress = 1;
+    signal.notify();
+    CHECK(waiter.wait_for(5ms) == std::future_status::timeout);
+    progress = 2;
+    signal.notify();
+    CHECK(waiter.wait_for(500ms) == std::future_status::ready);
+    CHECK(waiter.get());
+    CHECK(signal.wait_until(Clock::now(), [&] { return progress == 2; }));
+    CHECK(!signal.wait_until(Clock::now() + 1ms, [] { return false; }));
+}
+
+void test_publication_cutoff() {
+    Corona::Kernel::StateChannel<CameraSnapshot, CameraRow, CameraKey> channel;
+    const auto first = channel.push({1, 1, 999});
+    const auto second = channel.push({1, 2, 998});
+    CHECK(second == first + 1);
+    const auto batch = channel.begin_apply();
+    CHECK(batch.size() == 1 && channel.progress().applied() == 0);
+    const auto later = channel.push({1, 3, 997});
+    channel.finish_apply();
+    const auto applied = channel.progress();
+    CHECK(applied.submitted() == later && applied.applied() == second);
+    CHECK(applied.published() == 0);
+    channel.publish({1, {batch.front()}});
+    CHECK(channel.progress().published() == second && !channel.idle());
+    CHECK(channel.row(1)->a == 2 && channel.view(1)->a == 3);
+    const auto next = channel.begin_apply();
+    channel.publish({2, {next.front()}});
+    CHECK(channel.progress().published() == later && channel.idle());
+}
 
 void test_state_handoff() {
     Corona::Kernel::StateChannel<CameraSnapshot, CameraRow, CameraKey> channel;
@@ -245,6 +295,8 @@ void test_thread_affinity() {
 
 int main() {
     std::printf("== SnapshotChannel / ThreadAffinity tests ==\n");
+    test_progress_signal();
+    test_publication_cutoff();
     test_state_handoff();
     test_read_before_publish();
     test_publish_and_revision();

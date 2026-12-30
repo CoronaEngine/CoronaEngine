@@ -1571,7 +1571,7 @@ void OpticsSystem::begin_screenshot_frame() {
     // The DAG consumed this frame's transforms before simulation. Requests for
     // later edits stay incoming, with their original deadline and cancellation.
     drain_screenshot_commands();
-    const auto cutoff = SharedDataHub::instance().applied_transform_sequence();
+    const auto cutoff = SharedDataHub::instance().transform_progress().applied();
     std::lock_guard<std::mutex> lock(screenshot_mutex_);
     const auto ready_end = std::stable_partition(
         incoming_screenshots_.begin(), incoming_screenshots_.end(),

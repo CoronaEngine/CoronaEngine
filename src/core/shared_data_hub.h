@@ -7,6 +7,7 @@
 #include <kernel/entity_id.h>
 #include <kernel/command/command_buffer.h>
 #include <kernel/command/snapshot_channel.h>
+#include <kernel/execution/progress.h>
 #include <memory/gpu_mem_ledger.h>
 #include <resource/types/scene.h>  // Resource::IkChain（GeometryDevice::ik_chains）
 #include <resource/model_import_options.h>
@@ -558,7 +559,6 @@ struct TransformSnapshotRow {
 struct TransformSnapshot {
     std::uint64_t tick{0};
     std::vector<TransformSnapshotRow> rows;
-    std::uint64_t applied_sequence{0};
 };
 
 // ---------------------------------------------------------------------------
@@ -991,9 +991,7 @@ class SharedDataHub {
     /// Owner only. Apply the batch and keep its results visible until final publication.
     std::size_t apply_pending_transform_updates();
     void publish_transform_snapshot();
-    [[nodiscard]] std::uint64_t submitted_transform_sequence() const;
-    [[nodiscard]] std::uint64_t applied_transform_sequence() const;
-    [[nodiscard]] std::uint64_t published_transform_sequence() const;
+    [[nodiscard]] Kernel::ExecutionProgress transform_progress() const;
     [[nodiscard]] std::optional<TransformSnapshotRow> transform_row(
         EntityId transform_handle) const;
     /// 有效值 = 创建或应用变换后的预览（否则用已提交快照）+ 下一批待处理命令。
@@ -1011,6 +1009,11 @@ class SharedDataHub {
     /// 用一整份新快照替换当前快照（Optics，DAG 线程）
     /// 从相机槽位重建整份快照（Optics，DAG 线程；tick 内应用完命令之后调用）
     void publish_camera_snapshot();
+    struct CameraProgress {
+        Kernel::ExecutionProgress moves;
+        Kernel::ExecutionProgress settings;
+    };
+    [[nodiscard]] CameraProgress camera_progress() const;
     /// 创建时使用调用方的初始值播种，避免首帧读到空快照。
     void seed_camera_snapshot(EntityId camera_handle, const CameraDevice& device);
     /// 销毁相机时移除该行（避免把已释放的槽位暴露给读者）
@@ -1047,8 +1050,7 @@ class SharedDataHub {
     // At most one pending edit per handle. A fixed cap would silently discard
     // earlier actors' writes in a large scene while still acknowledging them.
     mutable std::mutex transform_update_mutex_;
-    std::uint64_t submitted_transform_sequence_{0};
-    std::uint64_t applied_transform_sequence_{0};
+    Kernel::ExecutionProgress transform_progress_;
     std::unordered_map<EntityId, TransformSnapshotRow> transform_previews_;
     Kernel::CommandBuffer<TransformUpdateCommand, TransformUpdateKey,
                           Kernel::CoalescePolicy::LatestWins>
@@ -1086,7 +1088,7 @@ class SharedDataHub {
     // 每台相机每个 setting 一份请求值：drain 之后保留，直到渲染线程确认或丢弃。
     std::unordered_map<EntityId, std::array<CameraVisionRequest, kCameraVisionSettingCount>>
         requested_camera_vision_;
-    std::uint64_t camera_state_update_sequence_{0};
+    CameraProgress camera_progress_;
     // Release is also the rollback path for failed creation. Never drop teardown at a fixed cap.
     Kernel::CommandBuffer<CameraReleaseCommand, CameraReleaseKey,
                           Kernel::CoalescePolicy::Fifo>
