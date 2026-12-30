@@ -386,3 +386,228 @@ def test_committed_text_is_opt_in_and_frame_local(tmp_path):
     state.start_text_input()
     game.stop()
     assert requests == [True, False, True, False]
+
+def test_independent_input_and_event_metadata(tmp_path):
+    (tmp_path / "game.json").write_text('{"input":{"defaults":false}}')
+    game, ctx, _, feed, info = make_runtime(tmp_path, [node("on_start", "n1")])
+    assert not info["error"] and game.controller is None
+    state = ctx.input
+    assert state.mouse.mode == "absolute"
+    received = []
+    game.runtime.key_down = received.append
+    game.runtime.mouse_down = received.append
+    feed.events = [
+        dict(kind="keyDown", code="Escape", scancode="Escape", timestamp_ns=123, modifier_mask=3),
+        dict(kind="mouse", event="down", button="left", x=50, y=30, clicks=2,
+             viewport_x=10, viewport_y=10, viewport_width=80, viewport_height=80,
+             scale_x=2, scale_y=2, modifier_mask=1),
+        dict(kind="keyUp", code="Escape", modifier_mask=0)]
+    game.update()
+    assert not game.paused and not state.modifiers.ctrl
+    assert received[0]["timestamp_ns"] == 123 and received[0]["modifiers"]["shift"]
+    assert received[1]["clicks"] == 2 and received[1]["modifiers"]["ctrl"]
+    assert state.mouse.viewport_position == (40, 20)
+    assert state.mouse.normalized_position == (0.5, 0.25)
+    assert state.mouse.pixel_position == (100, 60) and state.mouse.inside_viewport
+    state.mouse.set_viewport(60, 10, 80, 80)
+    assert not state.mouse.inside_viewport
+    state.mouse.mode = "relative"
+    game.set_ui_mode(True)
+    game.set_ui_mode(False)
+    assert state.mouse.mode == "relative"
+
+
+def test_script_mouse_requests_and_cancel():
+    from input_state import InputState
+    import pytest
+    requests, warps = [], []
+    state = InputState(set_mouse=lambda *args: requests.append(args),
+                       warp_mouse=lambda *args: warps.append(args))
+    mouse = state.mouse
+    mouse.mode = "absolute"
+    mouse.visible = False
+    mouse.confined = True
+    mouse.cursor = "pointer"
+    assert requests[-1][:4] == (False, False, True, "pointer")
+    mouse.set_position(3, 4)
+    assert warps == [(3, 4)]
+    mouse.set_cursor_rgba(1, 1, b"1234")
+    assert requests[-1][4] == b"1234"
+    with pytest.raises(ValueError):
+        mouse.set_cursor_rgba(2, 2, b"1234")
+    with pytest.raises(ValueError):
+        mouse.mode = "invalid"
+    state.apply(dict(kind="keyDown", code="ShiftLeft"))
+    assert state.modifiers.shift
+    state.apply(dict(kind="reset"))
+    assert not state.modifiers.shift and mouse.confined and state.cancelled
+
+
+def test_pointer_geometry_changes_and_repeat_are_not_new_presses():
+    from input_state import InputState
+    state = InputState()
+    state.apply(dict(kind="pointerState", x=40, y=50, viewport_width=80, viewport_height=100,
+                     scale_x=1.5, scale_y=2, modifier_mask=16))
+    assert state.mouse.pixel_position == (60, 100) and state.modifiers.caps_lock
+    assert state.mouse.normalized_position == (0.5, 0.5) and not state.events
+    state.apply(dict(kind="pointerState", event="leave"))
+    assert not state.mouse.inside_viewport
+    state.apply(dict(kind="keyDown", code="KeyA"))
+    state.begin_frame()
+    state.key_repeat = True
+    assert not state.apply(dict(kind="keyDown", code="KeyA", repeat=True))
+    assert state.events[0]["repeat"] and not state.keys.pressed("KeyA")
+
+
+def test_public_injection_record_replay_and_stats(tmp_path):
+    import pytest
+    game, ctx, _, feed, _ = make_runtime(tmp_path, [node("on_start", "n1")])
+    state = ctx.input
+    state.live_enabled = False
+    state.start_text_input()
+    state.start_recording()
+    batch = [dict(kind="keyDown", code="KeyQ", timestamp_ns=56, device_id=3, scancode="Q"),
+             dict(kind="mouse", event="move", x=32, y=16, dx=3, dy=2),
+             dict(kind="text", text="林")]
+    state.inject_many(batch)
+    batch[0]["code"] = "KeyB"
+    state.inject(dict(kind="keyUp", code="KeyQ", scancode="Q"), frame=state.frame_id + 3)
+    feed.events = [dict(kind="keyDown", code="Escape")]
+    game.update()
+    assert not game.paused and state.keys.pressed("KeyQ") and state.text == "林"
+    assert state.mouse.delta == (3, 2) and state.events[0]["source"] == "synthetic"
+    assert state.events[0]["frame_id"] == state.frame_id
+    assert state.events[0]["sequence"] < state.events[1]["sequence"]
+    game.update()
+    assert state.keys.held("KeyQ") and not state.events
+    game.update()
+    assert state.keys.released("KeyQ")
+    path = tmp_path / "录制.json"
+    clip = state.stop_recording(path)
+    assert len(clip["frames"]) == 3 and clip["format"] == "corona.input/1"
+    assert state.stats.injected == 4 and state.stats.processing_time_ms >= 0
+    state.live_enabled = True
+    state.stop_text_input()
+    state.play(path)
+    feed.events = [dict(kind="keyDown", code="Escape")]
+    game.update()
+    assert not game.paused and state.events[0]["source"] == "replay"
+    assert state.events[0]["timestamp_ns"] == 56 and state.events[0]["device_id"] == 3
+    assert state.text == "林" and state.scancodes.held("Q")
+    state.pause_replay()
+    game.update()
+    assert state.keys.held("KeyQ") and not state.events
+    state.step_replay()
+    game.update()
+    assert not state.events and state.keys.held("KeyQ")
+    state.resume_replay()
+    game.update()
+    assert state.keys.released("KeyQ") and state.stats.replayed == 4
+    game.update()
+    assert not state.replaying and not state.text_active
+    with pytest.raises(ValueError):
+        state.inject(dict(kind="mouse", event="move", x=float("nan")))
+    with pytest.raises(ValueError):
+        state.play({"format":"corona.input/2", "frames":[]})
+
+
+def test_replay_speed_cancel_and_held_cleanup(tmp_path):
+    import pytest
+    game, ctx, _, feed, _ = make_runtime(tmp_path, [node("on_start", "n1")])
+    state = ctx.input
+    now = [10.0]
+    game._clock = lambda: now[0]
+    state.start_recording()
+    state.inject(dict(kind="keyDown", code="KeyQ"))
+    game.update()
+    now[0] += 1
+    state.inject(dict(kind="mouse", event="down", button="left"))
+    game.update()
+    clip = state.stop_recording()
+    state.play(clip, speed=2)
+    game.update()
+    assert state.keys.held("KeyQ") and not state.buttons.held("left")
+    with pytest.raises(RuntimeError):
+        state.inject(dict(kind="keyUp", code="KeyQ"))
+    now[0] += .5
+    game.update()
+    assert state.buttons.pressed("left")
+    game.update()
+    assert not state.keys.held("KeyQ") and not state.buttons.held("left")
+    state.play(clip)
+    game.update()
+    feed.events = [dict(kind="reset")]
+    game.update()
+    assert state.cancelled and not state.replaying and not state.keys.held("KeyQ")
+    state.inject(dict(kind="keyDown", code="KeyX"), frame=state.frame_id + 2)
+    game.set_ui_mode(True)
+    game.set_ui_mode(False)
+    game.update()
+    game.update()
+    assert not state.keys.held("KeyX")
+
+
+def test_replay_mid_hold_restores_state_without_extra_press(tmp_path):
+    game, ctx, _, _, _ = make_runtime(tmp_path, [node("on_start", "n1")])
+    state = ctx.input
+    state.mouse.set_viewport(10, 10, 80, 80)
+    state.inject_many([dict(kind="keyDown", code="KeyZ", scancode="W", scancode_id=26),
+                       dict(kind="mouse", event="down", button="left", x=50, y=50, modifier_mask=2)])
+    game.update()
+    state.start_recording()
+    game.update()
+    state.inject(dict(kind="keyUp", code="KeyW", scancode="W", scancode_id=26))
+    game.update()
+    clip = state.stop_recording()
+    state.mouse.reset_viewport()
+    state.play(clip)
+    game.update()
+    assert state.keys.held("KeyZ") and state.scancodes.held(26) and not state.keys.pressed("KeyZ")
+    assert state.buttons.held("left") and state.modifiers.shift and not state.events
+    assert state.mouse.normalized_position == (0.5, 0.5)
+    game.update()
+    assert state.keys.released("KeyZ") and state.scancodes.released("W")
+    state.stop_replay()
+    assert not state.buttons.held("left") and state.mouse.normalized_position is None
+
+
+def test_injection_limits_and_bad_replay_are_atomic(tmp_path):
+    import pytest
+    game, ctx, _, _, _ = make_runtime(tmp_path, [node("on_start", "n1")])
+    state = ctx.input
+    key = dict(kind="keyDown", code="KeyX")
+    with pytest.raises(ValueError):
+        state.inject_many([key, dict(kind="mouse", event="bad")])
+    with pytest.raises(OverflowError):
+        state.inject_many([key] * 4097)
+    game.update()
+    assert state.stats.pending == 0 and not state.keys.held("KeyX")
+    state.inject(key)
+    game.update()
+    with pytest.raises(ValueError):
+        state.play({"format":"corona.input/1", "frames":[
+            {"time":0, "mode":"absolute", "events":[dict(kind="keyUp", code=[])]}]})
+    assert not state.replaying and state.keys.held("KeyX")
+
+
+def test_isolation_switch_and_replay_stop_inside_callback(tmp_path):
+    game, ctx, _, feed, _ = make_runtime(tmp_path, [node("on_start", "n1")])
+    state = ctx.input
+    feed.events = [dict(kind="keyDown", code="KeyR")]
+    game.update()
+    assert state.keys.held("KeyR")
+    state.live_enabled = False
+    assert not state.keys.held("KeyR")
+    state.start_recording()
+    state.inject_many([dict(kind="keyDown", code="KeyA"), dict(kind="keyDown", code="KeyB")])
+    game.update()
+    state.play(state.stop_recording())
+    seen = []
+
+    def stop(event):
+        seen.append(event["code"])
+        state.stop_replay()
+
+    game.runtime.key_down = stop
+    game.update()
+    assert seen == ["KeyA"] and not state.held_keys and state.stats.replayed == 1

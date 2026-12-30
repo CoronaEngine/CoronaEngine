@@ -21,7 +21,11 @@ struct InputSnapshot {
     std::string key;
     std::uint32_t scancode_id = 0;
     std::string scancode, text;
-    std::string modifiers;
+    std::string modifiers, source;
+    std::uint64_t timestamp_ns{};
+    std::uint32_t window_id{}, device_id{}, modifier_mask{}, clicks{};
+    bool repeat{};
+    double scale_x{}, scale_y{}, viewport_x{}, viewport_y{}, viewport_width{}, viewport_height{};
     std::string event;
     std::string button;
     double x = 0;
@@ -45,6 +49,19 @@ extern "C" void ABI_CALL collect_input(void* user, const input_event* event) {
     item.modifiers = event->modifiers == nullptr ? "" : event->modifiers;
     item.event = event->event == nullptr ? "" : event->event;
     item.button = event->button == nullptr ? "" : event->button;
+    if (event->source) item.source = event->source;
+    item.timestamp_ns = event->timestamp_ns;
+    item.window_id = event->window_id;
+    item.device_id = event->device_id;
+    item.modifier_mask = event->modifier_mask;
+    item.repeat = event->repeat;
+    item.clicks = event->clicks;
+    item.scale_x = event->scale_x;
+    item.scale_y = event->scale_y;
+    item.viewport_x = event->viewport_x;
+    item.viewport_y = event->viewport_y;
+    item.viewport_width = event->viewport_width;
+    item.viewport_height = event->viewport_height;
     item.x = event->x;
     item.y = event->y;
     item.dx = event->dx;
@@ -106,6 +123,24 @@ void BindHostSupport(nanobind::module_& m) {
 
     // Game input. In gameplay mode the UI frame queues SDL key/mouse events here and the Web
     // page receives none; in UI mode the page owns input and this stays empty.
+    m.def("input_stats", [] {
+        const auto* host = Corona::Script::Python::Plugin::host_api();
+        void* token = Corona::Script::Python::Plugin::plugin_token();
+        input_queue_stats stats{};
+        if (host && token && host->get_input_stats) host->get_input_stats(token, &stats);
+        nb::dict result;
+        result["capacity"] = stats.capacity;
+        result["queue_size"] = stats.queue_size;
+        result["queue_peak"] = stats.queue_peak;
+        result["events_received"] = stats.events_received;
+        result["events_processed"] = stats.events_processed;
+        result["events_merged"] = stats.events_merged;
+        result["events_dropped"] = stats.events_dropped;
+        result["overflow_resets"] = stats.overflow_resets;
+        result["latency_ms"] = stats.latency_ms;
+        return result;
+    });
+
     m.def("input_take", [] {
         nb::list events;
         const auto* host = Corona::Script::Python::Plugin::host_api();
@@ -132,10 +167,42 @@ void BindHostSupport(nanobind::module_& m) {
             item["y"] = event.y;
             item["dx"] = event.dx;
             item["dy"] = event.dy;
+            item["timestamp_ns"] = event.timestamp_ns;
+            item["window_id"] = event.window_id;
+            item["device_id"] = event.device_id;
+            item["modifier_mask"] = event.modifier_mask;
+            item["repeat"] = event.repeat;
+            item["clicks"] = event.clicks;
+            item["scale_x"] = event.scale_x;
+            item["scale_y"] = event.scale_y;
+            item["viewport_x"] = event.viewport_x;
+            item["viewport_y"] = event.viewport_y;
+            item["viewport_width"] = event.viewport_width;
+            item["viewport_height"] = event.viewport_height;
+            item["source"] = event.source;
             events.append(item);
         }
         return events;
     }, "Drain the game input events collected since the last frame");
+
+    m.def("input_mouse", [](bool relative, bool visible, bool confined, const std::string& cursor,
+                             nb::bytes rgba, unsigned width, unsigned height, unsigned hot_x, unsigned hot_y) {
+        const auto* host = Corona::Script::Python::Plugin::host_api();
+        void* token = Corona::Script::Python::Plugin::plugin_token();
+        if (!host || !token || !host->set_game_mouse) return;
+        if (width > 256 || height > 256 || rgba.size() != width * height * 4 ||
+            (rgba.size() && (hot_x >= width || hot_y >= height)))
+            throw nb::value_error("Invalid RGBA cursor dimensions or hotspot");
+        game_mouse_settings settings{relative, visible, confined, cursor.c_str(),
+            rgba.size() ? reinterpret_cast<const unsigned char*>(rgba.c_str()) : nullptr,
+            width, height, hot_x, hot_y};
+        host->set_game_mouse(token, &settings);
+    });
+    m.def("input_warp", [](double x, double y) {
+        const auto* host = Corona::Script::Python::Plugin::host_api();
+        void* token = Corona::Script::Python::Plugin::plugin_token();
+        if (host && token && host->warp_game_mouse) host->warp_game_mouse(token, x, y);
+    });
 
     m.def("input_text", [](bool enabled) {
         const auto* host = Corona::Script::Python::Plugin::host_api();

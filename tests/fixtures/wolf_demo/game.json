@@ -1,6 +1,9 @@
 {
   "player": "g-wolf-player-0001",
   "camera": 0,
+  "model_front_yaw": 3.141592653589793,
+  "face_camera": true,
+  "input": {"mouse_mode": "relative"},
   "move_speed": 2.6,
   "run_multiplier": 1.7,
   "look_sensitivity": 0.0025,

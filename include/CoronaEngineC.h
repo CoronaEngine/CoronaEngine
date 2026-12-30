@@ -270,7 +270,20 @@ typedef struct input_event {
     uint32_t scancode_id;
     const char* scancode;
     const char* text; /* UTF-8 commit for kind "text", never IME pre-edit */
+    uint64_t timestamp_ns;
+    uint32_t window_id, device_id, modifier_mask, clicks;
+    int repeat;
+    const char* source;
+    double scale_x, scale_y;
 } input_event;
+
+/* Borrowed settings. Custom cursor pixels are tightly packed RGBA8. */
+typedef struct game_mouse_settings {
+    int relative, visible, confined;
+    const char* cursor;
+    const unsigned char* rgba;
+    uint32_t width, height, hot_x, hot_y;
+} game_mouse_settings;
 
 typedef struct plugin_environment {
     struct_header header;
@@ -301,6 +314,12 @@ typedef struct system_provider {
 
 typedef void (ABI_CALL* input_event_fn)(void* user, const input_event* event);
 
+typedef struct input_queue_stats {
+    uint64_t capacity, queue_size, queue_peak;
+    uint64_t events_received, events_processed, events_merged, events_dropped, overflow_resets;
+    double latency_ms;
+} input_queue_stats;
+
 typedef struct plugin_host_api {
     struct_header header;
     void (ABI_CALL* log)(void* plugin_token, uint32_t level, const char* message);
@@ -313,6 +332,9 @@ typedef struct plugin_host_api {
     int (ABI_CALL* game_input_mode)(void* plugin_token);
     void (ABI_CALL* request_show_window)(void* plugin_token);
     void (ABI_CALL* set_game_text_input)(void* plugin_token, int enabled);
+    void (ABI_CALL* set_game_mouse)(void* plugin_token, const game_mouse_settings* settings);
+    void (ABI_CALL* warp_game_mouse)(void* plugin_token, double x, double y);
+    void (ABI_CALL* get_input_stats)(void* plugin_token, input_queue_stats* output);
 } plugin_host_api;
 
 typedef struct plugin_desc {

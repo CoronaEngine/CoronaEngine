@@ -3,6 +3,7 @@
 #include <host/ui/window_input.h>
 #include <services/host_services/input_queue.h>
 
+#include <cstdio>
 #include <stdexcept>
 #include <string>
 
@@ -31,6 +32,9 @@ void game_input() {
         router.route(window, key);
     }
     key.key.repeat = true;
+    key.key.mod = SDL_KMOD_CTRL | SDL_KMOD_NUM;
+    key.key.which = 8;
+    key.key.timestamp = 123;
     router.route(window, key);
     key.key.repeat = false;
     key.key.key = SDLK_Z;
@@ -57,20 +61,40 @@ void game_input() {
     wheel.wheel.direction = SDL_MOUSEWHEEL_FLIPPED;
     wheel.wheel.y = 0.5f;
     router.route(window, wheel);
+    SDL_Event click{};
+    click.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
+    click.button.windowID = 17;
+    click.button.button = SDL_BUTTON_X1;
+    click.button.clicks = 2;
+    click.button.which = 3;
+    router.route(window, click);
+    SDL_Event resize{};
+    resize.type = SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED;
+    resize.window.windowID = 17;
+    window.geometry.pixel_width = 200;
+    router.route(window, resize);
     SDL_Event lost{};
     lost.type = SDL_EVENT_WINDOW_FOCUS_LOST;
     lost.window.windowID = 17;
     router.route(window, lost);
-    const auto events = Host::drain_input_events();
+    router.route(window, key); // Late key after loss of focus.
+    auto events = Host::drain_input_events();
+    check(events.size() == 12 && events[5].repeat, "missing raw repeat");
+    events.erase(events.begin() + 5);
+    check(events[5].device_id == 8 && events[5].timestamp_ns == 123 &&
+          events[5].window_id == 17 && events[5].source == "sdl", "key metadata");
+    check(events[7].modifier_mask == events[5].modifier_mask && events[7].modifier_mask != 0 &&
+          events[7].viewport_width == 100, "pointer snapshot");
     Host::set_game_input_mode(0);
-    check(events.size() == 9, "dropped event, repeat or unexpected text");
     check(events[0].code == "F3" && events[1].code == "F24" && events[2].code == "Numpad7" &&
           events[3].code == "Home" && events[4].code == "Semicolon", "game key codes");
     check(events[5].code == "KeyZ" && events[5].scancode == "W" &&
           events[5].scancode_id == SDL_SCANCODE_W, "physical key changed with layout");
     check(events[6].kind == "text" && events[6].text == "你好", "committed text ownership");
     check(events[7].event == "wheel" && events[7].dy == -0.5, "fractional flipped wheel");
-    check(events[8].kind == "reset", "gameplay was not reset on focus loss");
+    check(events[8].clicks == 2 && events[8].device_id == 3 && events[8].button == "x1", "click data");
+    check(events[9].kind == "pointerState" && events[9].scale_x == 2, "DPI change without motion");
+    check(events[10].kind == "reset", "gameplay was not reset on focus loss");
 }
 
 void keyboard() {
@@ -130,7 +154,12 @@ void owned_text_and_composition() {
 }  // namespace
 
 int main() {
-    game_input();
-    keyboard();
-    owned_text_and_composition();
+    try {
+        game_input();
+        keyboard();
+        owned_text_and_composition();
+    } catch (const std::exception& error) {
+        std::fprintf(stderr, "%s\n", error.what());
+        return 1;
+    }
 }

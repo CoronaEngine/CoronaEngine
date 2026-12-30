@@ -25,5 +25,6 @@ game_controller.py
 game_paths.py
 game_runtime.py
 input_state.py
+input_stream.py
 project_service.py
 signals.py

@@ -60,7 +60,7 @@ def _run_demo(tmp_path):
                 id=guid, guid=guid, name=row["name"], visible=row["visible"],
                 position=Vec3(*row["geometry"]["position"]),
                 move_state=SimpleNamespace(valid=False, in_flight=False),
-                move=lambda motion: None,
+                move=lambda motion, key=guid: setattr(actors[key], 'motion', motion),
             )
         return {"scene": scene["id"]}
 
@@ -91,13 +91,14 @@ def _run_demo(tmp_path):
     assert not result["error"] and result["modules"] == 2
     assert len(triggers) == 4
 
-    def step(location=None, key=None, dt=0.05):
+    def step(location=None, key=None, dt=0.05, events=()):
         nonlocal now
         if location is not None:
             pos = actors[location].position if isinstance(location, str) else location
             runtime.controller.restore(dict(x=pos[0], y=pos[1], z=pos[2], yaw=0, pitch=0))
         if key:
             inputs.extend([{"kind": kind, "code": key} for kind in ("keyDown", "keyUp")])
+        inputs.extend(events)
         now += dt
         runtime.update()
         inputs.clear()
@@ -187,3 +188,83 @@ def test_interactables_are_opt_in(tmp_path):
     path.write_text('{"player":"p","interactables":"elder"}')
     with pytest.raises(ValueError, match="interactables"):
         load_game_config(tmp_path)
+
+
+def test_wolf_navigation_mouse_keyboard_and_recovery(tmp_path):
+    game, _, step = _run_demo(tmp_path)
+    step(key="KeyM")
+    assert game.input.mouse.mode == "absolute" and game.hud["展开"] == "1"
+    # Map is a centered square of 74% of the shortest window dimension.
+    game.apply_event(dict(kind="mouse", event="down", button="left", x=800 + 6 * 740 / 26,
+                          y=500 + 4 * 740 / 26, viewport_width=1600, viewport_height=1000))
+    assert game.input.mouse.mode == "relative" and game.hud["追踪"] == "2"
+    assert game.save()["saved"]
+    step(key="Digit1")
+    assert game.hud["追踪"] == "0"
+    assert game.load()["loaded"]
+    step()
+    assert game.hud["追踪"] == "2"
+    step("g-shard-2")
+    assert game.hud["追踪"] == "-1" and "东坡" in game.hud["拾取"]
+    step(key="Digit3")
+    assert game.hud["追踪"] == "-1"
+    step(key="KeyM")
+    game.apply_event(dict(kind="mouse", event="down", button="right"))
+    assert game.hud["展开"] == "0" and game.input.mouse.mode == "relative"
+    step(key="KeyM")
+    step(key="Escape")
+    assert game.paused and game.input.mouse.mode == "relative"
+    game.menu({"open": False})
+    step(key="KeyG")
+    game.apply_event(dict(kind="keyDown", code="KeyZ", scancode="W", modifier_mask=1))
+    step()
+    assert "KeyZ" in game.hud["输入"] and "W" in game.hud["输入"]
+    game.stop()
+
+
+def test_map_wheel_and_focus_loss(tmp_path):
+    game, _, step = _run_demo(tmp_path)
+    step(key="KeyM")
+    wheel = dict(kind="mouse", event="wheel", dy=-1)
+    step(events=[wheel])
+    assert game.hud["追踪"] == "0" and game.hud["展开"] == "1"
+    step("g-shard-0")
+    step(events=[wheel])
+    assert game.hud["追踪"] == "1"
+    step(events=[dict(kind="reset")])
+    assert game.input.mouse.mode == "relative" and game.hud["展开"] == "0"
+    step(key="Digit0")
+    assert game.hud["追踪"] == "-1"
+    for _ in range(36):
+        step()
+    assert not game.hud["拾取"]
+    game.stop()
+
+
+def test_wolf_faces_camera_on_same_move_and_ignores_map_motion(tmp_path):
+    import math
+    import pytest
+    game, actors, step = _run_demo(tmp_path)
+    wolf = actors["g-wolf-player-0001"]
+
+    def heading():
+        assert wolf.motion.turn
+        return math.remainder(wolf.motion.facing + math.pi, math.tau)
+
+    assert game.input.mouse.mode == "relative"
+    step(events=[dict(kind="mouse", event="move", x=10, y=20, dx=100, dy=0)])
+    assert heading() == pytest.approx(0.25) == game.controller.yaw
+    step(events=[dict(kind="mouse", event="move", x=900, y=500, dx=0, dy=100),
+                 dict(kind="keyDown", code="KeyS")])
+    assert game.controller.pitch == pytest.approx(-0.59)
+    assert heading() == pytest.approx(0.25)
+    assert wolf.motion.velocity.z < 0
+    step(key="KeyM")
+    step(events=[dict(kind="mouse", event="move", dx=400),
+                 dict(kind="mouse", event="down", button="right")])
+    assert game.input.mouse.mode == "relative"
+    assert game.controller.yaw == pytest.approx(0.25)
+    step(events=[dict(kind="mouse", event="move", dx=-200)])
+    assert heading() == pytest.approx(-0.25)
+    assert game.controller.yaw == pytest.approx(-0.25)
+    game.stop()

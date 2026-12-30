@@ -75,14 +75,45 @@ std::string game_key_code(SDL_Keycode key) {
     }
 }
 
-void enqueue_game_key(const SDL_Event& event) {
-    // OS text repeat belongs to the UI. Gameplay receives transitions only.
-    if (event.type == SDL_EVENT_KEY_DOWN && event.key.repeat) return;
+Host::InputEvent sample(const ManagedWindow& window, const SDL_Event& event) {
+    Host::InputEvent input;
+    input.source = "sdl";
+    input.timestamp_ns = event.common.timestamp;
+    input.window_id = window.window_id;
+    const auto m = window.modifiers;
+    input.modifier_mask = (m & SDL_KMOD_CTRL ? 1u : 0u) | (m & SDL_KMOD_SHIFT ? 2u : 0u) |
+                          (m & SDL_KMOD_ALT ? 4u : 0u) | (m & SDL_KMOD_GUI ? 8u : 0u) |
+                          (m & SDL_KMOD_CAPS ? 16u : 0u) | (m & SDL_KMOD_NUM ? 32u : 0u) |
+                          (m & SDL_KMOD_SCROLL ? 64u : 0u);
+    input.viewport_width = window.geometry.width;
+    input.viewport_height = window.geometry.height;
+    input.scale_x = window.geometry.scale_x();
+    input.scale_y = window.geometry.scale_y();
+    return input;
+}
+
+void refresh_pointer(const ManagedWindow& window, const SDL_Event& event) {
+    auto input = sample(window, event);
+    input.kind = "pointerState";
+    if (event.type == SDL_EVENT_WINDOW_MOUSE_LEAVE || SDL_GetMouseFocus() != window.window) {
+        input.event = "leave";
+    } else {
+        float x{}, y{};
+        SDL_GetMouseState(&x, &y);
+        input.x = x;
+        input.y = y;
+    }
+    Host::enqueue_input_event(std::move(input));
+}
+
+void enqueue_game_key(const ManagedWindow& window, const SDL_Event& event) {
     auto code = game_key_code(event.key.key);
     if (code.empty() && event.key.scancode != SDL_SCANCODE_UNKNOWN)
         code = "Scan" + std::to_string(event.key.scancode);
     if (code.empty()) return;
-    Corona::Host::InputEvent input;
+    auto input = sample(window, event);
+    input.device_id = event.key.which;
+    input.repeat = event.key.repeat;
     input.kind = event.type == SDL_EVENT_KEY_DOWN ? "keyDown" : "keyUp";
     input.code = std::move(code);
     input.key = SDL_GetKeyName(event.key.key);
@@ -94,11 +125,12 @@ void enqueue_game_key(const SDL_Event& event) {
     Corona::Host::enqueue_input_event(std::move(input));
 }
 
-void enqueue_game_mouse(const SDL_Event& event) {
-    Corona::Host::InputEvent input;
+void enqueue_game_mouse(const ManagedWindow& window, const SDL_Event& event) {
+    auto input = sample(window, event);
     input.kind = "mouse";
     switch (event.type) {
         case SDL_EVENT_MOUSE_MOTION:
+            input.device_id = event.motion.which;
             input.event = "move";
             input.x = event.motion.x;
             input.y = event.motion.y;
@@ -108,6 +140,8 @@ void enqueue_game_mouse(const SDL_Event& event) {
         case SDL_EVENT_MOUSE_BUTTON_DOWN:
         case SDL_EVENT_MOUSE_BUTTON_UP:
             input.event = event.type == SDL_EVENT_MOUSE_BUTTON_DOWN ? "down" : "up";
+            input.device_id = event.button.which;
+            input.clicks = event.button.clicks;
             input.x = event.button.x;
             input.y = event.button.y;
             switch (event.button.button) {
@@ -121,6 +155,7 @@ void enqueue_game_mouse(const SDL_Event& event) {
             break;
         case SDL_EVENT_MOUSE_WHEEL: {
             const double direction = event.wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? -1.0 : 1.0;
+            input.device_id = event.wheel.which;
             input.event = "wheel";
             input.x = event.wheel.mouse_x;
             input.y = event.wheel.mouse_y;
@@ -198,13 +233,14 @@ void WindowInputRouter::focus(WindowKey key) {
 void WindowInputRouter::begin_batch(SDL_Window* primary) {
     const bool game = game_mode_enabled();
     const auto mode = Host::game_input_mode();
+    const bool was_active = editor_play_ || gameplay_;
     editor_play_ = !game && mode == 2;
     const bool gameplay = game && mode == 0;
     auto& windows = SdlWindowManager::instance();
     if (gameplay != gameplay_) {
         gameplay_ = gameplay;
         if (auto* main = windows.find(SDL_GetWindowID(primary))) release(main->key());
-        SDL_SetWindowRelativeMouseMode(primary, gameplay);
+        suspended_ = false;
         if (gameplay) SDL_StopTextInput(primary);
     }
     if (focused_) {
@@ -213,6 +249,17 @@ void WindowInputRouter::begin_batch(SDL_Window* primary) {
     }
     if (game && !gameplay && !focused_ && SDL_GetKeyboardFocus() == primary)
         if (auto* main = windows.find(SDL_GetWindowID(primary)); main && !main->removal) focus(main->key());
+    const bool active = primary && SDL_GetKeyboardFocus() == primary;
+    if (!was_active && (gameplay_ || editor_play_) && active) {
+        suspended_ = false;
+        if (auto* main = windows.find(SDL_GetWindowID(primary))) {
+            main->modifiers = SDL_GetModState();
+            SDL_Event initial{};
+            initial.common.timestamp = SDL_GetTicksNS();
+            refresh_pointer(*main, initial);
+        }
+    }
+    sync_game_mouse(gameplay_ && active && !suspended_ ? primary : nullptr);
     // Apply script requests on the SDL thread, without taking keyboard focus.
     game_text_window_ = {};
     if ((gameplay_ || editor_play_) && Host::game_text_input() && primary &&
@@ -301,34 +348,50 @@ void WindowInputRouter::route(ManagedWindow& window, const SDL_Event& event) {
         case SDL_EVENT_WINDOW_HIDDEN:
         case SDL_EVENT_WINDOW_CLOSE_REQUESTED:
             if (window.is_main && (gameplay_ || editor_play_)) {
-                Host::InputEvent reset;
+                suspended_ = true;
+                window.modifiers = SDL_KMOD_NONE;
+                sync_game_mouse(nullptr);
+                (void)Host::take_mouse_warp();
+                auto reset = sample(window, event);
                 reset.kind = "reset";
                 Host::enqueue_input_event(std::move(reset));
             }
             release(key);
             return;
         case SDL_EVENT_WINDOW_MOUSE_LEAVE:
+            if (window.is_main && !suspended_ && (gameplay_ || editor_play_)) refresh_pointer(window, event);
             if (hovered_ == key && !captured_) leave();
             return;
     }
+    if (event.type == SDL_EVENT_WINDOW_FOCUS_GAINED) {
+        window.modifiers = SDL_GetModState();
+        if (window.is_main) suspended_ = false;
+    }
     if (!window.geometry.drawable()) return;
+    if (event.type == SDL_EVENT_KEY_DOWN || event.type == SDL_EVENT_KEY_UP)
+        window.modifiers = event.key.mod;
     // Only the designated primary reaches the gameplay queue. In editor Play
     // mode the same input still reaches the window's Stop control.
     const bool pointer_event = event.type == SDL_EVENT_MOUSE_MOTION || event.type == SDL_EVENT_MOUSE_WHEEL ||
                                event.type == SDL_EVENT_MOUSE_BUTTON_DOWN || event.type == SDL_EVENT_MOUSE_BUTTON_UP;
     const bool captured_elsewhere = pointer_event && captured_ && captured_ != key;
-    if (window.is_main && !captured_elsewhere && (gameplay_ || editor_play_)) {
+    if (window.is_main && !suspended_ && !captured_elsewhere && (gameplay_ || editor_play_)) {
         if (event.type == SDL_EVENT_KEY_DOWN || event.type == SDL_EVENT_KEY_UP)
-            enqueue_game_key(event);
+            enqueue_game_key(window, event);
         else if (event.type == SDL_EVENT_TEXT_INPUT && Host::game_text_input()) {
             if (event.text.text && *event.text.text) {
-                Host::InputEvent input;
+                auto input = sample(window, event);
                 input.kind = "text";
                 input.text = event.text.text;
                 Host::enqueue_input_event(std::move(input));
             }
-        } else
-            enqueue_game_mouse(event);
+        } else if (pointer_event) {
+            enqueue_game_mouse(window, event);
+        } else if (event.type == SDL_EVENT_WINDOW_FOCUS_GAINED || event.type == SDL_EVENT_WINDOW_MOUSE_ENTER ||
+                   event.type == SDL_EVENT_WINDOW_RESIZED || event.type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED ||
+                   event.type == SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED) {
+            refresh_pointer(window, event);
+        }
         if (gameplay_) return;
     }
     switch (event.type) {
@@ -343,7 +406,6 @@ void WindowInputRouter::route(ManagedWindow& window, const SDL_Event& event) {
             break;
         case SDL_EVENT_KEY_DOWN:
         case SDL_EVENT_KEY_UP:
-            window.modifiers = event.key.mod;
             [[fallthrough]];
         case SDL_EVENT_TEXT_INPUT:
         case SDL_EVENT_TEXT_EDITING:
@@ -373,6 +435,7 @@ void WindowInputRouter::sync_platform() {
         const SDL_Rect area{caret.x, caret.y, std::max(1, caret.width), std::max(1, caret.height)};
         SDL_SetTextInputArea(text->window, &area, 0);
     }
+    if (applied_mouse_) return;
     using WindowInput::Cursor;
     const auto* mouse = windows.find(hovered_);
     const auto next = mouse && !mouse->removal ? mouse->cursor : Cursor::Default;
@@ -399,7 +462,58 @@ void WindowInputRouter::sync_platform() {
     cursor_kind_ = next;
 }
 
+void WindowInputRouter::sync_game_mouse(SDL_Window* primary) {
+    auto settings = primary ? Host::game_mouse() : nullptr;
+    const auto id = primary ? SDL_GetWindowID(primary) : 0;
+    if (mouse_window_ && mouse_window_ != id) {
+        if (auto* old = SDL_GetWindowFromID(mouse_window_)) {
+            SDL_SetWindowRelativeMouseMode(old, false);
+            SDL_SetWindowMouseGrab(old, false);
+        }
+        SDL_ShowCursor();
+        SDL_SetCursor(SDL_GetDefaultCursor());
+        if (cursor_) SDL_DestroyCursor(std::exchange(cursor_, nullptr));
+        cursor_kind_ = WindowInput::Cursor::Default;
+        applied_mouse_.reset();
+        mouse_window_ = 0;
+    }
+    if (!primary) return;
+    auto warp = Host::take_mouse_warp();
+    if (settings != applied_mouse_) {
+        applied_mouse_ = settings;
+        mouse_window_ = id;
+        SDL_SetWindowRelativeMouseMode(primary, settings->relative);
+        SDL_SetWindowMouseGrab(primary, settings->confined);
+        if (settings->visible && !settings->relative) SDL_ShowCursor();
+        else SDL_HideCursor();
+        SDL_Cursor* next = nullptr;
+        if (!settings->rgba.empty()) {
+            auto* surface = SDL_CreateSurfaceFrom(settings->width, settings->height, SDL_PIXELFORMAT_RGBA32,
+                const_cast<unsigned char*>(settings->rgba.data()), settings->width * 4);
+            if (surface) {
+                next = SDL_CreateColorCursor(surface, settings->hot_x, settings->hot_y);
+                SDL_DestroySurface(surface);
+            }
+        } else {
+            const auto& name = settings->cursor;
+            if (name == "pointer") next = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_POINTER);
+            else if (name == "text") next = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_TEXT);
+            else if (name == "crosshair") next = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_CROSSHAIR);
+            else if (name == "move") next = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_MOVE);
+            else if (name == "wait") next = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_WAIT);
+            else if (name == "resize_ew") next = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_EW_RESIZE);
+            else if (name == "resize_ns") next = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_NS_RESIZE);
+        }
+        SDL_SetCursor(next ? next : SDL_GetDefaultCursor());
+        if (cursor_) SDL_DestroyCursor(cursor_);
+        cursor_ = next;
+    }
+    if (warp && !settings->relative)
+        SDL_WarpMouseInWindow(primary, static_cast<float>(warp->first), static_cast<float>(warp->second));
+}
+
 void WindowInputRouter::reset() {
+    sync_game_mouse(nullptr);
     game_text_window_ = {};
     if (captured_) release(captured_);
     if (focused_) release(focused_);

@@ -1,6 +1,8 @@
 #pragma once
 
 #include <SDL3/SDL.h>
+#include <memory>
+namespace Corona::Host { struct GameMouse; }
 #include <systems/common/window/window_events.h>
 
 namespace Corona::Systems::UI {
@@ -22,6 +24,10 @@ class WindowInputRouter {
     bool send(WindowKey key, const WindowInput::Input& input);
     void focus(WindowKey key);
     void leave();
+    void sync_game_mouse(SDL_Window* primary);
+    std::shared_ptr<const Host::GameMouse> applied_mouse_;
+    SDL_WindowID mouse_window_{};
+    bool suspended_{};
     void pointer(const ManagedWindow& window, const SDL_Event& event);
     WindowKey focused_{}, captured_{}, hovered_{}, text_window_{}, game_text_window_{};
     [[nodiscard]] WindowKey text_owner() const { return game_text_window_ ? game_text_window_ : focused_; }

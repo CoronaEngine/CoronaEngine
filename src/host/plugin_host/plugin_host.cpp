@@ -249,6 +249,13 @@ extern "C" const reflection_api* ABI_CALL host_get_reflection_api(
     return token_from(plugin_token) ? Reflection::api(version) : nullptr;
 }
 
+extern "C" void ABI_CALL host_get_input_stats(void* token, input_queue_stats* output) {
+    if (!token_from(token) || !output) return;
+    const auto s = Corona::Host::input_stats();
+    *output = {s.capacity, s.queue_size, s.queue_peak, s.events_received, s.events_processed,
+               s.events_merged, s.events_dropped, s.overflow_resets, s.latency_ms};
+}
+
 extern "C" size_t ABI_CALL host_input_drain(
     void* plugin_token, input_event_fn on_event, void* user) {
     if (token_from(plugin_token) == nullptr || on_event == nullptr) {
@@ -267,6 +274,15 @@ extern "C" size_t ABI_CALL host_input_drain(
         event.scancode = item.scancode.c_str();
         event.text = item.text.c_str();
         event.modifiers = item.modifiers.c_str();
+        event.source = item.source.c_str();
+        event.timestamp_ns = item.timestamp_ns;
+        event.window_id = item.window_id;
+        event.device_id = item.device_id;
+        event.modifier_mask = item.modifier_mask;
+        event.repeat = item.repeat;
+        event.clicks = item.clicks;
+        event.scale_x = item.scale_x;
+        event.scale_y = item.scale_y;
         event.event = item.event.c_str();
         event.button = item.button.c_str();
         event.x = item.x;
@@ -291,6 +307,28 @@ extern "C" void ABI_CALL host_set_game_input_mode(void* plugin_token, int mode) 
 
 extern "C" void ABI_CALL host_set_game_text_input(void* plugin_token, int enabled) {
     if (token_from(plugin_token)) Corona::Host::set_game_text_input(enabled != 0);
+}
+
+extern "C" void ABI_CALL host_set_game_mouse(void* token, const game_mouse_settings* s) {
+    if (!token_from(token) || !s || !s->cursor) return;
+    Corona::Host::GameMouse mouse;
+    mouse.relative = s->relative != 0;
+    mouse.visible = s->visible != 0;
+    mouse.confined = s->confined != 0;
+    mouse.cursor = s->cursor;
+    if (s->rgba) {
+        if (s->width > 256 || s->height > 256 || s->hot_x >= s->width || s->hot_y >= s->height) return;
+        mouse.width = s->width;
+        mouse.height = s->height;
+        mouse.hot_x = s->hot_x;
+        mouse.hot_y = s->hot_y;
+        mouse.rgba.assign(s->rgba, s->rgba + 4 * s->width * s->height);
+    }
+    Corona::Host::set_game_mouse(std::move(mouse));
+}
+
+extern "C" void ABI_CALL host_warp_game_mouse(void* token, double x, double y) {
+    if (token_from(token)) Corona::Host::warp_game_mouse(x, y);
 }
 
 extern "C" int ABI_CALL host_game_input_mode(void* plugin_token) {
@@ -319,10 +357,13 @@ PluginContext::PluginContext(std::string name) : token_(std::make_unique<PluginH
     token_->api.register_system_provider = &host_register_system_provider;
     token_->api.get_reflection_api = &host_get_reflection_api;
     token_->api.input_drain = &host_input_drain;
+    token_->api.get_input_stats = &host_get_input_stats;
     token_->api.set_game_input_mode = &host_set_game_input_mode;
     token_->api.game_input_mode = &host_game_input_mode;
     token_->api.request_show_window = &host_request_show_window;
     token_->api.set_game_text_input = &host_set_game_text_input;
+    token_->api.set_game_mouse = &host_set_game_mouse;
+    token_->api.warp_game_mouse = &host_warp_game_mouse;
 
     token_->environment.header.size = sizeof(plugin_environment);
     token_->environment.header.version = ABI_VERSION;
