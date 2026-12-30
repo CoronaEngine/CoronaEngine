@@ -22,6 +22,7 @@ set(CORONA_ENGINE_KERNEL_HEADER_FILES
     ${PROJECT_SOURCE_DIR}/src/kernel/core/kernel_context.h
     ${PROJECT_SOURCE_DIR}/src/kernel/core/runtime_context.h
     ${PROJECT_SOURCE_DIR}/src/kernel/event/event_concepts.h
+    ${PROJECT_SOURCE_DIR}/src/kernel/event/subscribers.h
     ${PROJECT_SOURCE_DIR}/src/kernel/event/i_event_stream.h
     ${PROJECT_SOURCE_DIR}/src/kernel/system/component_access.h
     ${PROJECT_SOURCE_DIR}/src/kernel/system/frame_parallel.h

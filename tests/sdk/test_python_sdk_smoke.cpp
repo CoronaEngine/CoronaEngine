@@ -503,6 +503,11 @@ cancel_left()
 cancel_left()
 live_camera = world.create_camera()
 )PY"));
+        // Simulate a host that missed the entire bounded scene history. The
+        // terminal event must survive the reflected inbox and release Python listeners.
+        for (int i = 0; i < 1025; ++i) {
+            CHECK(actor.set_name(std::to_string(i)) == Status::Ok);
+        }
         CHECK(Engine::instance().destroy_scene(scene) == Status::Ok);
         Engine::instance().tick(0);
         CHECK(!received.empty() && received.back() == "SceneReset");

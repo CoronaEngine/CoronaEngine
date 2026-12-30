@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "event_concepts.h"
+#include "subscribers.h"
 
 namespace Corona::Kernel {
 
@@ -79,8 +80,14 @@ template <Event T>
 class EventSubscription {
    public:
     EventSubscription() = default;
-    EventSubscription(EventSubscription&&) noexcept = default;
-    EventSubscription& operator=(EventSubscription&&) noexcept = default;
+    EventSubscription(EventSubscription&& other) noexcept : state_(other.state_.exchange(nullptr)) {}
+    EventSubscription& operator=(EventSubscription&& other) noexcept {
+        if (this != &other) {
+            close();
+            state_.store(other.state_.exchange(nullptr));
+        }
+        return *this;
+    }
     ~EventSubscription();
 
     // 禁止拷贝
@@ -123,13 +130,29 @@ class EventSubscription {
     template <Event U>
     friend class EventStream;
 
-    struct State;
+    struct State {
+        explicit State(EventStreamOptions opts) : options(opts) {
+            if (!options.max_queue_size) options.max_queue_size = 1;
+        }
 
-    explicit EventSubscription(std::shared_ptr<State> state);
+        void close() {
+            {
+                std::lock_guard lock(mutex);
+                closed = true;
+                queue.clear();
+            }
+            cv.notify_all();
+        }
 
-    void release();
+        EventStreamOptions options;
+        std::deque<T> queue;
+        std::mutex mutex;
+        std::condition_variable cv;
+        bool closed{false};
+    };
 
-    std::shared_ptr<State> state_;
+    explicit EventSubscription(std::shared_ptr<State> state) : state_(std::move(state)) {}
+    std::atomic<std::shared_ptr<State>> state_;
 };
 
 // ========================================
@@ -180,7 +203,8 @@ class EventStream {
     using value_type = T;
 
     EventStream() = default;
-    ~EventStream() = default;
+    explicit EventStream(std::size_t capacity) : defaults_{.max_queue_size = capacity} {}
+    ~EventStream() { subscribers_.close_all([](auto& sub) { sub.close(); }); }
 
     // 禁止拷贝和移动
     EventStream(const EventStream&) = delete;
@@ -193,7 +217,8 @@ class EventStream {
      * @param options 订阅选项（队列大小、背压策略）
      * @return 订阅句柄，管理订阅生命周期
      */
-    EventSubscription<T> subscribe(EventStreamOptions options = {});
+    EventSubscription<T> subscribe() { return subscribe(defaults_); }
+    EventSubscription<T> subscribe(EventStreamOptions options);
 
     /**
      * @brief 发布事件（拷贝）
@@ -214,24 +239,11 @@ class EventStream {
     std::size_t subscriber_count() const;
 
    private:
-    friend class EventSubscription<T>;
-
-    /// @brief 订阅者状态（每个订阅者一个）
-    struct SubscriberState {
-        std::size_t id;              ///< 订阅者 ID
-        EventStreamOptions options;  ///< 订阅选项
-        std::deque<T> queue;         ///< 事件队列
-        std::mutex mutex;            ///< 队列互斥锁
-        std::condition_variable cv;  ///< 条件变量（用于阻塞等待）
-        bool closed = false;         ///< 关闭标志
-    };
-
+    using SubscriberState = typename EventSubscription<T>::State;
     void publish_impl(const T& event);
-    void unsubscribe(std::size_t id);
 
-    mutable std::mutex subscribers_mutex_;                                           ///< 订阅者列表互斥锁
-    std::unordered_map<std::size_t, std::shared_ptr<SubscriberState>> subscribers_;  ///< 订阅者列表
-    std::size_t next_id_ = 1;                                                        ///< 下一个订阅者 ID
+    EventStreamOptions defaults_;
+    EventSubscribers<SubscriberState> subscribers_;
 };
 
 // ========================================
@@ -280,54 +292,28 @@ class IEventStreamRegistry {
 // EventSubscription 实现
 // ========================================
 
-/// @brief EventSubscription 内部状态
-template <Event T>
-struct EventSubscription<T>::State {
-    std::shared_ptr<typename EventStream<T>::SubscriberState> subscriber;  ///< 订阅者状态
-    std::size_t stream_id;                                                 ///< 流 ID（用于取消订阅）
-};
-
-template <Event T>
-EventSubscription<T>::EventSubscription(std::shared_ptr<State> state)
-    : state_(std::move(state)) {}
-
 template <Event T>
 EventSubscription<T>::~EventSubscription() {
-    release();
+    close();
 }
 
 template <Event T>
 bool EventSubscription<T>::is_valid() const {
-    return state_ && state_->subscriber && !state_->subscriber->closed;
+    auto sub = state_.load();
+    if (!sub) return false;
+    std::lock_guard lock(sub->mutex);
+    return !sub->closed;
 }
 
 template <Event T>
 void EventSubscription<T>::close() {
-    release();
-}
-
-template <Event T>
-void EventSubscription<T>::release() {
-    if (!state_ || !state_->subscriber) {
-        return;
-    }
-
-    auto sub = state_->subscriber;
-    state_.reset();
-
-    std::lock_guard<std::mutex> lock(sub->mutex);
-    sub->closed = true;
-    sub->queue.clear();
-    sub->cv.notify_all();  // 唤醒所有等待的线程
+    if (auto sub = state_.exchange(nullptr)) sub->close();
 }
 
 template <Event T>
 std::optional<T> EventSubscription<T>::try_pop() {
-    if (!state_ || !state_->subscriber) {
-        return std::nullopt;
-    }
-
-    auto sub = state_->subscriber;
+    auto sub = state_.load();
+    if (!sub) return std::nullopt;
     std::lock_guard<std::mutex> lock(sub->mutex);
 
     if (sub->queue.empty() || sub->closed) {
@@ -342,11 +328,8 @@ std::optional<T> EventSubscription<T>::try_pop() {
 
 template <Event T>
 std::optional<T> EventSubscription<T>::wait_for(std::chrono::milliseconds timeout) {
-    if (!state_ || !state_->subscriber) {
-        return std::nullopt;
-    }
-
-    auto sub = state_->subscriber;
+    auto sub = state_.load();
+    if (!sub) return std::nullopt;
     std::unique_lock<std::mutex> lock(sub->mutex);
 
     // 等待事件或超时
@@ -366,11 +349,8 @@ std::optional<T> EventSubscription<T>::wait_for(std::chrono::milliseconds timeou
 
 template <Event T>
 std::optional<T> EventSubscription<T>::wait() {
-    if (!state_ || !state_->subscriber) {
-        return std::nullopt;
-    }
-
-    auto sub = state_->subscriber;
+    auto sub = state_.load();
+    if (!sub) return std::nullopt;
     std::unique_lock<std::mutex> lock(sub->mutex);
 
     // 无限等待事件
@@ -392,24 +372,7 @@ std::optional<T> EventSubscription<T>::wait() {
 
 template <Event T>
 EventSubscription<T> EventStream<T>::subscribe(EventStreamOptions options) {
-    auto sub = std::make_shared<SubscriberState>();
-    sub->id = next_id_++;
-    sub->options = options;
-
-    // 确保队列大小至少为 1
-    if (sub->options.max_queue_size == 0) {
-        sub->options.max_queue_size = 1;
-    }
-
-    {
-        std::lock_guard<std::mutex> lock(subscribers_mutex_);
-        subscribers_.emplace(sub->id, sub);
-    }
-
-    auto state = std::make_shared<typename EventSubscription<T>::State>();
-    state->subscriber = std::move(sub);
-
-    return EventSubscription<T>(std::move(state));
+    return EventSubscription<T>(subscribers_.subscribe(options));
 }
 
 template <Event T>
@@ -424,87 +387,59 @@ void EventStream<T>::publish(T&& event) {
 
 template <Event T>
 void EventStream<T>::publish_impl(const T& event) {
-    // 快照订阅者列表，避免在发布时持有锁
-    std::vector<std::shared_ptr<SubscriberState>> snapshot;
-    {
-        std::lock_guard<std::mutex> lock(subscribers_mutex_);
-        snapshot.reserve(subscribers_.size());
-        for (const auto& [id, sub] : subscribers_) {
-            snapshot.push_back(sub);
-        }
-    }
+    subscribers_.visit([&](SubscriberState& sub) {
+        std::unique_lock<std::mutex> lock(sub.mutex);
 
-    // 向每个订阅者发布事件
-    for (auto& sub : snapshot) {
-        std::unique_lock<std::mutex> lock(sub->mutex);
-
-        if (sub->closed) {
-            continue;
+        if (sub.closed) {
+            return;
         }
 
-        const auto max_size = sub->options.max_queue_size;
+        const auto max_size = sub.options.max_queue_size;
 
-        switch (sub->options.policy) {
+        switch (sub.options.policy) {
             case BackpressurePolicy::Block: {
                 // 阻塞等待队列有空间
-                sub->cv.wait(lock, [&] { return sub->closed || sub->queue.size() < max_size; });
+                sub.cv.wait(lock, [&] { return sub.closed || sub.queue.size() < max_size; });
 
-                if (sub->closed) {
-                    continue;
+                if (sub.closed) {
+                    return;
                 }
 
-                sub->queue.push_back(event);
+                sub.queue.push_back(event);
                 break;
             }
 
             case BackpressurePolicy::DropOldest: {
                 // 队列满时移除最旧的事件
-                if (sub->queue.size() >= max_size && !sub->queue.empty()) {
-                    sub->queue.pop_front();
+                if (sub.queue.size() >= max_size && !sub.queue.empty()) {
+                    sub.queue.pop_front();
                 }
-                sub->queue.push_back(event);
+                sub.queue.push_back(event);
                 break;
             }
 
             case BackpressurePolicy::DropNewest: {
                 // 队列满时丢弃新事件
-                if (sub->queue.size() < max_size) {
-                    sub->queue.push_back(event);
+                if (sub.queue.size() < max_size) {
+                    sub.queue.push_back(event);
                 }
                 break;
             }
         }
 
         lock.unlock();
-        sub->cv.notify_all();  // 通知等待的消费者
-    }
-}
-
-template <Event T>
-void EventStream<T>::unsubscribe(std::size_t id) {
-    std::shared_ptr<SubscriberState> removed;
-
-    {
-        std::lock_guard<std::mutex> lock(subscribers_mutex_);
-        auto it = subscribers_.find(id);
-        if (it != subscribers_.end()) {
-            removed = it->second;
-            subscribers_.erase(it);
-        }
-    }
-
-    if (removed) {
-        std::lock_guard<std::mutex> lock(removed->mutex);
-        removed->closed = true;
-        removed->queue.clear();
-        removed->cv.notify_all();
-    }
+        sub.cv.notify_all();
+    });
 }
 
 template <Event T>
 std::size_t EventStream<T>::subscriber_count() const {
-    std::lock_guard<std::mutex> lock(subscribers_mutex_);
-    return subscribers_.size();
+    std::size_t count = 0;
+    subscribers_.visit([&](SubscriberState& sub) {
+        std::lock_guard lock(sub.mutex);
+        if (!sub.closed) ++count;
+    });
+    return count;
 }
 
 // ========================================
@@ -539,12 +474,12 @@ std::shared_ptr<EventStream<T>> IEventStreamRegistry::get_stream() {
 /**
  * @brief 创建独立的事件流
  * @tparam T 事件类型
- * @param max_queue_size 最大队列大小（未使用，保留用于未来扩展）
+ * @param max_queue_size 未指定订阅选项时的默认队列大小
  * @return 事件流的共享指针
  */
 template <Event T>
 std::shared_ptr<EventStream<T>> create_event_stream(std::size_t max_queue_size = 256) {
-    return std::make_shared<EventStream<T>>();
+    return std::make_shared<EventStream<T>>(max_queue_size);
 }
 
 /**

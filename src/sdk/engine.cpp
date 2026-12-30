@@ -9,7 +9,7 @@
 #include <core/scene_runtime.h>
 #include "scene_state.h"
 #include "scene_events.h"
-#include <atomic>
+#include <kernel/event/subscribers.h>
 
 #include <algorithm>
 #include <chrono>
@@ -28,36 +28,26 @@ struct Subscriber {
     bool ended = false;
 };
 
-std::mutex subscribers_mutex;
-std::vector<std::weak_ptr<Subscriber>> subscribers;
+Kernel::EventSubscribers<Subscriber> scene_subscribers;
 
 void dispatch_changes() {
-    // tick and poll_host can run concurrently or be re-entered from a callback.
-    static std::atomic_flag draining = ATOMIC_FLAG_INIT;
-    if (draining.test_and_set()) return;
-    struct Reset {
-        ~Reset() { draining.clear(); }
-    } reset;
-    std::vector<std::weak_ptr<Subscriber>> snapshot;
-    {
-        std::lock_guard lock(subscribers_mutex);
-        std::erase_if(subscribers, [](const auto& entry) { return entry.expired(); });
-        snapshot = subscribers;
-    }
-    for (const auto& entry : snapshot) {
-        auto sub = entry.lock();
-        if (!sub || sub->ended) continue;
-        const auto batch = sub->scene.changes_since(sub->cursor);
-        if (batch.events.empty() && !batch.reset_required) continue;
-        sub->cursor = batch.sequence;
-        sub->ended = std::any_of(batch.events.begin(), batch.events.end(),
-                                 [](const auto& event) { return event.kind == "SceneReset"; });
+    scene_subscribers.dispatch([](Subscriber& sub) {
+        if (sub.ended) return;
+        const auto batch = sub.scene.changes_since(sub.cursor);
+        if (batch.events.empty() && !batch.reset_required) return;
+        sub.cursor = batch.sequence;
+        sub.ended = std::any_of(batch.events.begin(), batch.events.end(),
+                                [](const auto& event) { return event.kind == "SceneReset"; });
         try {
-            sub->notify(batch);
+            sub.notify(batch);
         } catch (...) {
             // A faulty consumer must not interrupt other listeners or the engine loop.
         }
-    }
+        if (sub.ended) {
+            sub.notify = {};
+            sub.scene = {};
+        }
+    });
 }
 
 // The SDK's flags and the runtime's flags describe the same systems; the mapping lives here so
@@ -83,10 +73,7 @@ SceneSubscription subscribe_scene(Scene scene, SceneListener listener) {
     if (!listener || !scene) return {};
     const auto cursor = scene.changes_since(0).sequence;
     if (!scene) return {};
-    auto sub = std::make_shared<Subscriber>(Subscriber{scene, std::move(listener), cursor});
-    std::lock_guard lock(subscribers_mutex);
-    subscribers.emplace_back(sub);
-    return sub;
+    return scene_subscribers.subscribe(Subscriber{std::move(scene), std::move(listener), cursor});
 }
 
 struct Engine::Impl {

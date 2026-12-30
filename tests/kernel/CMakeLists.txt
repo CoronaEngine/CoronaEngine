@@ -99,3 +99,8 @@ add_executable(corona_runtime_context_tests
 target_link_libraries(corona_runtime_context_tests PRIVATE CoronaEngineKernel nlohmann_json::nlohmann_json)
 add_test(NAME RuntimeContextTests
          COMMAND corona_runtime_context_tests)
+
+add_executable(corona_event_stream_tests test_event_stream.cpp)
+target_link_libraries(corona_event_stream_tests PRIVATE CoronaEngineKernel)
+add_test(NAME EventStreamTests COMMAND corona_event_stream_tests)
+set_tests_properties(EventStreamTests PROPERTIES TIMEOUT 20)

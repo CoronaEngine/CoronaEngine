@@ -511,6 +511,11 @@ SceneChanges Scene::changes_since(std::uint64_t sequence) const {
     const auto count = state.change_sequence - sequence;
     if (sequence > state.change_sequence || count > state.changes.size()) {
         result.reset_required = true;
+        // Consumers still need the terminal event to release their subscription
+        // if the scene was destroyed while its incremental history overflowed.
+        if (!state.alive && !state.changes.empty() && state.changes.back().kind == "SceneReset") {
+            result.events.push_back(state.changes.back());
+        }
     } else if (count) {
         result.events.assign(state.changes.end() - static_cast<std::ptrdiff_t>(count), state.changes.end());
     }
