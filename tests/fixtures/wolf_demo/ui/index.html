@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<title>Corona Game</title>
+<title>WolfDemo · 松林寻星</title>
 <style>
   html, body {
     margin: 0;
@@ -13,49 +13,31 @@
     color: #f2f5f8;
     user-select: none;
   }
-  #hud {
+  :root { --gold: #ffcf74; --mint: #9eead3; --ink: rgba(10,30,33,.91); }
+  #hud, #map, #hint, #debug {
     position: absolute;
-    top: 16px;
-    left: 16px;
-    padding: 10px 14px;
-    border-radius: 8px;
-    background: rgba(10, 14, 18, 0.72);
-    border: 1px solid rgba(255, 255, 255, 0.12);
+    background: var(--ink);
+    border: 1px solid #cce4c32b;
+    box-shadow: 0 5px 24px #001e242b;
+    border-radius: 14px;
     font-size: 13px;
-    line-height: 1.7;
-    min-width: 230px;
   }
-  #hud b { color: #7dd3fc; font-weight: 600; }
-  #hud .error { color: #fca5a5; white-space: pre-wrap; }
-  #hud .paused { color: #fbbf24; }
-  #hud .won { color: #34d399; }
-  #hud .lost { color: #f87171; }
-  #hud .prompt { color: #fbbf24; }
-  #hud-extra {
-    position: absolute;
-    top: 16px;
-    right: 16px;
-    min-width: 180px;
-    padding: 10px 14px;
-    border-radius: 8px;
-    background: rgba(10, 14, 18, 0.72);
-    border: 1px solid rgba(255, 255, 255, 0.12);
-    font-size: 14px;
-    line-height: 1.8;
-    text-align: right;
-  }
-  #hud-extra:empty { display: none; }
-  #hud-extra .slot { color: #7dd3fc; }
-  #hint {
-    position: absolute;
-    left: 16px;
-    bottom: 14px;
-    padding: 6px 10px;
-    border-radius: 6px;
-    background: rgba(10, 14, 18, 0.6);
-    font-size: 12px;
-    color: rgba(242, 245, 248, 0.75);
-  }
+  #hud { top: 22px; left: 22px; padding: 16px 20px; width: min(305px, 48vw); }
+  header, #stats { display: flex; justify-content: space-between; align-items: center; }
+  header { color: var(--mint); letter-spacing: 2px; font-weight: 600; }
+  #stats { margin: 12px 0 6px; font-size: 21px; font-variant-numeric: tabular-nums; }
+  #gems { color: var(--gold); letter-spacing: 4px; }
+  #time { font-size: 26px; }
+  #goal, #map, #hint { color: #d9e6e0; line-height: 1.7; }
+  #prompt, #notice { color: var(--gold); }
+  #error, #time.urgent { color: #ff9989; }
+  #debug { left: 22px; bottom: 75px; padding: 12px; white-space: pre-wrap; max-width: 65vw;
+           overflow-wrap: anywhere; font: 13px/1.6 Consolas, monospace; }
+  #map { top: 22px; right: 22px; padding: 10px 14px; text-align: center; }
+  #radar { width: min(154px, 24vw); display: block; margin: auto; }
+  #hint { left: 50%; transform: translateX(-50%); bottom: 18px; padding: 8px 16px;
+          text-align: center; width: max-content; max-width: 88vw; }
+  #notice { min-height: 24px; margin-top: 10px; }
   .overlay {
     position: absolute;
     inset: 0;
@@ -80,12 +62,12 @@
     margin: 0 4px;
     font-size: 14px;
     color: #0b1116;
-    background: #7dd3fc;
+    background: var(--mint);
     border: 0;
     border-radius: 7px;
     cursor: pointer;
   }
-  .panel button:hover { background: #a5e3ff; }
+  .panel button:hover { background: #d5fff4; }
   .panel button.secondary {
     color: #f2f5f8;
     background: rgba(255, 255, 255, 0.14);
@@ -97,27 +79,29 @@
 </head>
 <body>
 <div id="hud">
-  <div>工程：<b id="project">加载中…</b></div>
-  <div>蓝图：<b id="modules">-</b></div>
-  <div>位置：<b id="position">-</b></div>
-  <div>视角：<b id="view">-</b></div>
-  <div>状态：<b id="state">-</b></div>
-  <div>帧率：<b id="fps">-</b></div>
-  <div id="prompt" class="prompt"></div>
-  <div id="error" class="error"></div>
+  <header>松林寻星 <span id="state">准备中</span></header>
+  <div id="stats"><span><span id="gems">◇◇◇</span> <b id="count">0 / 3</b></span><b id="time">01:00</b></div>
+  <div id="goal">正在进入松林…</div>
+  <div id="prompt"></div>
+  <div id="error"></div>
 </div>
-<div id="hud-extra"></div>
-<div id="hint">WASD 移动 · 鼠标看 · Shift 跑 · E 交互 · Esc 菜单</div>
+<div id="map">
+  <canvas id="radar" width="320" height="320"></canvas>
+  <span style="color:var(--gold)">◆ 星晶</span>　<span style="color:var(--mint)">● 长老</span>
+</div>
+<div id="debug" hidden></div>
+<div id="hint">WASD 移动　Shift 跑　Space 跳　鼠标转向　E 交互　Esc 菜单　G 调试</div>
 
 <div id="menu" class="overlay">
   <div class="panel">
     <h2>已暂停</h2>
-    <p>按键和鼠标已交给界面（UI 模式）</p>
+    <p>倒计时已暂停。可保存进度或读取上一次存档。</p>
     <button id="resume">继续</button>
     <button id="save" class="secondary">保存</button>
     <button id="load" class="secondary">读取</button>
     <button id="restart" class="secondary">重开</button>
     <button id="quit" class="secondary">退出游戏</button>
+    <div id="notice"></div>
   </div>
 </div>
 
@@ -199,67 +183,92 @@
   }
 
   function start() {
-    var notice = "";
+    const el = id => document.getElementById(id);
+    const notice = el("notice");
+    const radar = el("radar").getContext("2d");
+
+    // North is world +Z. Fit the player too, even outside the clearing.
+    function drawMap(info, markers) {
+      if (!info.player) return;
+      const {x, z} = info.player;
+      const scale = 126 / Math.max(13, Math.abs(x), Math.abs(z - 9));
+      radar.clearRect(0, 0, 320, 320);
+      radar.save();
+      radar.translate(160, 160);
+      radar.strokeStyle = "#ffffff25";
+      for (let i = -2; i <= 2; i++) {
+        radar.beginPath();
+        radar.moveTo(-128, i * 56); radar.lineTo(128, i * 56);
+        radar.moveTo(i * 56, -128); radar.lineTo(i * 56, 128);
+        radar.stroke();
+      }
+      radar.fillStyle = "#d9e6e0";
+      radar.font = "bold 22px sans-serif";
+      radar.fillText("N", -8, -133);
+      for (const [mx, mz, elder] of markers) {
+        radar.save();
+        radar.translate(mx * scale, (9 - mz) * scale);
+        radar.fillStyle = elder ? "#9eead3" : "#ffcf74";
+        if (elder) {
+          radar.beginPath(); radar.arc(0, 0, 10, 0, Math.PI * 2); radar.fill();
+        } else {
+          radar.rotate(Math.PI / 4); radar.fillRect(-7, -7, 14, 14);
+        }
+        radar.restore();
+      }
+      radar.translate(x * scale, (9 - z) * scale);
+      radar.rotate(info.view ? info.view.yaw : 0);
+      radar.fillStyle = "white"; radar.strokeStyle = "#142c31"; radar.lineWidth = 3;
+      radar.beginPath(); radar.moveTo(0,-16); radar.lineTo(11,12);
+      radar.lineTo(0,7); radar.lineTo(-11,12); radar.closePath();
+      radar.stroke(); radar.fill(); radar.restore();
+    }
     var menu = document.getElementById("menu");
     var result = document.getElementById("result");
     var stateLabel = document.getElementById("state");
     var promptLabel = document.getElementById("prompt");
 
+    let polling = false;
     function showInfo() {
+      if (polling) return;
+      polling = true;
       request("game.info").then(function (info) {
-        document.getElementById("project").textContent = info.project || "-";
-        document.getElementById("modules").textContent = String(info.modules == null ? "-" : info.modules);
-        if (info.player) {
-          document.getElementById("position").textContent =
-            info.player.x.toFixed(2) + ", " + info.player.y.toFixed(2) + ", " + info.player.z.toFixed(2);
-        } else {
-          document.getElementById("position").textContent = "-";
-        }
-        if (info.view) {
-          document.getElementById("view").textContent =
-            (info.view.yaw * 180 / Math.PI).toFixed(0) + "° / " +
-            (info.view.pitch * 180 / Math.PI).toFixed(0) + "°";
-        } else {
-          document.getElementById("view").textContent = "-";
-        }
-
-        var state = info.state || "playing";
-        var label = "进行中";
-        var css = "";
-        if (state === "won") { label = "胜利"; css = "won"; }
-        else if (state === "lost") { label = "失败"; css = "lost"; }
-        else if (info.paused) { label = "已暂停"; css = "paused"; }
-        stateLabel.textContent = label;
-        stateLabel.className = css;
-        promptLabel.textContent = notice || info.prompt || "";
-        notice = "";
-
-        var finished = state === "won" || state === "lost";
+        const hud = Object.fromEntries((info.hud || []).map(item => [item.slot, item.text]));
+        const n = Number(hud["星晶"] || 0);
+        const seconds = Number(hud["倒计时"] || 0);
+        const time = Math.floor(seconds / 60) + ":" + String(seconds % 60).padStart(2, "0");
+        el("gems").textContent = "◆".repeat(n) + "◇".repeat(3 - n);
+        el("count").textContent = n + " / 3";
+        el("time").textContent = time;
+        el("time").classList.toggle("urgent", seconds <= 10);
+        el("goal").textContent = hud["目标"] || "正在进入松林…";
+        drawMap(info, JSON.parse(hud["地图"] || "[]"));
+        const won = info.state === "won";
+        const finished = won || info.state === "lost";
+        stateLabel.textContent = won ? "已完成" : finished ? "超时" : info.paused ? "已暂停" : "寻星试炼";
+        promptLabel.textContent = info.prompt ? (n < 3 ? "长老：还差 " + (3 - n) + " 枚星晶" : info.prompt) : "";
         result.classList.toggle("open", finished);
         menu.classList.toggle("open", info.ui === true && !finished);
+        if (!info.ui) notice.textContent = "";
         if (finished) {
-          document.getElementById("result-title").textContent = state === "won" ? "胜利" : "失败";
-          document.getElementById("result-title").className = state;
-          document.getElementById("result-text").textContent =
-            state === "won" ? "本关结束：你赢了" : "本关结束：你输了";
+          el("result-title").textContent = won ? "星光归林" : "夜幕降临";
+          el("result-title").className = info.state;
+          el("result-text").textContent = won ? "三枚星晶已交给长老 · 剩余 " + time :
+            "时间耗尽 · 已收集 " + n + " / 3 枚星晶";
         }
-        var extra = document.getElementById("hud-extra");
-        extra.innerHTML = "";
-        (info.hud || []).forEach(function (item) {
-          var line = document.createElement("div");
-          var slot = document.createElement("span");
-          slot.className = "slot";
-          slot.textContent = item.slot + "：";
-          line.appendChild(slot);
-          line.appendChild(document.createTextNode(item.text));
-          extra.appendChild(line);
-        });
-        if (info.error) document.getElementById("error").textContent = info.error;
+        el("debug").hidden = hud["调试"] !== "1";
+        if (!el("debug").hidden && info.player && info.view) {
+          const coords = [info.player.x, info.player.y, info.player.z].map(v => v.toFixed(2));
+          el("debug").textContent = [info.project, "脚本 " + info.modules + "  ·  UI FPS " + fps,
+            "XYZ  " + coords.join("  "), "Yaw / Pitch  " + [info.view.yaw, info.view.pitch]
+              .map(v => Math.round(v * 180 / Math.PI) + "°").join(" / ")].join("\n");
+        }
+        el("error").textContent = info.error || "";
       }).catch(function (error) {
-        document.getElementById("error").textContent = error.message;
-      });
+        el("error").textContent = error.message;
+      }).finally(function () { polling = false; });
     }
-    setInterval(showInfo, 500);
+    setInterval(showInfo, 120);
     showInfo();
 
     function closeMenu() {
@@ -279,17 +288,17 @@
     }
     function save() {
       request("game.save").then(function (answer) {
-        notice = answer && answer.saved ? "已保存" : "保存失败";
-      }).catch(function () { notice = "保存失败"; });
+        notice.textContent = answer && answer.saved ? "已保存" : "保存失败";
+      }).catch(function () { notice.textContent = "保存失败"; });
     }
     function load() {
       request("game.load").then(function (answer) {
-        notice = answer && answer.loaded ? "已读取存档" : "没有存档";
+        notice.textContent = answer && answer.loaded ? "已读取存档" : "没有存档";
         if (answer && answer.loaded) {
           menu.classList.remove("open");
           showInfo();
         }
-      }).catch(function () { notice = "读取失败"; });
+      }).catch(function () { notice.textContent = "读取失败"; });
     }
 
     document.getElementById("resume").addEventListener("click", closeMenu);
@@ -307,12 +316,12 @@
       }
     });
 
-    var frames = 0;
+    var frames = 0, fps = 0;
     var fpsAt = performance.now();
     function frame(now) {
       frames += 1;
       if (now - fpsAt >= 500) {
-        document.getElementById("fps").textContent = String(Math.round((frames * 1000) / (now - fpsAt)));
+        fps = String(Math.round((frames * 1000) / (now - fpsAt)));
         frames = 0;
         fpsAt = now;
       }

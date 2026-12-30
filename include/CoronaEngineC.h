@@ -266,6 +266,10 @@ typedef struct input_event {
     double x, y;
     double dx, dy;
     double viewport_x, viewport_y, viewport_width, viewport_height;
+    /* Borrowed for the duration of input_event_fn. Zero means no physical key. */
+    uint32_t scancode_id;
+    const char* scancode;
+    const char* text; /* UTF-8 commit for kind "text", never IME pre-edit */
 } input_event;
 
 typedef struct plugin_environment {
@@ -308,6 +312,7 @@ typedef struct plugin_host_api {
     void (ABI_CALL* set_game_input_mode)(void* plugin_token, int mode);
     int (ABI_CALL* game_input_mode)(void* plugin_token);
     void (ABI_CALL* request_show_window)(void* plugin_token);
+    void (ABI_CALL* set_game_text_input)(void* plugin_token, int enabled);
 } plugin_host_api;
 
 typedef struct plugin_desc {

@@ -18,6 +18,9 @@ std::string game_key_code(SDL_Keycode key) {
     if (key >= SDLK_0 && key <= SDLK_9) {
         return std::string("Digit") + static_cast<char>('0' + (key - SDLK_0));
     }
+    if (key >= SDLK_F1 && key <= SDLK_F12) return "F" + std::to_string(key - SDLK_F1 + 1);
+    if (key >= SDLK_F13 && key <= SDLK_F24) return "F" + std::to_string(key - SDLK_F13 + 13);
+    if (key >= SDLK_KP_1 && key <= SDLK_KP_9) return "Numpad" + std::to_string(key - SDLK_KP_1 + 1);
     switch (key) {
         case SDLK_ESCAPE: return "Escape";
         case SDLK_SPACE: return "Space";
@@ -35,16 +38,59 @@ std::string game_key_code(SDL_Keycode key) {
         case SDLK_RCTRL: return "ControlRight";
         case SDLK_LALT: return "AltLeft";
         case SDLK_RALT: return "AltRight";
+        case SDLK_LGUI: return "MetaLeft";
+        case SDLK_RGUI: return "MetaRight";
+        case SDLK_CAPSLOCK: return "CapsLock";
+        case SDLK_NUMLOCKCLEAR: return "NumLock";
+        case SDLK_SCROLLLOCK: return "ScrollLock";
+        case SDLK_PRINTSCREEN: return "PrintScreen";
+        case SDLK_PAUSE: return "Pause";
+        case SDLK_INSERT: return "Insert";
+        case SDLK_HOME: return "Home";
+        case SDLK_END: return "End";
+        case SDLK_PAGEUP: return "PageUp";
+        case SDLK_PAGEDOWN: return "PageDown";
+        case SDLK_APPLICATION: return "ContextMenu";
+        case SDLK_GRAVE: return "Backquote";
+        case SDLK_MINUS: return "Minus";
+        case SDLK_EQUALS: return "Equal";
+        case SDLK_LEFTBRACKET: return "BracketLeft";
+        case SDLK_RIGHTBRACKET: return "BracketRight";
+        case SDLK_BACKSLASH: return "Backslash";
+        case SDLK_SEMICOLON: return "Semicolon";
+        case SDLK_APOSTROPHE: return "Quote";
+        case SDLK_COMMA: return "Comma";
+        case SDLK_PERIOD: return "Period";
+        case SDLK_SLASH: return "Slash";
+        case SDLK_KP_0: return "Numpad0";
+        case SDLK_KP_DIVIDE: return "NumpadDivide";
+        case SDLK_KP_MULTIPLY: return "NumpadMultiply";
+        case SDLK_KP_MINUS: return "NumpadSubtract";
+        case SDLK_KP_PLUS: return "NumpadAdd";
+        case SDLK_KP_ENTER: return "NumpadEnter";
+        case SDLK_KP_PERIOD: return "NumpadDecimal";
+        case SDLK_KP_EQUALS: return "NumpadEqual";
+        case SDLK_KP_COMMA: return "NumpadComma";
         default: return {};
     }
 }
 
 void enqueue_game_key(const SDL_Event& event) {
+    // OS text repeat belongs to the UI. Gameplay receives transitions only.
+    if (event.type == SDL_EVENT_KEY_DOWN && event.key.repeat) return;
     auto code = game_key_code(event.key.key);
+    if (code.empty() && event.key.scancode != SDL_SCANCODE_UNKNOWN)
+        code = "Scan" + std::to_string(event.key.scancode);
     if (code.empty()) return;
     Corona::Host::InputEvent input;
     input.kind = event.type == SDL_EVENT_KEY_DOWN ? "keyDown" : "keyUp";
     input.code = std::move(code);
+    input.key = SDL_GetKeyName(event.key.key);
+    if (event.key.scancode != SDL_SCANCODE_UNKNOWN) {
+        input.scancode_id = static_cast<unsigned>(event.key.scancode);
+        input.scancode = SDL_GetScancodeName(event.key.scancode);
+        if (input.scancode.empty()) input.scancode = "Scan" + std::to_string(input.scancode_id);
+    }
     Corona::Host::enqueue_input_event(std::move(input));
 }
 
@@ -73,11 +119,15 @@ void enqueue_game_mouse(const SDL_Event& event) {
                 default: input.button = "unknown"; break;
             }
             break;
-        case SDL_EVENT_MOUSE_WHEEL:
+        case SDL_EVENT_MOUSE_WHEEL: {
+            const double direction = event.wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? -1.0 : 1.0;
             input.event = "wheel";
-            input.dx = event.wheel.x;
-            input.dy = event.wheel.y;
+            input.x = event.wheel.mouse_x;
+            input.y = event.wheel.mouse_y;
+            input.dx = direction * event.wheel.x;
+            input.dy = direction * event.wheel.y;
             break;
+        }
         default:
             return;
     }
@@ -123,6 +173,7 @@ void WindowInputRouter::leave() {
 
 void WindowInputRouter::release(WindowKey key) {
     if (!key) return;
+    if (game_text_window_ == key) game_text_window_ = {};
     if (key == captured_) {
         buttons_ = 0;
         captured_ = {};
@@ -162,6 +213,14 @@ void WindowInputRouter::begin_batch(SDL_Window* primary) {
     }
     if (game && !gameplay && !focused_ && SDL_GetKeyboardFocus() == primary)
         if (auto* main = windows.find(SDL_GetWindowID(primary)); main && !main->removal) focus(main->key());
+    // Apply script requests on the SDL thread, without taking keyboard focus.
+    game_text_window_ = {};
+    if ((gameplay_ || editor_play_) && Host::game_text_input() && primary &&
+        SDL_GetKeyboardFocus() == primary) {
+        if (auto* main = windows.find(SDL_GetWindowID(primary)); main && !main->removal)
+            game_text_window_ = main->key();
+    }
+    if (text_window_ != text_owner()) sync_platform();
 }
 
 void WindowInputRouter::pointer(const ManagedWindow& source, const SDL_Event& event) {
@@ -241,6 +300,11 @@ void WindowInputRouter::route(ManagedWindow& window, const SDL_Event& event) {
         case SDL_EVENT_WINDOW_MINIMIZED:
         case SDL_EVENT_WINDOW_HIDDEN:
         case SDL_EVENT_WINDOW_CLOSE_REQUESTED:
+            if (window.is_main && (gameplay_ || editor_play_)) {
+                Host::InputEvent reset;
+                reset.kind = "reset";
+                Host::enqueue_input_event(std::move(reset));
+            }
             release(key);
             return;
         case SDL_EVENT_WINDOW_MOUSE_LEAVE:
@@ -256,7 +320,14 @@ void WindowInputRouter::route(ManagedWindow& window, const SDL_Event& event) {
     if (window.is_main && !captured_elsewhere && (gameplay_ || editor_play_)) {
         if (event.type == SDL_EVENT_KEY_DOWN || event.type == SDL_EVENT_KEY_UP)
             enqueue_game_key(event);
-        else
+        else if (event.type == SDL_EVENT_TEXT_INPUT && Host::game_text_input()) {
+            if (event.text.text && *event.text.text) {
+                Host::InputEvent input;
+                input.kind = "text";
+                input.text = event.text.text;
+                Host::enqueue_input_event(std::move(input));
+            }
+        } else
             enqueue_game_mouse(event);
         if (gameplay_) return;
     }
@@ -280,7 +351,7 @@ void WindowInputRouter::route(ManagedWindow& window, const SDL_Event& event) {
                 if (auto value = translate_sdl_input(event, window.window_id)) send(key, *value);
             break;
     }
-    if (focused_ != text_window_ || capture_applied_ != bool(captured_)) sync_platform();
+    if (text_owner() != text_window_ || capture_applied_ != bool(captured_)) sync_platform();
 }
 
 void WindowInputRouter::sync_platform() {
@@ -289,12 +360,12 @@ void WindowInputRouter::sync_platform() {
         capture_applied_ = bool(captured_);
         SDL_CaptureMouse(capture_applied_);
     }
-    if (text_window_ != focused_) {
+    if (text_window_ != text_owner()) {
         if (auto* old = windows.find(text_window_)) {
             SDL_ClearComposition(old->window);
             SDL_StopTextInput(old->window);
         }
-        text_window_ = focused_;
+        text_window_ = text_owner();
     }
     if (const auto* text = windows.find(text_window_); text && !text->removal) {
         if (!SDL_TextInputActive(text->window)) SDL_StartTextInput(text->window);
@@ -329,6 +400,7 @@ void WindowInputRouter::sync_platform() {
 }
 
 void WindowInputRouter::reset() {
+    game_text_window_ = {};
     if (captured_) release(captured_);
     if (focused_) release(focused_);
     leave();

@@ -24,7 +24,7 @@
         },
         "fields": {
           "SLOT": "目标",
-          "TEXT": "寻找长老狼（Elder）"
+          "TEXT": "收集三枚星晶，回到长老身边"
         }
       },
       {
@@ -36,7 +36,7 @@
         },
         "fields": {
           "SLOT": "提示",
-          "TEXT": "WASD 移动 · Space 跳跃 · 鼠标视角"
+          "TEXT": "移动后开始计时"
         }
       },
       {
@@ -151,7 +151,7 @@
         },
         "fields": {
           "SLOT": "提示",
-          "TEXT": "按 E 向长老致意"
+          "TEXT": "已抵达长老身边"
         }
       },
       {
@@ -196,7 +196,7 @@
         },
         "fields": {
           "SLOT": "提示",
-          "TEXT": "回到长老身边"
+          "TEXT": "长老在北方等你"
         }
       },
       {
@@ -216,7 +216,7 @@
         },
         "fields": {
           "SLOT": "提示",
-          "TEXT": "长老接受了你的问候"
+          "TEXT": "长老在等待三枚星晶"
         }
       },
       {
@@ -227,15 +227,7 @@
           "y": 840
         },
         "fields": {
-          "TEXT": "greeting accepted"
-        }
-      },
-      {
-        "id": "n18",
-        "type": "win",
-        "position": {
-          "x": 780,
-          "y": 840
+          "TEXT": "elder interaction"
         }
       }
     ],
@@ -337,19 +329,12 @@
         "sourcePort": "then",
         "target": "n21",
         "targetPort": "exec"
-      },
-      {
-        "id": "e12",
-        "source": "n21",
-        "sourcePort": "then",
-        "target": "n18",
-        "targetPort": "exec"
       }
     ]
   },
   "variables": [],
   "python": {
     "file": "bp-demo-000001.py",
-    "sha256": "2a3a06761e9d20144bbd0cbfbc6b35da85456d9d28ede00fc975b7727c0e9c6b"
+    "sha256": "d276b6982615a3b12d487730db2eca0f4310fe8858d6cf7600ea1ce52d8afd64"
   }
 }

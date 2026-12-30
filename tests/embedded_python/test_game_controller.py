@@ -139,3 +139,16 @@ def test_restore_sets_the_player_without_snapping_back():
     controller.update(1.0 / 60.0, set())
     assert controller.state()["x"] == pytest.approx(3.0)
     assert controller.state()["z"] == pytest.approx(4.0)
+
+
+def test_restore_ignores_stale_motion_until_new_move_completes():
+    ctx, controller = make()
+    controller.restore(dict(x=3, y=0, z=4, yaw=0, pitch=0))
+    for busy in (True, True, False, True):
+        ctx.move_state_value = dict(valid=True, in_flight=busy, grounded=True,
+                                    position=[0, 0, 0])
+        controller.update(1 / 60, set())
+        assert controller.state()["x"] == 3
+    ctx.move_state_value.update(in_flight=False, position=[3.1, 0, 4])
+    controller.update(1 / 60, set())
+    assert controller.state()["x"] == 3.1

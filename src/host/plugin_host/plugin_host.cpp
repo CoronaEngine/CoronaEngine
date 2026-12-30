@@ -263,6 +263,9 @@ extern "C" size_t ABI_CALL host_input_drain(
         event.camera_id = item.camera_id.c_str();
         event.code = item.code.c_str();
         event.key = item.key.c_str();
+        event.scancode_id = item.scancode_id;
+        event.scancode = item.scancode.c_str();
+        event.text = item.text.c_str();
         event.modifiers = item.modifiers.c_str();
         event.event = item.event.c_str();
         event.button = item.button.c_str();
@@ -284,6 +287,10 @@ extern "C" void ABI_CALL host_set_game_input_mode(void* plugin_token, int mode) 
         return;
     }
     Corona::Host::set_game_input_mode(mode);
+}
+
+extern "C" void ABI_CALL host_set_game_text_input(void* plugin_token, int enabled) {
+    if (token_from(plugin_token)) Corona::Host::set_game_text_input(enabled != 0);
 }
 
 extern "C" int ABI_CALL host_game_input_mode(void* plugin_token) {
@@ -315,6 +322,7 @@ PluginContext::PluginContext(std::string name) : token_(std::make_unique<PluginH
     token_->api.set_game_input_mode = &host_set_game_input_mode;
     token_->api.game_input_mode = &host_game_input_mode;
     token_->api.request_show_window = &host_request_show_window;
+    token_->api.set_game_text_input = &host_set_game_text_input;
 
     token_->environment.header.size = sizeof(plugin_environment);
     token_->environment.header.version = ABI_VERSION;

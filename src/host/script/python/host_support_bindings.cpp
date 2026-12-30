@@ -19,6 +19,8 @@ struct InputSnapshot {
     std::string kind;
     std::string code;
     std::string key;
+    std::uint32_t scancode_id = 0;
+    std::string scancode, text;
     std::string modifiers;
     std::string event;
     std::string button;
@@ -37,6 +39,9 @@ extern "C" void ABI_CALL collect_input(void* user, const input_event* event) {
     item.kind = event->kind == nullptr ? "" : event->kind;
     item.code = event->code == nullptr ? "" : event->code;
     item.key = event->key == nullptr ? "" : event->key;
+    item.scancode_id = event->scancode_id;
+    if (event->scancode) item.scancode = event->scancode;
+    if (event->text) item.text = event->text;
     item.modifiers = event->modifiers == nullptr ? "" : event->modifiers;
     item.event = event->event == nullptr ? "" : event->event;
     item.button = event->button == nullptr ? "" : event->button;
@@ -115,6 +120,11 @@ void BindHostSupport(nanobind::module_& m) {
             item["kind"] = event.kind;
             item["code"] = event.code;
             item["key"] = event.key;
+            if (event.scancode_id) {
+                item["scancode"] = event.scancode;
+                item["scancode_id"] = event.scancode_id;
+            }
+            if (event.kind == "text") item["text"] = event.text;
             item["modifiers"] = event.modifiers;
             item["event"] = event.event;
             item["button"] = event.button;
@@ -126,6 +136,12 @@ void BindHostSupport(nanobind::module_& m) {
         }
         return events;
     }, "Drain the game input events collected since the last frame");
+
+    m.def("input_text", [](bool enabled) {
+        const auto* host = Corona::Script::Python::Plugin::host_api();
+        void* token = Corona::Script::Python::Plugin::plugin_token();
+        if (host && token && host->set_game_text_input) host->set_game_text_input(token, enabled);
+    }, nb::arg("enabled"), "Request committed text from the primary game window");
 
     m.def("input_mode", [](int mode) {
         const auto* host = Corona::Script::Python::Plugin::host_api();

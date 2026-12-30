@@ -9,6 +9,52 @@
 
 它**不再**是编辑器后端：没有 Web 服务、没有 JSON 信封、没有服务注册表。
 
+## 游戏脚本读取键鼠
+
+游戏和编辑器 Play 都通过 `ctx.input` 提供当前脚本帧的设备状态。下面的手写模块只观察输入，具体操作由项目决定。
+
+```python
+def tick(ctx, dt):
+    inputs = ctx.input
+    if inputs.keys.pressed("F3"):
+        ctx.log("F3 down")
+    if inputs.buttons.held("right"):
+        ctx.log(f"delta={inputs.mouse_delta}")
+    if inputs.wheel != (0.0, 0.0):
+        ctx.log(f"wheel={inputs.wheel}")
+
+
+HANDLERS = {"tick": [tick]}
+```
+
+- `keys` 和 `buttons` 均可查询 `pressed(code)`、`held(code)` 和 `released(code)`。同一帧点按后，按下和释放同时为真，持续按住为假。查询不会消费输入。
+- 键码沿用 `KeyA`、`Digit1`、`ShiftLeft` 等名称，支持 `F1` 到 `F24`、导航键、标点和数字小键盘。未命名的 SDL 键用 `Scan` 加扫描码数字。鼠标按键为 `left`、`middle`、`right`、`x1`、`x2`。
+- `mouse_position` 保留最近一次移动或按钮事件的位置。相对鼠标模式下请用 `mouse_delta`。位移和滚轮 `wheel` 各自累加为二维元组，每个脚本帧重新计数。
+- `events` 按队列顺序返回本帧的只读事件。连续鼠标移动会合并，保留总位移和末次位置。现有按键或鼠标回调只能看到当时已处理的事件，在 `tick` 中可读取完整一帧。
+- 主窗口失焦或最小化会清除输入，并让当帧的 `cancelled` 为真，不合成按键释放。暂停、读档、重开也清除输入。游戏脚本无需自行调用 `input_take()`，否则会提前取走其他脚本的事件。
+
+### 物理键、逻辑键与文字
+
+- `ctx.input.scancodes.held("W")` 按物理键位查询，也可用 SDL 扫描码数字 `26`。同样支持 `pressed` 和 `released`。名称取自 SDL，例如 `Left Shift`。未命名键用 `Scan` 加数字。
+- `ctx.input.keys.held("KeyZ")` 按当前键盘布局查询。在法式 AZERTY 键盘上，它和上面的物理 W 可以同时成立。按键事件中的 `code` 是逻辑键码，`key` 是 SDL 键名，`scancode` 和 `scancode_id` 是物理名称和编号。没有物理信息的合成事件不会推测扫描码。
+- 需要接收文字时调用 `ctx.input.start_text_input()`，结束时调用 `ctx.input.stop_text_input()`。SDL 在下一次窗口事件循环处理请求。用 `text_active` 查询请求状态。开启后按键仍可查询，内置键盘移动与默认 E、Esc 快捷键暂停处理。窗口失焦、切换到菜单、读档和停止游戏会关闭文字输入。
+- `ctx.input.text` 是当前帧按顺序拼接的 Unicode 提交文本，下一帧清空。只包含输入法已确认的文字，退格、方向键等仍从按键接口读取。若需逐次处理提交，可遍历 `ctx.input.events` 中 `kind == "text"` 的事件并读取 `text` 字段。
+
+```python
+def start(ctx):
+    ctx.input.start_text_input()
+
+
+def tick(ctx, dt):
+    if ctx.input.text:
+        ctx.log(ctx.input.text)
+    if ctx.input.keys.pressed("Escape"):
+        ctx.input.stop_text_input()
+
+
+HANDLERS = {"start": [start], "tick": [tick]}
+```
+
 ## 入口
 
 ```python

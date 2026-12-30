@@ -110,6 +110,13 @@ def load_game_config(project_path):
     config["yaw"] = _number(data.get("yaw"), config["yaw"])
     config["pitch"] = _number(data.get("pitch"), config["pitch"])
 
+    if "interactables" in data:
+        targets = data["interactables"]
+        if not isinstance(targets, list) or not all(
+                isinstance(guid, str) and guid.strip() for guid in targets):
+            raise ValueError("game.json 'interactables' must be an array of actor guids")
+        config["interactables"] = [guid.strip() for guid in targets]
+
     triggers = data.get("triggers")
     config["triggers"] = []
     if triggers is not None:
@@ -153,7 +160,7 @@ class PlayerController:
         self._position = (position.x, position.y, position.z)
         self._grounded = True
         self._jump_was_down = False
-        self._skip_state_position = False
+        self._restore_phase = None
         self._camera = self._resolve_camera()
         self.camera_id = self._camera.id if self._camera is not None else None
 
@@ -177,12 +184,12 @@ class PlayerController:
         if actor is None:
             return
         state = actor.move_state
-        if state.valid:
-            if not self._skip_state_position:
-                position = state.position
-                self._position = (position.x, position.y, position.z)
+        if self._restore_phase == "submitted" and not state.in_flight:
+            self._restore_phase = None
+        if state.valid and self._restore_phase is None:
+            position = state.position
+            self._position = (position.x, position.y, position.z)
             self._grounded = state.grounded
-            self._skip_state_position = False
 
         if dt > 0.0 and not state.in_flight:
             direction = self._move_direction(keys)
@@ -198,6 +205,10 @@ class PlayerController:
             motion.dt = dt
             motion.jump = jump
             actor.move(motion)
+            # A pre-load move may stay in flight for many frames. Only a new
+            # submission at the restored pose can replace the old result.
+            if self._restore_phase == "pending":
+                self._restore_phase = "submitted"
             self._jump_was_down = jump_down
 
         self._place_camera()
@@ -267,7 +278,7 @@ class PlayerController:
             return
         self._position = (x, y, z)
         self._grounded = False
-        self._skip_state_position = True
+        self._restore_phase = "pending"
         self.yaw = yaw
         self.pitch = _clamp_pitch(pitch, self.config["pitch_limit"])
         actor = self._ctx.actor(self.player)

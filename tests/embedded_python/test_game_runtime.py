@@ -71,7 +71,7 @@ def write_blueprint(project, nodes, edges=None, blueprint_id="bp-game-000001"):
     (folder / f"{blueprint_id}.py").write_text(compiled["source"], encoding="utf-8")
 
 
-def make_runtime(project, nodes, edges=None, scene=3):
+def make_runtime(project, nodes, edges=None, scene=3, *, set_text_input=None):
     write_blueprint(project, nodes, edges)
     context = FakeContext()
     engine = FakeEngine()
@@ -82,6 +82,7 @@ def make_runtime(project, nodes, edges=None, scene=3):
         context_factory=lambda _scene: context,
         take_input=feed.take,
         set_input_mode=feed.set_mode,
+        set_text_input=set_text_input,
     )
     info = runtime.start(project)
     return runtime, context, engine, feed, info
@@ -268,3 +269,120 @@ def test_the_project_path_comes_from_the_environment(monkeypatch):
     assert game_runtime.game_project_from_environment() is None
     monkeypatch.setenv("CORONA_GAME_PROJECT", "  D:/games/demo  ")
     assert game_runtime.game_project_from_environment() == "D:/games/demo"
+
+
+def test_script_reads_frame_edges_and_order_without_consuming_events(tmp_path):
+    scripts = tmp_path / "blueprints"
+    scripts.mkdir()
+    (scripts / "probe.py").write_text("""
+def tick(ctx, dt):
+    keys = ctx.input.keys
+    ctx.log((keys.pressed("F3"), keys.held("F3"), keys.released("F3"),
+             [sample["kind"] for sample in ctx.input.events]))
+
+HANDLERS = {"tick": [tick]}
+""", encoding="utf-8")
+    runtime, ctx, _, feed, _ = make_runtime(tmp_path, [node("on_start", "n1")])
+    feed.events = [{"kind": "keyDown", "code": "F3"},
+                   {"kind": "keyDown", "code": "F3", "repeat": True},
+                   {"kind": "keyUp", "code": "F3"}]
+    runtime.update()
+    assert ctx.logs == [(True, False, True, ["keyDown", "keyUp"])]
+    assert ctx.input.keys.pressed("F3") and ctx.input.keys.released("F3")
+    runtime.update()
+    assert ctx.logs[-1] == (False, False, False, [])
+
+
+def test_pointer_motion_buttons_and_wheel_have_independent_state(tmp_path):
+    runtime, ctx, _, feed, _ = make_runtime(tmp_path, [node("on_start", "n1")])
+    feed.events = [
+        dict(kind="mouse", event="move", x=3, y=4, dx=1, dy=-3),
+        dict(kind="mouse", event="down", button="x1"),
+        dict(kind="mouse", event="wheel", dx=0.5, dy=1),
+        dict(kind="mouse", event="move", x=6, y=6, dx=3, dy=2),
+        dict(kind="mouse", event="wheel", dx=-1, dy=-0.25),
+        dict(kind="mouse", event="up", button="x1"),
+        dict(kind="mouse", event="down", button="right"),
+    ]
+    runtime.update()
+    state = ctx.input
+    assert state.buttons.pressed("x1") and state.buttons.released("x1")
+    assert not state.buttons.held("x1") and state.buttons.held("right")
+    assert state.mouse_position == (6, 6)
+    assert state.mouse_delta == (4, -1) and state.wheel == (-0.5, 0.75)
+    runtime.update()
+    assert state.mouse_delta == state.wheel == (0, 0)
+    assert state.mouse_position == (6, 6)
+    assert state.buttons.held("right") and not state.buttons.pressed("right")
+
+
+def test_focus_loss_cancels_state_and_pause_discards_queued_input(tmp_path):
+    runtime, ctx, _, feed, _ = make_runtime(
+        tmp_path, [node("on_key_down", "n1", {"KEY": "KeyA"}),
+                   node("log", "n2", {"TEXT": "down"})],
+        [edge("e", "n1", "then", "n2", "exec")])
+    feed.events = [dict(kind="keyDown", code="KeyA"),
+                   dict(kind="mouse", event="down", button="left")]
+    runtime.update()
+    runtime.update()
+    assert ctx.input.keys.held("KeyA") and not ctx.input.keys.pressed("KeyA")
+    feed.events = [dict(kind="mouse", event="move", dx=7), dict(kind="reset")]
+    runtime.update()
+    assert ctx.input.cancelled and not ctx.input.events
+    assert not ctx.input.keys.held("KeyA") and not ctx.input.buttons.held("left")
+    assert ctx.input.mouse_delta == (0, 0)
+    feed.events = [dict(kind="keyDown", code="Escape"), dict(kind="keyDown", code="KeyA")]
+    runtime.update()
+    feed.events = [dict(kind="keyDown", code="KeyA")]
+    runtime.update()
+    runtime.set_ui_mode(False)
+    assert ctx.logs == ["down"] and not ctx.input.keys.held("KeyA")
+    assert not ctx.input.cancelled and not ctx.input.events
+
+
+def test_physical_and_logical_keys_follow_distinct_layouts(tmp_path):
+    game, ctx, _, feed, _ = make_runtime(tmp_path, [node("on_start", "n1")])
+    feed.events = [dict(kind="keyDown", code="KeyZ", scancode="W", scancode_id=26)]
+    game.update()
+    state = ctx.input
+    assert state.scancodes.pressed("W") and state.scancodes.held(26)
+    assert state.keys.pressed("KeyZ") and not state.keys.held("KeyW")
+    assert not state.scancodes.held("Z") and state.text == ""
+    game.update()
+    assert state.scancodes.held("W") and not state.scancodes.pressed("W")
+    # Changing layout before release must not leave the old logical key down.
+    feed.events = [dict(kind="keyUp", code="KeyW", scancode="W", scancode_id=26)]
+    game.update()
+    assert state.scancodes.released(26) and state.scancodes.released("W")
+    assert state.keys.released("KeyZ") and not state.held_keys
+    feed.events = [dict(kind="keyDown", code="KeyW")]
+    game.update()
+    assert state.keys.held("KeyW") and not state.scancodes.held("W")
+
+
+def test_committed_text_is_opt_in_and_frame_local(tmp_path):
+    requests = []
+    game, ctx, _, feed, _ = make_runtime(tmp_path, [node("on_start", "n1")],
+                                         set_text_input=requests.append)
+    state = ctx.input
+    feed.events = [dict(kind="text", text="ignored")]
+    game.update()
+    assert not state.text and not state.events
+    state.start_text_input()
+    state.start_text_input()
+    feed.events = [dict(kind="keyDown", code="KeyN", scancode="N"),
+                   dict(kind="editing", text="nihao"), dict(kind="text", text="你好"),
+                   dict(kind="text", text="🌲!"), dict(kind="keyDown", code="Escape")]
+    game.update()
+    assert state.text_active and not game.paused and requests == [True]
+    assert state.text == "你好🌲!" and state.scancodes.held("N")
+    assert [e["text"] for e in state.events if e["kind"] == "text"] == ["你好", "🌲!"]
+    game.update()
+    assert state.text == "" and state.text_active
+    feed.events = [dict(kind="text", text="a"), dict(kind="reset"), dict(kind="text", text="b")]
+    game.update()
+    assert state.cancelled and not state.text_active and not state.text
+    assert not state.scancodes.held("N") and requests == [True, False]
+    state.start_text_input()
+    game.stop()
+    assert requests == [True, False, True, False]

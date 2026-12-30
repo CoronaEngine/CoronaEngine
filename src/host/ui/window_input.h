@@ -23,7 +23,8 @@ class WindowInputRouter {
     void focus(WindowKey key);
     void leave();
     void pointer(const ManagedWindow& window, const SDL_Event& event);
-    WindowKey focused_{}, captured_{}, hovered_{}, text_window_{};
+    WindowKey focused_{}, captured_{}, hovered_{}, text_window_{}, game_text_window_{};
+    [[nodiscard]] WindowKey text_owner() const { return game_text_window_ ? game_text_window_ : focused_; }
     WindowInput::Mouse last_mouse_{};
     SDL_MouseButtonFlags buttons_{};
     bool capture_applied_{};

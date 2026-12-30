@@ -20,13 +20,15 @@ namespace Corona::Host {
 // The three identity fields are stamped from the accepted Web request. They are empty for
 // SDL input, which has no Web context and therefore no archive, scene or camera to name.
 struct InputEvent {
-    std::string kind;  // "keyDown" | "keyUp" | "mouse"
+    std::string kind;  // "keyDown" | "keyUp" | "text" | "mouse" | "reset" (game focus lost)
 
     // Identity of the accepted Web request; empty for SDL input.
     std::string archive_session, scene_id, camera_id;
 
     // Keyboard payload; empty for mouse events.
     std::string code, key, modifiers;
+    unsigned scancode_id = 0;
+    std::string scancode, text;
 
     // Mouse payload; empty for keyboard events.
     std::string event, button;
@@ -48,5 +50,9 @@ std::vector<InputEvent> drain_input_events();
 // page, so the editor can still receive Stop / Shift+F5 while the game runs.
 void set_game_input_mode(int mode);
 int game_input_mode();
+
+// The SDL thread applies the request to the primary window on its next pump.
+void set_game_text_input(bool enabled);
+bool game_text_input();
 
 } // namespace Corona::Host
