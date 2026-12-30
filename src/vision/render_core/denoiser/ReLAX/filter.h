@@ -95,14 +95,19 @@ class Filter {
         bool compact{};
     };
     std::array<Layer, 3> layers_;
-    GpuBuffer<float4> guide_;
+    Field2D<float4> guide_;
+    // The byte pools swap roles between geometry and temporal history. Bind
+    // each typed interpretation as a field in the pass that consumes it.
     GpuByteBuffer temporal_data_;
-    std::array<GpuBuffer<float4>, 2> diffuse_, specular_;
-    GpuBuffer<float4> prepass_diffuse_, prepass_specular_;
+    std::array<Field2D<float4>, 2> diffuse_, specular_;
+    Field2D<float4> prepass_diffuse_, prepass_specular_;
     Shader<void(FilterParam)> pack_, reconstruct_, prepass_;
     Shader<void(FilterParam)> temporal_, temporal_linear_, temporal_compact_, temporal_moving_;
     Shader<void(FilterParam)> fix_, compact_fix_, clamp_, compact_clamp_, firefly_;
     Shader<void(FilterParam)> atrous_first_, atrous_, atrous_last_, compact_first_, compact_atrous_, compact_last_;
+    static BufferView<float4> buffer_view(const Field2D<float4> &field) {
+        return BufferView<float4>{field.buffer()};
+    }
     void compile_modulation(Device &device);
     void compile_prepass(Device &device);
     void compile_temporal(Device &device);
@@ -119,10 +124,10 @@ public:
     void compile(Device &device);
     void reset() noexcept;
     [[nodiscard]] uint2 resolution() const noexcept { return size_; }
-    [[nodiscard]] BufferView<float4> guide_storage() const { return guide_.view(); }
+    [[nodiscard]] BufferView<float4> guide_storage() const { return buffer_view(guide_); }
     [[nodiscard]] BufferView<float4> geometry_storage() const { return temporal_data_.view().view_as<float4>(); }
-    [[nodiscard]] BufferView<float4> packed_diffuse() const { return diffuse_[0].view(); }
-    [[nodiscard]] BufferView<float4> packed_specular() const { return specular_[0].view(); }
+    [[nodiscard]] BufferView<float4> packed_diffuse() const { return buffer_view(diffuse_[0]); }
+    [[nodiscard]] BufferView<float4> packed_specular() const { return buffer_view(specular_[0]); }
     // Full-precision diagnostic views are only meaningful for the unpacked path.
     [[nodiscard]] BufferView<TemporalData> history() const {
         if (layers_[0].history.size() != size_t(size_.x) * size_.y * sizeof(PersistentHistory)) return {};
@@ -133,8 +138,8 @@ public:
         if (storage.size() != size_t(size_.x) * size_.y * sizeof(PersistentHistory)) return {};
         return storage.view().view_as<PersistentHistory>();
     }
-    [[nodiscard]] BufferView<float4> prepass_diffuse() const { return prepass_diffuse_.view(); }
-    [[nodiscard]] BufferView<float4> prepass_specular() const { return prepass_specular_.view(); }
+    [[nodiscard]] BufferView<float4> prepass_diffuse() const { return buffer_view(prepass_diffuse_); }
+    [[nodiscard]] BufferView<float4> prepass_specular() const { return buffer_view(prepass_specular_); }
     [[nodiscard]] size_t allocated_bytes() const noexcept;
     // Evaluation may execute/timestamp each batch in order; normal rendering queues them together.
     using PassSubmit = std::function<void(CommandBatch, string_view)>;

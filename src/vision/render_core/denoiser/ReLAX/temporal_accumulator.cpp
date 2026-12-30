@@ -48,12 +48,12 @@ Var<Reprojected> reproject(Var<FilterParam> &p, const Var<Guide> &center, const 
             auto prior = p.prev_guide.soa_view_var<GeometryHistory>();
             Var<GeometryHistory> geometry;
             if (compact) {
-                Uint4 a = prior.identity.read(tap);
-                Float z = as<float>(p.prev_spatial.read(tap).y);
+                Uint4 a = field2d_view(prior.identity).read_at(tap);
+                Float z = as<float>(field2d_view(p.prev_spatial).read_at(tap).y);
                 geometry.position = make_float4(z);
                 geometry.normal_roughness = previous_normal_rgba(a.w);
                 geometry.identity = unpack_identity(a);
-            } else geometry = prior.read(tap);
+            } else geometry = field2d_view(prior).read_at(tap);
             // PrepareReSTIR writes zero depth for empty compact receivers.
             // Their identity and normal slots can still contain old data.
             Bool identity = (compact ? geometry.position.w > 0.f : geometry.identity.w == p.frame) &&
@@ -81,15 +81,16 @@ Var<Reprojected> reproject(Var<FilterParam> &p, const Var<Guide> &center, const 
                 if (shared) {
                     auto packed = p.prev_history.soa_view_var<PackedHistory>();
                     if (!virtual_motion) {
-                        history.diffuse = decode_fp16(packed.diffuse.read(tap));
-                        if (!linear_fast || central) history.diffuse_fast = decode_fp16(packed.diffuse_fast.read(tap));
+                        history.diffuse = decode_fp16(field2d_view(packed.diffuse).read_at(tap));
+                        if (!linear_fast || central) history.diffuse_fast = decode_fp16(field2d_view(packed.diffuse_fast).read_at(tap));
                     }
-                    history.specular = decode_fp16(packed.specular.read(tap));
-                    if (!linear_fast || central) history.specular_fast = decode_fp16(packed.specular_fast.read(tap));
-                    if (compact) history.length_hit = decode_history_meta(p.prev_meta.read(tap)).xz();
-                    else history.length_hit = packed.length_hit.read(tap);
+                    history.specular = decode_fp16(field2d_view(packed.specular).read_at(tap));
+                    if (!linear_fast || central) history.specular_fast = decode_fp16(field2d_view(packed.specular_fast).read_at(tap));
+                    if (compact) history.length_hit = decode_history_meta(field2d_view(p.prev_meta).read_at(tap)).xz();
+                    else history.length_hit = field2d_view(packed.length_hit).read_at(tap);
                 } else {
-                    history = p.prev_history.aos_view_var<PersistentHistory>().read(tap);
+                    auto storage = p.prev_history.aos_view_var<PersistentHistory>();
+                    history = field2d_view(storage).read_at(tap);
                 }
                 if (bicubic) {
                     Float w = wx[x + 1] * wy[y + 1];
@@ -142,9 +143,9 @@ Float4 previous_normal(Var<FilterParam> &p, const Float2 &position, bool compact
             Float w = (x == 0 ? 1.f - f.x : f.x) * (y == 0 ? 1.f - f.y : f.y);
             auto previous = p.prev_guide.soa_view_var<GeometryHistory>();
             Uint i = pixel_index(base + make_int2(x, y), p.size);
-            Uint4 a = previous.identity.read(i);
-            if (compact) result += select(p.prev_spatial.read(i).y != 0u, previous_normal_rgba(a.w) * w, make_float4(0.f));
-            else result += select(a.w == p.frame, previous.normal_roughness.read(i) * w, make_float4(0.f));
+            Uint4 a = field2d_view(previous.identity).read_at(i);
+            if (compact) result += select(field2d_view(p.prev_spatial).read_at(i).y != 0u, previous_normal_rgba(a.w) * w, make_float4(0.f));
+            else result += select(a.w == p.frame, field2d_view(previous.normal_roughness).read_at(i) * w, make_float4(0.f));
         }
     };
     result.xyz() = safe_normalize(result.xyz());
@@ -169,18 +170,18 @@ static Shader<void(FilterParam)> compile_temporal_pass(Device &device, bool shar
         ocarina::configure_block(32u, 2u);
         Uint idx = dispatch_id(); Int2 pixel = make_int2(dispatch_idx().xy());
         skip_empty_group(p);
-        Bool missing = compact ? p.spatial.read(idx).y == 0u : empty_plane(p, idx);
+        Bool missing = compact ? field2d_view(p.spatial).read_at(idx).y == 0u : empty_plane(p, idx);
         $if(missing) { $return(); };
         auto g = load_geometry(p, idx, compact, pixel);
         Uint n = p.size.x * p.size.y;
         if (!shared) {
-            g.depth_position = p.guide.read(n + idx);
-            g.motion = p.guide.read(5u * n + idx).xy();
+            g.depth_position = field2d_view(p.guide).read_at(n + idx);
+            g.motion = field2d_view(p.guide).read_at(5u * n + idx).xy();
         } else {
             if (compact) {
-                Uint mv = p.factors.read(3u * n + idx);
+                Uint mv = field2d_view(p.factors).read_at(3u * n + idx);
                 g.motion = make_float2(f16tof32(mv & 65535u), f16tof32(mv >> 16u));
-            } else g.motion = make_float2(p.guide.read(3u * n + idx).w, p.guide.read(4u * n + idx).w);
+            } else g.motion = make_float2(field2d_view(p.guide).read_at(3u * n + idx).w, field2d_view(p.guide).read_at(4u * n + idx).w);
         }
         Var<TemporalData> data;
         Float4 out_d = make_float4(0.f), out_s = make_float4(0.f);
@@ -192,28 +193,28 @@ static Shader<void(FilterParam)> compile_temporal_pass(Device &device, bool shar
                          all(abs(g.motion) < 1.f / 512.f) && abs(f16tof32(g.identity.w >> 16u)) <= 1e-6f * g.position.w;
             $if(stationary) {
                 auto geometry = p.prev_guide.soa_view_var<GeometryHistory>();
-                Uint4 a = geometry.identity.read(idx);
-                Float z = as<float>(p.prev_spatial.read(idx).y);
+                Uint4 a = field2d_view(geometry.identity).read_at(idx);
+                Float z = as<float>(field2d_view(p.prev_spatial).read_at(idx).y);
                 stationary = all(unpack_identity(a).xyz() == g.identity.xyz()) && z == g.position.w &&
                              dot(previous_normal_rgba(a.w).xyz(), g.normal_roughness.xyz()) >= 0.f;
                 $if(stationary) {
                     auto h = p.prev_history.soa_view_var<PackedHistory>();
-                    Float2 meta = decode_history_meta(p.prev_meta.read(idx)).xz();
+                    Float2 meta = decode_history_meta(field2d_view(p.prev_meta).read_at(idx)).xz();
                     Float age = min(min(meta.x + 1.f, 255.f), 1.f + max(p.settings.diffuse_history, p.settings.specular_history));
-                    Float4 d = decode_fp16(p.noisy_d.read(idx)), s = decode_fp16(p.noisy_s.read(idx));
+                    Float4 d = decode_fp16(field2d_view(p.noisy_d).read_at(idx)), s = decode_fp16(field2d_view(p.noisy_s).read_at(idx));
                     Float ld = luminance(d.xyz()), ls = luminance(s.xyz());
                     Float ad = 1.f / min(age, 1.f + p.settings.diffuse_history);
                     Float af = 1.f / min(age, 1.f + p.settings.diffuse_fast_history);
                     Float aslow = 1.f / (1.f + min(age, p.settings.specular_history));
                     Float afast = max(aslow, 1.f / (1.f + min(age, p.settings.specular_fast_history)));
-                    out_d = lerp(ad, decode_fp16(h.diffuse.read(idx)), make_float4(d.xyz(), ld * ld));
-                    out_s = lerp(aslow, decode_fp16(h.specular.read(idx)), make_float4(s.xyz(), ls * ls));
-                    data.diffuse_fast = make_float4(lerp(af, decode_fp16(h.diffuse_fast.read(idx)).xyz(), d.xyz()), 0.f);
+                    out_d = lerp(ad, decode_fp16(field2d_view(h.diffuse).read_at(idx)), make_float4(d.xyz(), ld * ld));
+                    out_s = lerp(aslow, decode_fp16(field2d_view(h.specular).read_at(idx)), make_float4(s.xyz(), ls * ls));
+                    data.diffuse_fast = make_float4(lerp(af, decode_fp16(field2d_view(h.diffuse_fast).read_at(idx)).xyz(), d.xyz()), 0.f);
                     Float hit = 1e10f;
                     for (int y = -1; y <= 1; ++y) for (int x = -1; x <= 1; ++x) {
                         Uint tap = pixel_index(pixel + make_int2(x, y), p.size);
-                        Float distance = f16tof32(p.noisy_s.read(tap).y >> 16u);
-                        hit = min(hit, select(distance > 0.f && p.spatial.read(tap).y != 0u, distance, 1e10f));
+                        Float distance = f16tof32(field2d_view(p.noisy_s).read_at(tap).y >> 16u);
+                        hit = min(hit, select(distance > 0.f && field2d_view(p.spatial).read_at(tap).y != 0u, distance, 1e10f));
                     }
                     // With coincident projections the slow colors are identical.
                     // A changed hit distance still shortens the responsive history.
@@ -225,7 +226,7 @@ static Shader<void(FilterParam)> compile_temporal_pass(Device &device, bool shar
                     Float3 incident = g.position.xyz() - p.camera.as_vec3();
                     for (int axis = 0; axis < 2; ++axis) {
                         Int2 pos = min(pixel + (axis == 0 ? make_int2(1, 0) : make_int2(0, 1)), make_int2(p.size) - 1);
-                        Uint2 neighbor = p.spatial.read(pixel_index(pos, p.size));
+                        Uint2 neighbor = field2d_view(p.spatial).read_at(pixel_index(pos, p.size));
                         Float3 ray = ray_position(p, pos, 1.f).xyz() - p.camera.as_vec3();
                         Float denom = dot(normal, ray);
                         Float3 adjacent = unpack_normal(make_uint4(0u, 0u, 0u, neighbor.x)).xyz();
@@ -239,7 +240,7 @@ static Shader<void(FilterParam)> compile_temporal_pass(Device &device, bool shar
                     Float reset = (1.f - smc) * saturate(20.f * (1.f - smc) * abs(h1 - h2) /
                                                        max(g.position.w + max(h1, h2), 1e-6f));
                     Float responsive = max(afast, reset);
-                    data.specular_fast = make_float4(lerp(responsive, decode_fp16(h.specular_fast.read(idx)).xyz(), s.xyz()),
+                    data.specular_fast = make_float4(lerp(responsive, decode_fp16(field2d_view(h.specular_fast).read_at(idx)).xyz(), s.xyz()),
                                                      select(hit == 1e10f, 0.f, hit));
                     data.meta = make_float4(age, 1.f, lerp(max(max(aslow, reset), .1f), prior, s.w), 0.f);
                 };
@@ -282,11 +283,11 @@ static Shader<void(FilterParam)> compile_temporal_pass(Device &device, bool shar
             for (int y = -1; y <= 1; ++y) for (int x = -1; x <= 1; ++x) {
                 Uint tap = pixel_index(pixel + make_int2(x, y), p.size);
                 Uint2 guide;
-                if (compact) guide = p.spatial.read(tap);
+                if (compact) guide = field2d_view(p.spatial).read_at(tap);
                 Bool valid = compact ? guide.y != 0u : !empty_plane(p, tap);
-                Float4 nr = compact ? unpack_normal(make_uint4(0u, 0u, 0u, guide.x)) : p.normals.read(tap);
+                Float4 nr = compact ? unpack_normal(make_uint4(0u, 0u, 0u, guide.x)) : field2d_view(p.normals).read_at(tap);
                 averaged_normal += select(valid, nr.xyz(), normal) / 9.f;
-                Float h = (compact ? decode_fp16(p.noisy_s.read(tap)) : p.prepass_specular.read(tap)).w;
+                Float h = (compact ? decode_fp16(field2d_view(p.noisy_s).read_at(tap)) : field2d_view(p.prepass_specular).read_at(tap)).w;
                 min_hit = min(min_hit, select(valid && h > 0.f, h, 1e10f));
             }
             Float hit = select(min_hit == 1e10f, 0.f, min_hit);
@@ -324,8 +325,8 @@ static Shader<void(FilterParam)> compile_temporal_pass(Device &device, bool shar
                 history_length = min(history_length, lerp(saturate(1.f - parallax), limit, history_length));
             }
 
-            Float4 noisy_d = compact ? decode_fp16(p.noisy_d.read(idx)) : p.prepass_diffuse.read(idx);
-            Float4 noisy_s = compact ? decode_fp16(p.noisy_s.read(idx)) : p.prepass_specular.read(idx);
+            Float4 noisy_d = compact ? decode_fp16(field2d_view(p.noisy_d).read_at(idx)) : field2d_view(p.prepass_diffuse).read_at(idx);
+            Float4 noisy_s = compact ? decode_fp16(field2d_view(p.noisy_s).read_at(idx)) : field2d_view(p.prepass_specular).read_at(idx);
             if (shared && !compact) {
                 // Gather sparse residuals before updating moments. Keep center hit
                 // distances for virtual reprojection and never cross a split boundary.
@@ -384,17 +385,18 @@ static Shader<void(FilterParam)> compile_temporal_pass(Device &device, bool shar
                             $if(glossy && history_length > 4.f && length(g.motion) < .25f) {
                                 // Previous illumination distinguishes features behind
                                 // a continuous front surface even on zero-energy draws.
-                                auto previous = p.prev_guide.soa_view_var<GeometryHistory>().read(tap);
+                                auto storage = p.prev_guide.soa_view_var<GeometryHistory>();
+                                auto previous = field2d_view(storage).read_at(tap);
                                 if (compact) previous.identity = unpack_identity(previous.identity);
                                 $if((compact ? previous.position.w > 0.f : previous.identity.w == p.frame) && previous.identity.x == g.identity.x &&
                                     previous.identity.y == g.identity.y && previous.identity.z == g.identity.z) {
                                     auto old = p.prev_history.soa_view_var<PackedHistory>();
-                                    Float other = luminance(decode_fp16(old.specular.read(tap)).xyz());
+                                    Float other = luminance(decode_fp16(field2d_view(old.specular).read_at(tap)).xyz());
                                     w *= nonexp_weight(4.f * (other - mean) / max(.01f, other + mean));
                                 };
                             };
-                            d += (compact ? decode_fp16(p.noisy_d.read(tap)) : p.prepass_diffuse.read(tap)).xyz() * w;
-                            s += (compact ? decode_fp16(p.noisy_s.read(tap)) : p.prepass_specular.read(tap)).xyz() * w;
+                            d += (compact ? decode_fp16(field2d_view(p.noisy_d).read_at(tap)) : field2d_view(p.prepass_diffuse).read_at(tap)).xyz() * w;
+                            s += (compact ? decode_fp16(field2d_view(p.noisy_s).read_at(tap)) : field2d_view(p.prepass_specular).read_at(tap)).xyz() * w;
                             weights += w;
                         };
                     };
@@ -576,27 +578,27 @@ static Shader<void(FilterParam)> compile_temporal_pass(Device &device, bool shar
         };
         if (compact) {
             // The upper half of the prepass allocation holds the slow signal.
-            p.noisy_d.write(n + idx, encode_fp16(clamp(out_d, 0.f, 65504.f)));
-            p.noisy_s.write(n + idx, encode_fp16(clamp(out_s, 0.f, 65504.f)));
+            field2d_view(p.noisy_d).write_at(n + idx, encode_fp16(clamp(out_d, 0.f, 65504.f)));
+            field2d_view(p.noisy_s).write_at(n + idx, encode_fp16(clamp(out_s, 0.f, 65504.f)));
         } else {
-            p.dst_diffuse.write(idx, out_d); p.dst_specular.write(idx, out_s);
+            field2d_view(p.dst_diffuse).write_at(idx, out_d); field2d_view(p.dst_specular).write_at(idx, out_s);
         }
         if (!shared) {
-            p.history.write(idx, data);
+            field2d_view(p.history).write_at(idx, data);
         } else {
             if (compact) {
-                p.fast_d.write(idx, encode_fp16(clamp(data.diffuse_fast, 0.f, 65504.f)));
-                p.fast_s.write(idx, encode_fp16(clamp(data.specular_fast, 0.f, 65504.f)));
+                field2d_view(p.fast_d).write_at(idx, encode_fp16(clamp(data.diffuse_fast, 0.f, 65504.f)));
+                field2d_view(p.fast_s).write_at(idx, encode_fp16(clamp(data.specular_fast, 0.f, 65504.f)));
             } else {
-                p.src_diffuse.write(idx, data.diffuse_fast);
-                p.src_specular.write(idx, data.specular_fast);
+                field2d_view(p.src_diffuse).write_at(idx, data.diffuse_fast);
+                field2d_view(p.src_specular).write_at(idx, data.specular_fast);
             }
             // The shared path has no separate depth anchor. Reuse that column after reprojection.
             if (compact) {
                 // Match NRD's R8 history and confidence and R16F tracking distance.
                 Uint bits = cast<uint>(data.meta.x) | (cast<uint>(round(data.meta.y * 255.f)) << 8u);
-                p.compact_meta.write(idx, bits | (f32tof16(clamp(data.meta.z, 0.f, 65504.f)) << 16u));
-            } else p.guide.write(n + idx, data.meta);
+                field2d_view(p.compact_meta).write_at(idx, bits | (f32tof16(clamp(data.meta.z, 0.f, 65504.f)) << 16u));
+            } else field2d_view(p.guide).write_at(n + idx, data.meta);
         }
     };
     return device.compile(temporal, !shared ? "RELAX-TemporalAccumulation" : "RELAX-TemporalShared");

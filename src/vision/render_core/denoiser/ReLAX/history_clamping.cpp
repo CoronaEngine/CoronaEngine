@@ -8,16 +8,17 @@ void store_history(Var<FilterParam> &p, const Uint &idx, const Var<PersistentHis
         auto packed = p.prev_history.soa_view_var<PackedHistory>();
         auto encode = [](const Float4 &c) { return encode_fp16(clamp(c, 0.f, 65504.f)); };
         $if(p.compact == 0u || p.settings.anti_firefly == 0u) {
-            packed.diffuse.write(idx, encode(history.diffuse));
-            packed.specular.write(idx, encode(history.specular));
+            field2d_view(packed.diffuse).write_at(idx, encode(history.diffuse));
+            field2d_view(packed.specular).write_at(idx, encode(history.specular));
         };
-        packed.diffuse_fast.write(idx, encode(history.diffuse_fast));
-        packed.specular_fast.write(idx, encode(history.specular_fast));
-        if (!compact) packed.length_hit.write(idx, history.length_hit);
+        field2d_view(packed.diffuse_fast).write_at(idx, encode(history.diffuse_fast));
+        field2d_view(packed.specular_fast).write_at(idx, encode(history.specular_fast));
+        if (!compact) field2d_view(packed.length_hit).write_at(idx, history.length_hit);
     };
     if (compact) { store_packed(); return; }
     $if(p.shared_planes != 0u) { store_packed(); } $else {
-        p.prev_history.aos_view_var<PersistentHistory>().write(idx, history);
+        auto storage = p.prev_history.aos_view_var<PersistentHistory>();
+        field2d_view(storage).write_at(idx, history);
     };
 }
 
@@ -33,7 +34,7 @@ Shader<void(FilterParam)> compile_clamp(Device &device, bool compact) {
             Float occupied = 0.f;
             for (int y : {0, 4}) for (int x : {0, 8}) {
                 Uint2 at = min(make_uint2(origin + make_int2(x, y)), p.size - 1u);
-                occupied += p.guide.read(5u * p.size.x * p.size.y + occupancy_index(at, p.size.x)).x;
+                occupied += field2d_view(p.guide).read_at(5u * p.size.x * p.size.y + occupancy_index(at, p.size.x)).x;
             }
             $if(occupied == 0.f) { $return(); };
         };
@@ -43,7 +44,7 @@ Shader<void(FilterParam)> compile_clamp(Device &device, bool compact) {
         Uint lane = local.y * 16u + local.x;
         auto preload = [&](const Uint &offset) {
             Uint tap = pixel_index(origin + make_int2(offset % 20u, offset / 20u) - 2, p.size);
-            Bool valid = compact ? as<float>(p.spatial.read(tap).y) > 0.f : p.positions.read(tap).w > 0.f;
+            Bool valid = compact ? as<float>(field2d_view(p.spatial).read_at(tap).y) > 0.f : field2d_view(p.positions).read_at(tap).w > 0.f;
             if (compact) {
                 // Keep both half samples in the tile. Noisy alpha isn't used
                 // by the moments and can carry validity, leaving the fast
@@ -53,18 +54,18 @@ Shader<void(FilterParam)> compile_clamp(Device &device, bool compact) {
                     pair.w = (pair.w & 0xffffu) | 0x3c000000u;
                     return select(valid, pair, make_uint4(0u));
                 };
-                tile_d.write(offset, pack(p.fast_d.read(tap), p.noisy_d.read(tap)));
-                tile_s.write(offset, pack(p.fast_s.read(tap), p.noisy_s.read(tap)));
+                tile_d.write(offset, pack(field2d_view(p.fast_d).read_at(tap), field2d_view(p.noisy_d).read_at(tap)));
+                tile_s.write(offset, pack(field2d_view(p.fast_s).read_at(tap), field2d_view(p.noisy_s).read_at(tap)));
                 return;
             }
-            $if(p.shared_planes == 0u) { valid &= as<uint4>(p.identities.read(tap)).w != 0u; };
+            $if(p.shared_planes == 0u) { valid &= as<uint4>(field2d_view(p.identities).read_at(tap)).w != 0u; };
             Float4 d = make_float4(0.f), s = make_float4(0.f);
             Float4 nd = make_float4(0.f), ns = make_float4(0.f);
             $if(valid) {
-                d = make_float4(to_ycocg(p.dst_diffuse.read(tap).xyz()), 1.f);
-                s = make_float4(to_ycocg(p.dst_specular.read(tap).xyz()), 1.f);
-                nd = p.prepass_diffuse.read(tap);
-                ns = p.prepass_specular.read(tap);
+                d = make_float4(to_ycocg(field2d_view(p.dst_diffuse).read_at(tap).xyz()), 1.f);
+                s = make_float4(to_ycocg(field2d_view(p.dst_specular).read_at(tap).xyz()), 1.f);
+                nd = field2d_view(p.prepass_diffuse).read_at(tap);
+                ns = field2d_view(p.prepass_specular).read_at(tap);
                 nd.w = luminance(nd.xyz()); ns.w = luminance(ns.xyz());
             };
             fast_d.write(offset, d); fast_s.write(offset, s);
@@ -75,7 +76,7 @@ Shader<void(FilterParam)> compile_clamp(Device &device, bool compact) {
         synchronize_block(true);
         $if(any(dispatch_idx().xy() >= p.size)) { $return(); };
         Uint idx = pixel_index(pixel, p.size);
-        Bool missing = compact ? as<float>(p.spatial.read(idx).y) <= 0.f : empty_plane(p, idx);
+        Bool missing = compact ? as<float>(field2d_view(p.spatial).read_at(idx).y) <= 0.f : empty_plane(p, idx);
         $if(missing) { $return(); };
         Var<TemporalData> data;
         Var<PersistentHistory> persistent;
@@ -85,7 +86,7 @@ Shader<void(FilterParam)> compile_clamp(Device &device, bool compact) {
             data.meta = history_meta(p, idx);
             auto center = load_geometry(p, idx);
             $if(!valid_guide(center)) {
-                p.src_diffuse.write(idx, make_float4(0.f)); p.src_specular.write(idx, make_float4(0.f));
+                field2d_view(p.src_diffuse).write_at(idx, make_float4(0.f)); field2d_view(p.src_specular).write_at(idx, make_float4(0.f));
                 store_history(p, idx, persistent);
                 $return();
             };
@@ -95,9 +96,9 @@ Shader<void(FilterParam)> compile_clamp(Device &device, bool compact) {
             auto &slow_buffer = spec ? p.src_specular : p.src_diffuse;
             const auto &fast_buffer = spec ? p.dst_specular : p.dst_diffuse;
             Uint center_at = (local.y + 2u) * 20u + local.x + 2u;
-            Float4 slow = compact ? decode_fp16((spec ? p.noisy_s : p.noisy_d).read(p.size.x * p.size.y + idx))
-                                  : slow_buffer.read(idx);
-            Float4 fast = compact ? decode_fp16((spec ? tile_s : tile_d).read(center_at).xy()) : fast_buffer.read(idx);
+            Float4 slow = compact ? decode_fp16(field2d_view(spec ? p.noisy_s : p.noisy_d).read_at(p.size.x * p.size.y + idx))
+                                  : field2d_view(slow_buffer).read_at(idx);
+            Float4 fast = compact ? decode_fp16((spec ? tile_s : tile_d).read(center_at).xy()) : field2d_view(fast_buffer).read_at(idx);
             Float3 mean = make_float3(0.f), second = make_float3(0.f), noisy_mean = make_float3(0.f);
             Float noisy_second = 0.f, count = 0.f;
             for (uint y = 0u; y < 5u; ++y) for (uint x = 0u; x < 5u; ++x) {
@@ -159,12 +160,12 @@ Shader<void(FilterParam)> compile_clamp(Device &device, bool compact) {
             Float output_l = luminance(output.xyz());
             output.w = max(0.f, output.w + output_l * output_l - original_l * original_l);
             // AntiFirefly gathers the complete clamped neighborhood.
-            if (!compact) slow_buffer.write(idx, output);
+            if (!compact) field2d_view(slow_buffer).write_at(idx, output);
             else {
                 // The upper half of the FP16 fast scratch is unoccupied.
                 // Keep the clamped image immutable until AntiFirefly finishes.
                 $if(p.settings.anti_firefly != 0u) {
-                    (spec ? p.fast_s : p.fast_d).write(idx + p.size.x * p.size.y, encode_fp16(clamp(output, 0.f, 65504.f)));
+                    field2d_view(spec ? p.fast_s : p.fast_d).write_at(idx + p.size.x * p.size.y, encode_fp16(clamp(output, 0.f, 65504.f)));
                 };
             }
             if (spec) {
@@ -179,7 +180,7 @@ Shader<void(FilterParam)> compile_clamp(Device &device, bool compact) {
         if (compact) {
             store_history(p, idx, persistent, true);
         } else {
-            $if(p.shared_planes == 0u || p.settings.anti_firefly != 0u) { p.history.write(idx, data); };
+            $if(p.shared_planes == 0u || p.settings.anti_firefly != 0u) { field2d_view(p.history).write_at(idx, data); };
             $if(p.settings.anti_firefly == 0u) { store_history(p, idx, persistent); };
         }
     };
@@ -198,7 +199,7 @@ void Filter::compile_history_clamping(Device &device) {
         Uint idx = dispatch_id(); Int2 pixel = make_int2(dispatch_idx().xy());
         skip_empty_group(p);
         $if(p.compact != 0u) {
-            $if(as<float>(p.spatial.read(idx).y) <= 0.f) { $return(); };
+            $if(as<float>(field2d_view(p.spatial).read_at(idx).y) <= 0.f) { $return(); };
             Uint n = p.size.x * p.size.y;
             auto packed = p.prev_history.soa_view_var<PackedHistory>();
             // Both lobes use the same eight depth tests. Track indices so
@@ -209,9 +210,9 @@ void Filter::compile_history_clamping(Device &device) {
                 if (x == 0 && y == 0) continue;
                 Int2 pos = pixel + make_int2(x, y);
                 Uint tap = pixel_index(pos, p.size);
-                Bool ok = inside(pos, p.size) && as<float>(p.spatial.read(tap).y) > 0.f;
-                Float2 l = make_float2(luminance(decode_fp16(p.fast_d.read(n + tap)).xyz()),
-                                       luminance(decode_fp16(p.fast_s.read(n + tap)).xyz()));
+                Bool ok = inside(pos, p.size) && as<float>(field2d_view(p.spatial).read_at(tap).y) > 0.f;
+                Float2 l = make_float2(luminance(decode_fp16(field2d_view(p.fast_d).read_at(n + tap)).xyz()),
+                                       luminance(decode_fp16(field2d_view(p.fast_s).read_at(n + tap)).xyz()));
                 ilo.x = select(ok && l.x < lo.x, tap, ilo.x);
                 ilo.y = select(ok && l.y < lo.y, tap, ilo.y);
                 ihi.x = select(ok && l.x > hi.x, tap, ihi.x);
@@ -221,11 +222,11 @@ void Filter::compile_history_clamping(Device &device) {
             }
             for (uint c = 0; c < 2; ++c) {
                 auto &src = c ? p.fast_s : p.fast_d;
-                Float4 color = decode_fp16(src.read(n + idx));
+                Float4 color = decode_fp16(field2d_view(src).read_at(n + idx));
                 Float l = luminance(color.xyz());
                 Uint best = select(l < lo[c], ilo[c], select(l > hi[c], ihi[c], idx));
-                Float3 rgb = decode_fp16(src.read(n + best)).xyz();
-                (c ? packed.specular : packed.diffuse).write(idx, encode_fp16(make_float4(rgb, color.w)));
+                Float3 rgb = decode_fp16(field2d_view(src).read_at(n + best)).xyz();
+                field2d_view(c ? packed.specular : packed.diffuse).write_at(idx, encode_fp16(make_float4(rgb, color.w)));
             }
             $return();
         };
@@ -235,7 +236,7 @@ void Filter::compile_history_clamping(Device &device) {
         for (uint lobe = 0; lobe < 2; ++lobe) {
             const auto &input = lobe == 0 ? p.src_diffuse : p.src_specular;
             auto &output = lobe == 0 ? p.dst_diffuse : p.dst_specular;
-            Float4 color = input.read(idx);
+            Float4 color = field2d_view(input).read_at(idx);
             $if(p.shared_planes != 0u || valid_guide(center)) {
                 Float minimum = 1e10f, maximum = -1.f;
                 Float3 min_color = color.xyz(), max_color = color.xyz();
@@ -244,10 +245,10 @@ void Filter::compile_history_clamping(Device &device) {
                     Int2 pos = pixel + make_int2(x, y);
                     $if(inside(pos, p.size)) {
                         Uint tap = pixel_index(pos, p.size);
-                        Bool accept = p.positions.read(tap).w > 0.f;
+                        Bool accept = field2d_view(p.positions).read_at(tap).w > 0.f;
                         $if(p.shared_planes == 0u) { accept = spatial_compatible(center, load_geometry(p, tap)); };
                         $if(accept) {
-                            Float3 c = input.read(tap).xyz(); Float l = luminance(c);
+                            Float3 c = field2d_view(input).read_at(tap).xyz(); Float l = luminance(c);
                             $if(l > maximum) { maximum = l; max_color = c; };
                             $if(l < minimum) { minimum = l; min_color = c; };
                         };
@@ -257,11 +258,11 @@ void Filter::compile_history_clamping(Device &device) {
                 $if(l > maximum) { color.xyz() = max_color; };
                 $if(l < minimum) { color.xyz() = min_color; };
             };
-            output.write(idx, color);
+            field2d_view(output).write_at(idx, color);
             if (lobe == 0u) persistent.diffuse = color;
             else persistent.specular = color;
         }
-        auto data = p.history.read(idx);
+        auto data = field2d_view(p.history).read_at(idx);
         persistent.diffuse_fast = data.diffuse_fast; persistent.specular_fast = data.specular_fast;
         persistent.length_hit = make_float2(data.meta.x, data.meta.z);
         store_history(p, idx, persistent);

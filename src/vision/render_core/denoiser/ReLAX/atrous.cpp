@@ -32,18 +32,19 @@ void Filter::compile_atrous(Device &device) {
                 // Clear all missing stamps on reset, including after a frame counter restart.
                 $if(p.history_valid != 0u) { skip_empty_group(p); };
             } else skip_empty_group(p);
-            Bool missing = compact ? as<float>(p.spatial.read(idx).y) <= 0.f : empty_plane(p, idx);
+            Bool missing = compact ? as<float>(field2d_view(p.spatial).read_at(idx).y) <= 0.f : empty_plane(p, idx);
             $if(missing) {
                 if (first && !compact) {
                     $if(p.history_valid == 0u) {
-                        p.prev_guide.soa_view_var<GeometryHistory>().identity.write(idx, make_uint4(0u));
+                        auto storage = p.prev_guide.soa_view_var<GeometryHistory>();
+                        field2d_view(storage.identity).write_at(idx, make_uint4(0u));
                     };
                 }
                 if (last) {
-                    Bool present = compact ? p.spatial.read(idx).x != 0u : p.positions.read(idx).x != 0.f;
+                    Bool present = compact ? field2d_view(p.spatial).read_at(idx).x != 0u : field2d_view(p.positions).read_at(idx).x != 0.f;
                     $if(p.compose != 0u && present) {
-                        Float3 raw = p.raw_diffuse.read(idx).xyz() + p.raw_specular.read(idx).xyz();
-                        p.composite.write(idx, make_float4(p.base_radiance.read(idx).xyz() + raw, 1.f));
+                        Float3 raw = field2d_view(p.raw_diffuse).read_at(idx).xyz() + field2d_view(p.raw_specular).read_at(idx).xyz();
+                        field2d_view(p.composite).write_at(idx, make_float4(field2d_view(p.base_radiance).read_at(idx).xyz() + raw, 1.f));
                     };
                 }
                 $return();
@@ -52,13 +53,13 @@ void Filter::compile_atrous(Device &device) {
             if (last) {
                 Uint n = p.size.x * p.size.y;
                 if (compact) {
-                    Float4 a = decode_fp16(make_uint2(p.factors.read(idx), p.factors.read(n + idx)));
-                    Uint gb = p.factors.read(2u * n + idx);
+                    Float4 a = decode_fp16(make_uint2(field2d_view(p.factors).read_at(idx), field2d_view(p.factors).read_at(n + idx)));
+                    Uint gb = field2d_view(p.factors).read_at(2u * n + idx);
                     center.diffuse_factor = make_float4(a.xyz(), 0.f);
                     center.specular_factor = make_float4(a.w, f16tof32(gb & 65535u), f16tof32(gb >> 16u), 0.f);
                 } else {
-                    center.diffuse_factor = p.guide.read(3u * n + idx);
-                    center.specular_factor = p.guide.read(4u * n + idx);
+                    center.diffuse_factor = field2d_view(p.guide).read_at(3u * n + idx);
+                    center.specular_factor = field2d_view(p.guide).read_at(4u * n + idx);
                 }
             }
             Float4 meta = compact ? compact_history_meta(p, idx) : history_meta(p, idx);
@@ -68,17 +69,18 @@ void Filter::compile_atrous(Device &device) {
                 Var<GeometryHistory> geometry;
                 geometry.position = center.position; geometry.normal_roughness = center.normal_roughness; geometry.identity = center.identity;
                 geometry.identity.w = select(valid_guide(center), p.frame + 1u, 0u);
-                p.prev_guide.soa_view_var<GeometryHistory>().write(idx, geometry);
+                auto storage = p.prev_guide.soa_view_var<GeometryHistory>();
+                field2d_view(storage).write_at(idx, geometry);
             }
             if (!compact) {
                 $if(!valid_guide(center)) {
                     if (last) {
                         // Shared lobes are filtered in place. Leave sky and other misses intact.
                         $if(p.shared_planes == 0u) {
-                            p.output_diffuse.write(idx, make_float4(0.f)); p.output_specular.write(idx, make_float4(0.f));
+                            field2d_view(p.output_diffuse).write_at(idx, make_float4(0.f)); field2d_view(p.output_specular).write_at(idx, make_float4(0.f));
                         };
                     } else {
-                        p.dst_diffuse.write(idx, make_float4(0.f)); p.dst_specular.write(idx, make_float4(0.f));
+                        field2d_view(p.dst_diffuse).write_at(idx, make_float4(0.f)); field2d_view(p.dst_specular).write_at(idx, make_float4(0.f));
                     }
                     $return();
                 };
@@ -109,27 +111,27 @@ void Filter::compile_atrous(Device &device) {
                     Float3 factor = spec ? center.specular_factor.xyz() : center.diffuse_factor.xyz();
                     output.xyz() *= max(factor, make_float3(.01f));
                     $if(p.compose != 0u) {
-                        if (spec) p.composite.write(idx, make_float4(p.base_radiance.read(idx).xyz() + (resolved + output.xyz()), 1.f));
+                        if (spec) field2d_view(p.composite).write_at(idx, make_float4(field2d_view(p.base_radiance).read_at(idx).xyz() + (resolved + output.xyz()), 1.f));
                         else resolved = output.xyz();
                     } $else {
-                        if (spec) p.output_specular.write(idx, output);
-                        else p.output_diffuse.write(idx, output);
+                        if (spec) field2d_view(p.output_specular).write_at(idx, output);
+                        else field2d_view(p.output_diffuse).write_at(idx, output);
                     };
                 } else {
-                    if (compact) (spec ? p.fast_s : p.fast_d).write(idx, encode_fp16(clamp(filtered, 0.f, 65504.f)));
-                    else (spec ? p.dst_specular : p.dst_diffuse).write(idx, filtered);
+                    if (compact) field2d_view(spec ? p.fast_s : p.fast_d).write_at(idx, encode_fp16(clamp(filtered, 0.f, 65504.f)));
+                    else field2d_view(spec ? p.dst_specular : p.dst_diffuse).write_at(idx, filtered);
                 }
             };
             // First pass filters second moments. Later passes propagate
             // variance with squared weights. Both lobes share geometry taps.
             auto packed = p.prev_history.soa_view_var<PackedHistory>();
             auto read_d = [&](const Uint &i) {
-                if (!compact) return p.src_diffuse.read(i);
-                return first ? decode_fp16(packed.diffuse.read(i)) : decode_fp16(p.noisy_d.read(i));
+                if (!compact) return field2d_view(p.src_diffuse).read_at(i);
+                return first ? decode_fp16(field2d_view(packed.diffuse).read_at(i)) : decode_fp16(field2d_view(p.noisy_d).read_at(i));
             };
             auto read_s = [&](const Uint &i) {
-                if (!compact) return p.src_specular.read(i);
-                return first ? decode_fp16(packed.specular.read(i)) : decode_fp16(p.noisy_s.read(i));
+                if (!compact) return field2d_view(p.src_specular).read_at(i);
+                return first ? decode_fp16(field2d_view(packed.specular).read_at(i)) : decode_fp16(field2d_view(p.noisy_s).read_at(i));
             };
             Float4 diffuse = read_d(idx), specular = read_s(idx);
             Float2 variance = max(make_float2(diffuse.w, specular.w), make_float2(0.f));
@@ -169,7 +171,7 @@ void Filter::compile_atrous(Device &device) {
                     // The first step always has unit stride. Share its 3x3
                     // illumination footprint with the variance estimate.
                     const int slot = 3 * y + x + 4;
-                    Bool empty = compact ? as<float>(p.spatial.read(tap).y) <= 0.f : empty_plane(p, tap);
+                    Bool empty = compact ? as<float>(field2d_view(p.spatial).read_at(tap).y) <= 0.f : empty_plane(p, tap);
                     taps_d[slot] = select(empty, make_float4(0.f), read_d(tap));
                     taps_s[slot] = select(empty, make_float4(0.f), read_s(tap));
                     d += taps_d[slot] * w; s += taps_s[slot] * w;

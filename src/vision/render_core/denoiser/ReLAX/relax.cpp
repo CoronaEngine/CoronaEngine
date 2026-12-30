@@ -145,8 +145,8 @@ void ReLAX::compile() noexcept {
         Float4 raw_diffuse = make_float4(0.f), raw_specular = make_float4(0.f);
         g.position = make_float4(0.f); g.normal_roughness = make_float4(0.f, 0.f, 1.f, 1.f);
         g.diffuse_factor = make_float4(1.f); g.specular_factor = make_float4(1.f);
-        g.identity = make_uint4(0u); g.motion = p.motion.read(i);
-        TriangleHitVar hit = p.visibility.read(i);
+        g.identity = make_uint4(0u); g.motion = field2d_view(p.motion).read_at(i);
+        TriangleHitVar hit = field2d_view(p.visibility).read_at(i);
         Float3 eye = camera->device_position(), prefix = make_float3(1.f);
         Bool valid = hit->is_hit();
         SurfaceDataVar surface;
@@ -154,7 +154,7 @@ void ReLAX::compile() noexcept {
         $if(p.layered != 0u) {
             // Inspect ownership first. Empty secondary layers need only hit,
             // validity and motion, not the complete stable-plane payload.
-            auto &plane = p.planes.at(i);
+            auto &plane = field2d_view(p.planes).at(i);
             hit = plane.surface.hit;
             valid = plane->valid() != 0u && hit->is_hit();
             g.motion = plane->motion();
@@ -165,16 +165,16 @@ void ReLAX::compile() noexcept {
             };
         } $else {
             $if(p.stable != 0u) {
-                surface = p.surfaces.read(i); hit = surface.hit;
+                surface = field2d_view(p.surfaces).read_at(i); hit = surface.hit;
                 valid = hit->is_hit(); branch = surface.stable_branch;
                 $if(surface.is_replaced != 0u) {
-                    auto extension = p.extensions.read(i);
+                    auto extension = field2d_view(p.extensions).read_at(i);
                     eye = extension.view_pos.as_vec3(); prefix = extension.throughput.as_vec3();
                 };
             };
         };
         $if(valid) {
-            raw_diffuse = p.diffuse.read(i); raw_specular = p.specular.read(i);
+            raw_diffuse = field2d_view(p.diffuse).read_at(i); raw_specular = field2d_view(p.specular).read_at(i);
             auto it = pipeline()->geometry().compute_surface_interaction(hit, eye);
             g.position = make_float4(it.pos, camera->linear_depth(it.pos));
             g.depth_position = make_float4(it.pos, 1.f);
@@ -208,7 +208,7 @@ void ReLAX::compile() noexcept {
                                 };
                                 signal.w = max(distance, 1e-5f);
                             };
-                            if (spec) p.specular.write(i, signal); else p.diffuse.write(i, signal);
+                            if (spec) field2d_view(p.specular).write_at(i, signal); else field2d_view(p.diffuse).write_at(i, signal);
                         };
                         if (spec) raw_specular = signal; else raw_diffuse = signal;
                     }
@@ -229,7 +229,7 @@ void ReLAX::compile() noexcept {
             packed_d = pack_signal(raw_diffuse, g.diffuse_factor.xyz());
             packed_s = pack_signal(raw_specular, g.specular_factor.xyz());
         };
-        p.packed_diffuse.write(i, packed_d); p.packed_specular.write(i, packed_s);
+        field2d_view(p.packed_diffuse).write_at(i, packed_d); field2d_view(p.packed_specular).write_at(i, packed_s);
     };
     prepare_guides_ = device().compile(guides, "RELAX-PrepareGuides");
     // Shared ReSTIR already traced the three planes and evaluated their materials.
@@ -245,13 +245,13 @@ void ReLAX::compile() noexcept {
         Bool valid = (guide.identity.w & 1u) != 0u && guide.position.w > 0.f;
         // Shared guides already carry motion in the two factor columns.
         // Reuse the spare motion column for a coarse 32-pixel occupancy map.
-        Uint2 packed_header = p.headers.read(i);
+        Uint2 packed_header = field2d_view(p.headers).read_at(i);
         Uint4 branches = restir_gi::unpack_prefix_header(packed_header);
         Uint branch = branches[p.plane];
         Bool present = p.plane == 0u || (branch != restir_gi::PrefixInvalid && branch != restir_gi::PrefixQueued);
         Uint count = ocarina::warp_active_count_bits(present);
         $if(thread_idx().x == 0u && thread_idx().y == 0u) {
-            p.output.write(5u * n + occupancy_index(dispatch_idx().xy(), dispatch_dim().x), make_float4(cast<float>(count)));
+            field2d_view(p.output).write_at(5u * n + occupancy_index(dispatch_idx().xy(), dispatch_dim().x), make_float4(cast<float>(count)));
         };
         // Later planes overwrite the packed factors. Save the primary
         // displacement and both depths for reprojecting the sum of the planes.
@@ -261,20 +261,20 @@ void ReLAX::compile() noexcept {
             Float dz = f16tof32(guide.identity.w >> 16u);
             // Positive view depth leaves its sign free until ResolveEdges.
             Float tagged_z = select(transmitter, -z, z);
-            p.output.write(6u * n + i, make_float4(guide.diffuse_factor.w, guide.specular_factor.w, tagged_z, z + dz));
+            field2d_view(p.output).write_at(6u * n + i, make_float4(guide.diffuse_factor.w, guide.specular_factor.w, tagged_z, z + dz));
         };
         $if(!valid) {
             // Zero depth skips filtering. Remember occupied misses (sky) for composition.
             Float4 miss = make_float4(cast<float>(present), 0.f, 0.f, 0.f);
             $if(p.compact != 0u) {
-                p.spatial.write(i, make_uint2(cast<uint>(present), 0u));
-            } $else { p.output.write(i, miss); };
+                field2d_view(p.spatial).write_at(i, make_uint2(cast<uint>(present), 0u));
+            } $else { field2d_view(p.output).write_at(i, miss); };
             $return();
         };
         // Nudge the composite toward the transmitted receiver by at most a
         // third of a pixel. Keep the front depths for silhouette rejection.
         $if(p.plane == 1u && p.compact != 0u && restir_gi::prefix_has_transmission(branch)) {
-            Float4 front = p.output.read(6u * n + i);
+            Float4 front = field2d_view(p.output).read_at(6u * n + i);
             Float2 residual = make_float2(guide.diffuse_factor.w, guide.specular_factor.w) - front.xy();
             $if(sparse_suffix) {
                 // The last ideal hit is a proxy for a stochastic continuation.
@@ -287,7 +287,7 @@ void ReLAX::compile() noexcept {
                 guide.specular_factor.w = front.y + residual.y;
             };
             front.xy() += residual * (.33f / max(length(residual), 1.f));
-            p.output.write(6u * n + i, front);
+            field2d_view(p.output).write_at(6u * n + i, front);
         };
         // A split primary and an ideal interface at the depth limit both have
         // sparsely sampled residuals. Regular receivers keep their own bandwidth.
@@ -302,22 +302,22 @@ void ReLAX::compile() noexcept {
             Float4 sf = clamp(guide.specular_factor, -65504.f, 65504.f);
             Uint2 a = encode_fp16(make_float4(df.xyz(), sf.x));
             Uint2 b = encode_fp16(make_float4(sf.yz(), df.w, sf.w));
-            p.factors.write(i, a.x);
-            p.factors.write(n + i, a.y);
-            p.factors.write(2u * n + i, b.x);
-            p.factors.write(3u * n + i, b.y);
+            field2d_view(p.factors).write_at(i, a.x);
+            field2d_view(p.factors).write_at(n + i, a.y);
+            field2d_view(p.factors).write_at(2u * n + i, b.x);
+            field2d_view(p.factors).write_at(3u * n + i, b.y);
             Uint4 attributes = pack_attributes(guide.identity, guide.normal_roughness);
-            p.spatial.write(i, make_uint2(attributes.w, as<uint>(guide.position.w)));
+            field2d_view(p.spatial).write_at(i, make_uint2(attributes.w, as<uint>(guide.position.w)));
             attributes.w = pack_previous_normal(unpack_normal(attributes));
-            p.geometry.write(2u * n + i, as<float4>(attributes));
+            field2d_view(p.geometry).write_at(2u * n + i, as<float4>(attributes));
         } $else {
-            p.output.write(i, guide.position);
-            p.output.write(2u * n + i, guide.normal_roughness);
-            p.output.write(6u * n + i, as<float4>(guide.identity));
-            p.output.write(3u * n + i, guide.diffuse_factor);
-            p.output.write(4u * n + i, guide.specular_factor);
+            field2d_view(p.output).write_at(i, guide.position);
+            field2d_view(p.output).write_at(2u * n + i, guide.normal_roughness);
+            field2d_view(p.output).write_at(6u * n + i, as<float4>(guide.identity));
+            field2d_view(p.output).write_at(3u * n + i, guide.diffuse_factor);
+            field2d_view(p.output).write_at(4u * n + i, guide.specular_factor);
         };
-        Float4 diffuse = p.diffuse.read(i), specular = p.specular.read(i);
+        Float4 diffuse = field2d_view(p.diffuse).read_at(i), specular = field2d_view(p.specular).read_at(i);
         // A rare, high-energy refracted sample can spread through both
         // temporal moments and the spatial filter. Limit only isolated peaks
         // before demodulation, retaining the lobe ratio and both hit distances.
@@ -331,9 +331,9 @@ void ReLAX::compile() noexcept {
                 Int2 pos = pixel + make_int2(x, y);
                 $if(inside(pos, size)) {
                     Uint tap = pixel_index(pos, size);
-                    Uint4 other = restir_gi::unpack_prefix_header(p.headers.read(tap));
+                    Uint4 other = restir_gi::unpack_prefix_header(field2d_view(p.headers).read_at(tap));
                     $if(other[p.plane] == branch) {
-                        Float l = luminance(p.diffuse.read(tap).xyz() + p.specular.read(tap).xyz());
+                        Float l = luminance(field2d_view(p.diffuse).read_at(tap).xyz() + field2d_view(p.specular).read_at(tap).xyz());
                         peak = max(peak, l);
                         support += cast<uint>(l > 0.f);
                     };
@@ -350,16 +350,16 @@ void ReLAX::compile() noexcept {
         Float4 d = pack_signal(diffuse, guide.diffuse_factor.xyz());
         Float4 s = pack_signal(specular, guide.specular_factor.xyz());
         $if(p.compact != 0u) {
-            p.noisy_d.write(i, encode_fp16(d)); p.noisy_s.write(i, encode_fp16(s));
+            field2d_view(p.noisy_d).write_at(i, encode_fp16(d)); field2d_view(p.noisy_s).write_at(i, encode_fp16(s));
         } $else {
-            p.packed_diffuse.write(i, d); p.packed_specular.write(i, s);
+            field2d_view(p.packed_diffuse).write_at(i, d); field2d_view(p.packed_specular).write_at(i, s);
         };
     };
     prepare_prefix_ = device().compile(prefix, "RELAX-PrepareReSTIR");
     Kernel publish = [](Var<PublishParam> p) {
         Uint i = dispatch_id();
-        p.direct.write(i, make_RadType4(p.diffuse.read(i).xyz() + p.bypass.read(i).xyz(), 1.f));
-        p.indirect.write(i, make_RadType4(p.specular.read(i).xyz(), 1.f));
+        field2d_view(p.direct).write_at(i, make_RadType4(field2d_view(p.diffuse).read_at(i).xyz() + field2d_view(p.bypass).read_at(i).xyz(), 1.f));
+        field2d_view(p.indirect).write_at(i, make_RadType4(field2d_view(p.specular).read_at(i).xyz(), 1.f));
     };
     publish_ = device().compile(publish, "RELAX-PublishPT");
     // A thin feature may move between stable planes. Reproject their sum
@@ -373,10 +373,10 @@ void ReLAX::compile() noexcept {
         // In compact mode columns 1 and 2 are free across all three planes.
         Uint current = (1u + (frame & 1u)) * n;
         Uint previous = 3u * n - current;
-        Float4 motion = guide.read(6u * n + i);
+        Float4 motion = field2d_view(guide).read_at(6u * n + i);
         Bool transmission = motion.z < 0.f;
         motion.z = abs(motion.z);
-        Float3 c = guide.read(i).xyz();
+        Float3 c = field2d_view(guide).read_at(i).xyz();
         Float2 pos = make_float2(pixel) - motion.xy();
         Int2 base = make_int2(floor(pos));
         $if(valid != 0u && motion.z > 0.f && inside(base, size) && inside(base + 1, size)) {
@@ -389,8 +389,8 @@ void ReLAX::compile() noexcept {
             Float2 gradient = make_float2(0.f);
             for (int axis = 0; axis < 4; ++axis) {
                 Int2 offset = axis == 0 ? make_int2(1, 0) : make_int2(axis - 2, 1);
-                Float3 a = guide.read(pixel_index(pixel - offset, size)).xyz();
-                Float3 b = guide.read(pixel_index(pixel + offset, size)).xyz();
+                Float3 a = field2d_view(guide).read_at(pixel_index(pixel - offset, size)).xyz();
+                Float3 b = field2d_view(guide).read_at(pixel_index(pixel + offset, size)).xyz();
                 lo = min(lo, min(a, b));
                 hi = max(hi, max(a, b));
                 // Inverse-luminance weighting limits the reach of HDR glints.
@@ -426,7 +426,7 @@ void ReLAX::compile() noexcept {
             // At rest, use the exact texel and avoid twelve identical-phase taps.
             Bool stationary = all(abs(motion.xy()) < 1.f / 512.f);
             $if(stationary) {
-                Float4 v = guide.read(previous + i);
+                Float4 v = field2d_view(guide).read_at(previous + i);
                 history = v.xyz();
                 support = cast<float>(abs(v.w - motion.w) <= .02f * motion.z);
             } $else {
@@ -438,7 +438,7 @@ void ReLAX::compile() noexcept {
                 Float mass = 0.f;
                 for (int y = -1; y <= 2; ++y) for (int x = -1; x <= 2; ++x) {
                     if ((x == -1 || x == 2) && (y == -1 || y == 2)) continue;
-                    Float4 v = guide.read(previous + pixel_index(base + make_int2(x, y), size));
+                    Float4 v = field2d_view(guide).read_at(previous + pixel_index(base + make_int2(x, y), size));
                     Float w = wx[x + 1] * wy[y + 1];
                     if (x < 0 || x > 1 || y < 0 || y > 1) w *= outer;
                     // Resample transmitted HDR in square-root space. A bright
@@ -470,8 +470,8 @@ void ReLAX::compile() noexcept {
             Float weight = feedback * saturate(2.f * support) / (1.f + min(falloff * parallax, 1.f));
             c = lerp(weight, c, clamp(history, lo, hi));
         };
-        guide.write(current + i, make_float4(c, motion.z));
-        output.write(i, make_float4(c, 1.f));
+        field2d_view(guide).write_at(current + i, make_float4(c, motion.z));
+        field2d_view(output).write_at(i, make_float4(c, 1.f));
     };
     resolve_edges_ = device().compile(resolve, "RELAX-ResolveEdges");
     filter_->compile(device());

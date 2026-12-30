@@ -12,17 +12,17 @@ static Shader<void(FilterParam)> compile_fix(Device &device, bool compact) {
         $if(p.shared_planes != 0u) {
             $if(p.settings.history_fix_frames <= 0.f || meta.x > p.settings.history_fix_frames + 1.f) { $return(); };
         } $else {
-            auto data = p.history.read(idx);
+            auto data = field2d_view(p.history).read_at(idx);
             d = data.diffuse_fast; s = data.specular_fast;
         };
-        Bool missing = compact ? p.spatial.read(idx).y == 0u : empty_plane(p, idx);
+        Bool missing = compact ? field2d_view(p.spatial).read_at(idx).y == 0u : empty_plane(p, idx);
         $if(missing) { $return(); };
         auto geometry_at = [&](const Uint &i, const Int2 &pos) {
             return compact ? spatial_guide(p, i, pos) : load_geometry(p, i);
         };
         auto read = [&](bool spec, const Uint &i) {
-            if (compact) return decode_fp16((spec ? p.noisy_s : p.noisy_d).read(p.size.x * p.size.y + i));
-            return (spec ? p.src_specular : p.src_diffuse).read(i);
+            if (compact) return decode_fp16(field2d_view(spec ? p.noisy_s : p.noisy_d).read_at(p.size.x * p.size.y + i));
+            return field2d_view(spec ? p.src_specular : p.src_diffuse).read_at(i);
         };
         auto center = geometry_at(idx, pixel);
         $if(valid_guide(center) && p.settings.history_fix_frames > 0.f && meta.x <= p.settings.history_fix_frames + 1.f) {
