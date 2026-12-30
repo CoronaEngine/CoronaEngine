@@ -130,12 +130,7 @@ void ReLAX::set_stable_planes_enabled(bool enabled) noexcept {
     if (has_prepared_resources()) filter_->prepare(device(), frame_buffer().raytracing_resolution(), enabled ? 3u : 1u);
     filter_->reset(); frame_ = InvalidUI32;
 }
-void ReLAX::compile() noexcept {
-    Clock compile_clock;
-    // Runtime enable can compile from dispatch(), outside Pipeline::compile().
-    // Material guide evaluation needs this scene's LUT bindings on both paths.
-    Global::SceneGpuContextScope scene_gpu_context{
-        scene().geometry().bindless_array(), scene().geometry().gpu_resource()->device()};
+Shader<void(GuideParam)> ReLAX::compile_guides() {
     auto &camera = scene().sensor(); auto &sampler = renderer().sampler();
     Kernel guides = [&](Var<GuideParam> p) {
         camera->load_data(); sampler->load_data();
@@ -231,7 +226,10 @@ void ReLAX::compile() noexcept {
         };
         field2d_view(p.packed_diffuse).write_at(i, packed_d); field2d_view(p.packed_specular).write_at(i, packed_s);
     };
-    prepare_guides_ = device().compile(guides, "RELAX-PrepareGuides");
+    return device().compile(guides, "RELAX-PrepareGuides");
+}
+
+Shader<void(PrefixParam)> ReLAX::compile_prefix(bool compact) {
     // Shared ReSTIR already traced the three planes and evaluated their materials.
     Kernel prefix = [&](Var<PrefixParam> p) {
         ocarina::configure_block(8u, 4u);
@@ -256,46 +254,50 @@ void ReLAX::compile() noexcept {
         // Later planes overwrite the packed factors. Save the primary
         // displacement and both depths for reprojecting the sum of the planes.
         Bool transmitter = p.plane == 0u && (packed_header.x & restir_gi::PrefixTransmissionBit) != 0u;
-        $if(p.compact != 0u && p.plane == 0u) {
-            Float z = guide.position.w;
-            Float dz = f16tof32(guide.identity.w >> 16u);
-            // Positive view depth leaves its sign free until ResolveEdges.
-            Float tagged_z = select(transmitter, -z, z);
-            field2d_view(p.output).write_at(6u * n + i, make_float4(guide.diffuse_factor.w, guide.specular_factor.w, tagged_z, z + dz));
-        };
+        if (compact) {
+            $if(p.plane == 0u) {
+                Float z = guide.position.w;
+                Float dz = f16tof32(guide.identity.w >> 16u);
+                // Positive view depth leaves its sign free until ResolveEdges.
+                Float tagged_z = select(transmitter, -z, z);
+                field2d_view(p.output).write_at(6u * n + i, make_float4(guide.diffuse_factor.w, guide.specular_factor.w, tagged_z, z + dz));
+            };
+        }
         $if(!valid) {
             // Zero depth skips filtering. Remember occupied misses (sky) for composition.
             Float4 miss = make_float4(cast<float>(present), 0.f, 0.f, 0.f);
-            $if(p.compact != 0u) {
-                field2d_view(p.spatial).write_at(i, make_uint2(cast<uint>(present), 0u));
-            } $else { field2d_view(p.output).write_at(i, miss); };
+            if (compact) {
+                field2d_view<uint2>(p.spatial).write(make_int2(dispatch_idx().xy()), make_uint2(cast<uint>(present), 0u));
+            } else { field2d_view(p.output).write_at(i, miss); }
             $return();
         };
         // Nudge the composite toward the transmitted receiver by at most a
         // third of a pixel. Keep the front depths for silhouette rejection.
-        $if(p.plane == 1u && p.compact != 0u && restir_gi::prefix_has_transmission(branch)) {
-            Float4 front = field2d_view(p.output).read_at(6u * n + i);
-            Float2 residual = make_float2(guide.diffuse_factor.w, guide.specular_factor.w) - front.xy();
-            $if(sparse_suffix) {
-                // The last ideal hit is a proxy for a stochastic continuation.
-                // Project the midpoint between the front and unfolded hit:
-                // both project to this pixel now, so previous depths weight
-                // their screen-space displacements in the previous view.
-                Float z = max(0.f, guide.position.w + f16tof32(guide.identity.w >> 16u));
-                residual *= z / max(z + max(front.w, 0.f), 1e-6f);
-                guide.diffuse_factor.w = front.x + residual.x;
-                guide.specular_factor.w = front.y + residual.y;
+        if (compact) {
+            $if(p.plane == 1u && restir_gi::prefix_has_transmission(branch)) {
+                Float4 front = field2d_view(p.output).read_at(6u * n + i);
+                Float2 residual = make_float2(guide.diffuse_factor.w, guide.specular_factor.w) - front.xy();
+                $if(sparse_suffix) {
+                    // The last ideal hit is a proxy for a stochastic continuation.
+                    // Project the midpoint between the front and unfolded hit:
+                    // both project to this pixel now, so previous depths weight
+                    // their screen-space displacements in the previous view.
+                    Float z = max(0.f, guide.position.w + f16tof32(guide.identity.w >> 16u));
+                    residual *= z / max(z + max(front.w, 0.f), 1e-6f);
+                    guide.diffuse_factor.w = front.x + residual.x;
+                    guide.specular_factor.w = front.y + residual.y;
+                };
+                front.xy() += residual * (.33f / max(length(residual), 1.f));
+                field2d_view(p.output).write_at(6u * n + i, front);
             };
-            front.xy() += residual * (.33f / max(length(residual), 1.f));
-            field2d_view(p.output).write_at(6u * n + i, front);
-        };
+        }
         // A split primary and an ideal interface at the depth limit both have
         // sparsely sampled residuals. Regular receivers keep their own bandwidth.
         Bool split = p.plane == 0u && branches.y < restir_gi::PrefixQueued && branches.z < restir_gi::PrefixQueued;
         $if(transmitter || restir_gi::prefix_has_transmission(branch)) { guide.identity.w |= Transmission; };
         $if(split) { guide.identity.w |= SplitResidual; };
         $if(sparse_suffix) { guide.identity.w |= TruncatedSuffix; };
-        $if(p.compact != 0u) {
+        if (compact) {
             // Reprojection only needs motion. The final wavelet pass only
             // needs RGB factors. Keep each half pair contiguous across lanes.
             Float4 df = clamp(guide.diffuse_factor, -65504.f, 65504.f);
@@ -307,16 +309,16 @@ void ReLAX::compile() noexcept {
             field2d_view(p.factors).write_at(2u * n + i, b.x);
             field2d_view(p.factors).write_at(3u * n + i, b.y);
             Uint4 attributes = pack_attributes(guide.identity, guide.normal_roughness);
-            field2d_view(p.spatial).write_at(i, make_uint2(attributes.w, as<uint>(guide.position.w)));
+            field2d_view<uint2>(p.spatial).write(make_int2(dispatch_idx().xy()), make_uint2(attributes.w, as<uint>(guide.position.w)));
             attributes.w = pack_previous_normal(unpack_normal(attributes));
-            field2d_view(p.geometry).write_at(2u * n + i, as<float4>(attributes));
-        } $else {
+            field2d_view(p.geometry).write_at(i, as<float4>(attributes));
+        } else {
             field2d_view(p.output).write_at(i, guide.position);
             field2d_view(p.output).write_at(2u * n + i, guide.normal_roughness);
             field2d_view(p.output).write_at(6u * n + i, as<float4>(guide.identity));
             field2d_view(p.output).write_at(3u * n + i, guide.diffuse_factor);
             field2d_view(p.output).write_at(4u * n + i, guide.specular_factor);
-        };
+        }
         Float4 diffuse = field2d_view(p.diffuse).read_at(i), specular = field2d_view(p.specular).read_at(i);
         // A rare, high-energy refracted sample can spread through both
         // temporal moments and the spatial filter. Limit only isolated peaks
@@ -349,13 +351,25 @@ void ReLAX::compile() noexcept {
         };
         Float4 d = pack_signal(diffuse, guide.diffuse_factor.xyz());
         Float4 s = pack_signal(specular, guide.specular_factor.xyz());
-        $if(p.compact != 0u) {
+        if (compact) {
             field2d_view(p.noisy_d).write_at(i, encode_fp16(d)); field2d_view(p.noisy_s).write_at(i, encode_fp16(s));
-        } $else {
+        } else {
             field2d_view(p.packed_diffuse).write_at(i, d); field2d_view(p.packed_specular).write_at(i, s);
-        };
+        }
     };
-    prepare_prefix_ = device().compile(prefix, "RELAX-PrepareReSTIR");
+    return device().compile(prefix, "RELAX-PrepareReSTIR");
+}
+
+void ReLAX::compile() noexcept {
+    Clock compile_clock;
+    // Runtime enable can compile from dispatch(), outside Pipeline::compile().
+    // Material guide evaluation needs this scene's LUT bindings on both paths.
+    Global::SceneGpuContextScope scene_gpu_context{
+        scene().geometry().bindless_array(), scene().geometry().gpu_resource()->device()};
+    prepare_guides_ = compile_guides();
+    // Specialize the resource layout so the fallback never binds a storage image.
+    prepare_prefix_ = compile_prefix(false);
+    prepare_compact_prefix_ = compile_prefix(true);
     Kernel publish = [](Var<PublishParam> p) {
         Uint i = dispatch_id();
         field2d_view(p.direct).write_at(i, make_RadType4(field2d_view(p.diffuse).read_at(i).xyz() + field2d_view(p.bypass).read_at(i).xyz(), 1.f));
@@ -370,7 +384,8 @@ void ReLAX::compile() noexcept {
         Uint2 size = dispatch_dim().xy();
         Uint n = size.x * size.y;
         Int2 pixel = make_int2(dispatch_idx().xy());
-        // In compact mode columns 1 and 2 are free across all three planes.
+        // The current slot is free after the final wave. The opposite slot
+        // still holds the previous resolve across all three planes.
         Uint current = (1u + (frame & 1u)) * n;
         Uint previous = 3u * n - current;
         Float4 motion = field2d_view(guide).read_at(6u * n + i);
@@ -497,7 +512,7 @@ CommandBatch ReLAX::dispatch(RealTimeDenoiseInput &input) noexcept {
         return ret;
     }
     const bool shared = input.prepared_reblur_prefix.size() != 0u;
-    filter_->prepare(device(), input.resolution, input.layer_count, shared);
+    filter_->prepare(device(), input.resolution, input.layer_count, shared, true);
     const auto &camera = scene().sensor();
     if (frame_ != input.frame_index || camera_revision_ != camera->external_camera_revision()) {
         if (frame_ == InvalidUI32 || frame_ + 1u != input.frame_index || fov_ != camera->fov_y() ||
@@ -529,17 +544,17 @@ CommandBatch ReLAX::dispatch(RealTimeDenoiseInput &input) noexcept {
         prefix.plane = input.layer_index;
         const size_t pixels = size_t(input.resolution.x) * input.resolution.y;
         prefix.factors = filter_->guide_storage().view(3u * pixels, pixels).view_as<uint>().descriptor();
-        prefix.spatial = filter_->geometry_storage().view(pixels, pixels).view_as<uint2>().descriptor();
-        prefix.geometry = filter_->geometry_storage().descriptor();
-        prefix.compact = filter_->pack_to_prepass();
+        if (filter_->compact()) {
+            prefix.spatial = filter_->spatial_storage();
+            prefix.geometry = filter_->geometry_storage().descriptor();
+        }
         prefix.noisy_d = filter_->prepass_diffuse().view_as<uint2>().descriptor();
         prefix.noisy_s = filter_->prepass_specular().view_as<uint2>().descriptor();
         prefix.output = gp.output;
         prefix.diffuse = gp.diffuse; prefix.specular = gp.specular;
-        const bool direct_pack = prefix.compact != 0u;
-        prefix.packed_diffuse = direct_pack ? filter_->prepass_diffuse().descriptor() : gp.packed_diffuse;
-        prefix.packed_specular = direct_pack ? filter_->prepass_specular().descriptor() : gp.packed_specular;
-        ret << prepare_prefix_(prefix).dispatch(input.resolution);
+        prefix.packed_diffuse = gp.packed_diffuse;
+        prefix.packed_specular = gp.packed_specular;
+        ret << (filter_->compact() ? prepare_compact_prefix_ : prepare_prefix_)(prefix).dispatch(input.resolution);
     } else {
         ret << prepare_guides_(gp).dispatch(input.resolution);
     }
@@ -576,7 +591,7 @@ CommandBatch ReLAX::dispatch(RealTimeDenoiseInput &input) noexcept {
     const auto phase = std::ldexp(float(denoiser::phase_bits(input.frame_index)), -24);
     p.rotator = denoiser::rotation_columns(denoiser::quarter_turn(phase + .5f));
     p.unproject = unproject;
-    ret << filter_->dispatch(p, input.layer_index, submit, true);
+    ret << filter_->dispatch(p, input.layer_index, submit);
     if (resolve && input.composed_lobe_output) {
         const bool valid = resolved_frame_ != InvalidUI32 && resolved_frame_ + 1u == input.frame_index;
         const auto &a = input.camera_pos;

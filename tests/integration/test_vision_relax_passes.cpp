@@ -3,6 +3,8 @@
 #include <iostream>
 #include <limits>
 
+static void check_packed_layers(relax_test::Fixture &shared);
+
 void check_relax_layers(ocarina::Device &device, ocarina::Stream &stream) {
     using namespace relax_test;
     Fixture f(device, stream, make_uint2(8u), 3u);
@@ -120,23 +122,49 @@ void check_relax_layers(ocarina::Device &device, ocarina::Stream &stream) {
     shared.guides[center + 1u].identity.w = 1u | vision::relax::SplitResidual;
     expect(std::abs(slow_center() - 0.f) < 1e-3f, "primary and truncated residuals must stay separate");
 
-    // The direct ReSTIR producer rotates its current geometry into layer
-    // history. Exercise both the partial tile and a disappearing plane.
+    shared.guides = previous;
+    check_packed_layers(shared);
+    std::cout << "PASS: RELAX layer isolation, slot exchange, disappearance and frame invalidation\n";
+}
+
+void check_relax_spatial(ocarina::Device &device, ocarina::Stream &stream) {
+    using namespace relax_test;
+    Fixture shared(device, stream, make_uint2(1920u, 1080u));
+    shared.param.shared_planes = 1u;
+    shared.filter.prepare(device, shared.size, 3u, true);
+    check_packed_layers(shared);
+}
+
+static void check_packed_layers(relax_test::Fixture &shared) {
+    using namespace relax_test;
+    auto &device = shared.device;
+    auto &stream = shared.stream;
+    const auto &previous = shared.guides;
+    shared.filter.settings.atrous_iterations = 2u;
+    shared.filter.settings.diffuse_prepass = shared.filter.settings.specular_prepass = 0.f;
+    shared.filter.settings.anti_firefly = 0u;
+    shared.filter.settings.history_fix_frames = shared.filter.settings.antilag_reset = 0.f;
+    const size_t before = shared.filter.allocated_bytes();
+    shared.filter.prepare(device, shared.size, 3u, true, true);
+    const size_t packed_geometry = sizeof(float4) + sizeof(uint) + sizeof(uint2);
+    const size_t saved = 4u * shared.n * (sizeof(float4) + sizeof(vision::relax::GeometryHistory) - packed_geometry);
+    expect(shared.filter.allocated_bytes() + saved == before, "compact scratch and spatial memory");
+    expect(shared.filter.spatial_storage().pixel_storage() == PixelStorage::UINT2, "integer spatial format");
     shared.filter.reset();
     shared.filter.settings.antilag_acceleration = 0.f;
     shared.filter.settings.diffuse_fast_history = shared.filter.settings.diffuse_history;
     shared.param.compose = 0u;
-    Kernel pack = [](BufferVar<float4> geometry, BufferVar<uint2> spatial) {
-        Uint i = dispatch_id(), n = dispatch_dim().x;
-        Uint4 id = as<uint4>(geometry.read(2u * n + i));
+    Kernel pack = [](BufferVar<float4> geometry, BufferVar<float4> identity, Texture2DVar spatial) {
+        Uint i = dispatch_id(), n = dispatch_dim().x * dispatch_dim().y;
+        Uint4 id = as<uint4>(geometry.read(n + i));
         Float4 nr = geometry.read(i);
         Uint4 a = vision::relax::pack_attributes(id, make_float4(nr.xyz(), 1.f));
-        spatial.write(i, make_uint2(a.w, as<uint>(geometry.read(i).w)));
+        spatial.write(make_int2(dispatch_idx().xy()), make_uint2(a.w, as<uint>(geometry.read(i).w)));
         a.w = vision::relax::pack_previous_normal(vision::relax::unpack_normal(a));
-        geometry.write(2u * n + i, select(geometry.read(i).w > 0.f, as<float4>(a), make_float4(0.f)));
+        identity.write(i, select(geometry.read(i).w > 0.f, as<float4>(a), make_float4(0.f)));
     };
     auto encode = device.compile(pack, "RELAX-test-compact-geometry");
-    std::vector<float4> geometry(3u * shared.n);
+    std::vector<float4> geometry(2u * shared.n);
     // Diffuse = (1, 2, 3), specular = (4, 5, 6), motion = (0, 0).
     std::vector<uint> factors(4u * shared.n);
     for (uint i = 0; i < shared.n; ++i) {
@@ -152,19 +180,19 @@ void check_relax_layers(ocarina::Device &device, ocarina::Stream &stream) {
             geometry[i].w = present ? previous[i].position.w : 0.f;
             auto id = previous[i].identity;
             id.z = branch;
-            geometry[2u * shared.n + i] = std::bit_cast<float4>(id);
+            geometry[shared.n + i] = std::bit_cast<float4>(id);
             shared.guide_columns[5u * shared.n + i] = make_float4(present ? 1.f : 0.f);
             signal[i] = make_half4(value, value, value, 1.f);
         }
         auto guide = shared.filter.guide_storage();
-        stream << shared.filter.geometry_storage().upload(geometry.data())
-               << encode(shared.filter.geometry_storage(), shared.filter.geometry_storage().view(shared.n, shared.n).view_as<uint2>()).dispatch(shared.n)
+        stream << guide.view(0u, geometry.size()).upload(geometry.data())
+               << encode(guide, shared.filter.geometry_storage(), shared.filter.spatial_storage()).dispatch(shared.size)
                << guide.upload(shared.guide_columns.data())
                << guide.view(3u * shared.n, shared.n).view_as<uint>().upload(factors.data())
                << shared.filter.prepass_diffuse().view_as<half4>().view(0u, shared.n).upload(signal.data())
                << shared.filter.prepass_specular().view_as<half4>().view(0u, shared.n).upload(signal.data());
         shared.param.frame = frame;
-        stream << shared.filter.dispatch(shared.param, layer, {}, true)
+        stream << shared.filter.dispatch(shared.param, layer)
                << shared.output_d.download(shared.got_d.data()) << shared.output_s.download(shared.got_s.data())
                << synchronize() << commit();
         return shared.got_d.back().x;
@@ -187,7 +215,13 @@ void check_relax_layers(ocarina::Device &device, ocarina::Stream &stream) {
     expect(std::abs(run_packed(0u, 0u, 7.f) - 7.f) < .002f, "five steps must preserve the final partial tile");
     expect(std::abs(run_packed(1u, 0u, 3.f) - 5.f) < .002f, "anti-firefly must publish independent slow history");
 
-    std::cout << "PASS: RELAX layer isolation, slot exchange, disappearance and frame invalidation\n";
+    shared.filter.settings.diffuse_prepass = 1.f;
+    shared.filter.prepare(device, shared.size, 3u, true, true);
+    expect(!shared.filter.compact() && shared.filter.allocated_bytes() == before,
+           "enabling prepass must restore independent scratch");
+    shared.filter.settings.diffuse_prepass = 0.f;
+    shared.filter.prepare(device, shared.size, 3u, true, true);
+    expect(std::abs(run_packed(2u, 0u, 9.f) - 9.f) < .002f, "storage changes must discard incompatible history");
 }
 
 void check_relax_atrous(ocarina::Device &device, ocarina::Stream &stream) {

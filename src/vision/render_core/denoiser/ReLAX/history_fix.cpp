@@ -7,18 +7,20 @@ static Shader<void(FilterParam)> compile_fix(Device &device, bool compact) {
         ocarina::configure_block(16u, 4u);
         Uint idx = dispatch_id(); Int2 pixel = make_int2(dispatch_idx().xy());
         skip_empty_group(p);
-        Float4 meta = history_meta(p, idx);
+        Float4 meta = compact ? compact_history_meta(p, idx) : history_meta(p, idx);
         Float4 d, s;
         $if(p.shared_planes != 0u) {
             $if(p.settings.history_fix_frames <= 0.f || meta.x > p.settings.history_fix_frames + 1.f) { $return(); };
         } $else {
-            auto data = field2d_view(p.history).read_at(idx);
-            d = data.diffuse_fast; s = data.specular_fast;
+            if (!compact) {
+                auto data = field2d_view(p.history).read_at(idx);
+                d = data.diffuse_fast; s = data.specular_fast;
+            }
         };
-        Bool missing = compact ? field2d_view(p.spatial).read_at(idx).y == 0u : empty_plane(p, idx);
+        Bool missing = compact ? read_spatial(p, pixel).y == 0u : empty_plane(p, idx);
         $if(missing) { $return(); };
         auto geometry_at = [&](const Uint &i, const Int2 &pos) {
-            return compact ? spatial_guide(p, i, pos) : load_geometry(p, i);
+            return compact ? spatial_guide(p, pos) : load_geometry(p, i);
         };
         auto read = [&](bool spec, const Uint &i) {
             if (compact) return decode_fp16(field2d_view(spec ? p.noisy_s : p.noisy_d).read_at(p.size.x * p.size.y + i));
@@ -59,8 +61,8 @@ static Shader<void(FilterParam)> compile_fix(Device &device, bool compact) {
             };
             d /= wd; s /= ws;
         };
-        write_signal(p.compact, p.dst_diffuse, p.fast_d, idx, d);
-        write_signal(p.compact, p.dst_specular, p.fast_s, idx, s);
+        write_signal(compact, p.dst_diffuse, p.fast_d, idx, d);
+        write_signal(compact, p.dst_specular, p.fast_s, idx, s);
     };
     return device.compile(fix, "RELAX-HistoryFix");
 }

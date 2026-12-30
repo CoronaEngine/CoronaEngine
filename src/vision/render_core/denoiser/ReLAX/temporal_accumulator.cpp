@@ -45,15 +45,17 @@ Var<Reprojected> reproject(Var<FilterParam> &p, const Var<Guide> &center, const 
             if (!bicubic && (x < 0 || x > 1 || y < 0 || y > 1)) continue;
             Int2 pixel = base + make_int2(x, y);
             Uint tap = pixel_index(pixel, p.size);
-            auto prior = p.prev_guide.soa_view_var<GeometryHistory>();
             Var<GeometryHistory> geometry;
             if (compact) {
-                Uint4 a = field2d_view(prior.identity).read_at(tap);
-                Float z = as<float>(field2d_view(p.prev_spatial).read_at(tap).y);
+                Uint4 a = field2d_view(p.prev_identity).read_at(tap);
+                Float z = as<float>(read_spatial(p, pixel, true).y);
                 geometry.position = make_float4(z);
                 geometry.normal_roughness = previous_normal_rgba(a.w);
                 geometry.identity = unpack_identity(a);
-            } else geometry = field2d_view(prior).read_at(tap);
+            } else {
+                auto prior = p.prev_guide.soa_view_var<GeometryHistory>();
+                geometry = field2d_view(prior).read_at(tap);
+            }
             // PrepareReSTIR writes zero depth for empty compact receivers.
             // Their identity and normal slots can still contain old data.
             Bool identity = (compact ? geometry.position.w > 0.f : geometry.identity.w == p.frame) &&
@@ -141,11 +143,15 @@ Float4 previous_normal(Var<FilterParam> &p, const Float2 &position, bool compact
     $if(p.history_valid != 0u) {
         for (int y = 0; y < 2; ++y) for (int x = 0; x < 2; ++x) {
             Float w = (x == 0 ? 1.f - f.x : f.x) * (y == 0 ? 1.f - f.y : f.y);
-            auto previous = p.prev_guide.soa_view_var<GeometryHistory>();
             Uint i = pixel_index(base + make_int2(x, y), p.size);
-            Uint4 a = field2d_view(previous.identity).read_at(i);
-            if (compact) result += select(field2d_view(p.prev_spatial).read_at(i).y != 0u, previous_normal_rgba(a.w) * w, make_float4(0.f));
-            else result += select(a.w == p.frame, field2d_view(previous.normal_roughness).read_at(i) * w, make_float4(0.f));
+            if (compact) {
+                Uint4 a = field2d_view(p.prev_identity).read_at(i);
+                result += select(read_spatial(p, base + make_int2(x, y), true).y != 0u, previous_normal_rgba(a.w) * w, make_float4(0.f));
+            } else {
+                auto previous = p.prev_guide.soa_view_var<GeometryHistory>();
+                Uint4 a = field2d_view(previous.identity).read_at(i);
+                result += select(a.w == p.frame, field2d_view(previous.normal_roughness).read_at(i) * w, make_float4(0.f));
+            }
         }
     };
     result.xyz() = safe_normalize(result.xyz());
@@ -170,7 +176,7 @@ static Shader<void(FilterParam)> compile_temporal_pass(Device &device, bool shar
         ocarina::configure_block(32u, 2u);
         Uint idx = dispatch_id(); Int2 pixel = make_int2(dispatch_idx().xy());
         skip_empty_group(p);
-        Bool missing = compact ? field2d_view(p.spatial).read_at(idx).y == 0u : empty_plane(p, idx);
+        Bool missing = compact ? read_spatial(p, pixel).y == 0u : empty_plane(p, idx);
         $if(missing) { $return(); };
         auto g = load_geometry(p, idx, compact, pixel);
         Uint n = p.size.x * p.size.y;
@@ -192,9 +198,8 @@ static Shader<void(FilterParam)> compile_temporal_pass(Device &device, bool shar
             stationary = p.history_valid != 0u &&
                          all(abs(g.motion) < 1.f / 512.f) && abs(f16tof32(g.identity.w >> 16u)) <= 1e-6f * g.position.w;
             $if(stationary) {
-                auto geometry = p.prev_guide.soa_view_var<GeometryHistory>();
-                Uint4 a = field2d_view(geometry.identity).read_at(idx);
-                Float z = as<float>(field2d_view(p.prev_spatial).read_at(idx).y);
+                Uint4 a = field2d_view(p.prev_identity).read_at(idx);
+                Float z = as<float>(read_spatial(p, pixel, true).y);
                 stationary = all(unpack_identity(a).xyz() == g.identity.xyz()) && z == g.position.w &&
                              dot(previous_normal_rgba(a.w).xyz(), g.normal_roughness.xyz()) >= 0.f;
                 $if(stationary) {
@@ -214,7 +219,7 @@ static Shader<void(FilterParam)> compile_temporal_pass(Device &device, bool shar
                     for (int y = -1; y <= 1; ++y) for (int x = -1; x <= 1; ++x) {
                         Uint tap = pixel_index(pixel + make_int2(x, y), p.size);
                         Float distance = f16tof32(field2d_view(p.noisy_s).read_at(tap).y >> 16u);
-                        hit = min(hit, select(distance > 0.f && field2d_view(p.spatial).read_at(tap).y != 0u, distance, 1e10f));
+                        hit = min(hit, select(distance > 0.f && read_spatial(p, pixel + make_int2(x, y)).y != 0u, distance, 1e10f));
                     }
                     // With coincident projections the slow colors are identical.
                     // A changed hit distance still shortens the responsive history.
@@ -226,7 +231,7 @@ static Shader<void(FilterParam)> compile_temporal_pass(Device &device, bool shar
                     Float3 incident = g.position.xyz() - p.camera.as_vec3();
                     for (int axis = 0; axis < 2; ++axis) {
                         Int2 pos = min(pixel + (axis == 0 ? make_int2(1, 0) : make_int2(0, 1)), make_int2(p.size) - 1);
-                        Uint2 neighbor = field2d_view(p.spatial).read_at(pixel_index(pos, p.size));
+                        Uint2 neighbor = read_spatial(p, pos);
                         Float3 ray = ray_position(p, pos, 1.f).xyz() - p.camera.as_vec3();
                         Float denom = dot(normal, ray);
                         Float3 adjacent = unpack_normal(make_uint4(0u, 0u, 0u, neighbor.x)).xyz();
@@ -283,7 +288,7 @@ static Shader<void(FilterParam)> compile_temporal_pass(Device &device, bool shar
             for (int y = -1; y <= 1; ++y) for (int x = -1; x <= 1; ++x) {
                 Uint tap = pixel_index(pixel + make_int2(x, y), p.size);
                 Uint2 guide;
-                if (compact) guide = field2d_view(p.spatial).read_at(tap);
+                if (compact) guide = read_spatial(p, pixel + make_int2(x, y));
                 Bool valid = compact ? guide.y != 0u : !empty_plane(p, tap);
                 Float4 nr = compact ? unpack_normal(make_uint4(0u, 0u, 0u, guide.x)) : field2d_view(p.normals).read_at(tap);
                 averaged_normal += select(valid, nr.xyz(), normal) / 9.f;

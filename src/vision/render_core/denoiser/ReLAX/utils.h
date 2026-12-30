@@ -85,12 +85,18 @@ inline Float4 ray_position(Var<FilterParam> &p, const Int2 &pixel, const Float &
     return make_float4(p.camera.as_vec3() + dir * z, z);
 }
 
+// Match pixel_index at the image border, including the clamping tile halo.
+inline Uint2 read_spatial(Var<FilterParam> &p, const Int2 &pixel, bool previous = false) {
+    Int2 xy = clamp(pixel, make_int2(0), make_int2(p.size) - 1);
+    return previous ? field2d_view<uint2>(p.prev_spatial).read(xy) : field2d_view<uint2>(p.spatial).read(xy);
+}
+
 // Spatial taps never need the anchor, motion or demodulation columns.
 inline Var<Guide> load_geometry(Var<FilterParam> &p, const Uint &index, bool compact = false, const Int2 &pixel = make_int2(0)) {
     Var<Guide> g;
-    g.position = compact ? ray_position(p, pixel, as<float>(field2d_view(p.spatial).read_at(index).y)) : field2d_view(p.positions).read_at(index);
+    g.position = compact ? ray_position(p, pixel, as<float>(read_spatial(p, pixel).y)) : field2d_view(p.positions).read_at(index);
     Uint4 a = as<uint4>(field2d_view(p.identities).read_at(index));
-    g.normal_roughness = compact ? unpack_normal(make_uint4(0u, 0u, 0u, field2d_view(p.spatial).read_at(index).x)) : field2d_view(p.normals).read_at(index);
+    g.normal_roughness = compact ? unpack_normal(make_uint4(0u, 0u, 0u, read_spatial(p, pixel).x)) : field2d_view(p.normals).read_at(index);
     g.identity = compact ? unpack_identity(a) : a;
     return g;
 }
@@ -98,8 +104,8 @@ inline Var<Guide> load_geometry(Var<FilterParam> &p, const Uint &index, bool com
 // A-trous needs just the same packed normal and axial depth as reprojection.
 // Dot products between normals are rotation invariant. Only the center
 // normal needs to be in view space for the plane distance test.
-inline Var<Guide> spatial_guide(Var<FilterParam> &p, const Uint &i, const Int2 &pixel) {
-    Uint2 packed = field2d_view(p.spatial).read_at(i);
+inline Var<Guide> spatial_guide(Var<FilterParam> &p, const Int2 &pixel) {
+    Uint2 packed = read_spatial(p, pixel);
     Float z = as<float>(packed.y);
     Float2 xy = (make_float2(pixel) + .5f - .5f * make_float2(p.size)) * p.unproject;
     Var<Guide> g;
@@ -146,16 +152,15 @@ inline Float4 compact_history_meta(Var<FilterParam> &p, const Uint &index) {
 }
 inline Float4 history_meta(Var<FilterParam> &p, const Uint &index) {
     Float4 meta;
-    $if(p.compact != 0u) { meta = compact_history_meta(p, index); }
-    $else $if(p.shared_planes != 0u) { meta = field2d_view(p.guide).read_at(p.size.x * p.size.y + index); }
+    $if(p.shared_planes != 0u) { meta = field2d_view(p.guide).read_at(p.size.x * p.size.y + index); }
     $else { meta = field2d_view(p.history).read_at(index).meta; };
     return meta;
 }
 
 template<typename Full, typename Half>
-inline void write_signal(const Uint &compact, Full &full, Half &half, const Uint &idx, const Float4 &value) {
-    $if(compact != 0u) { field2d_view(half).write_at(idx, encode_fp16(clamp(value, 0.f, 65504.f))); }
-    $else { field2d_view(full).write_at(idx, value); };
+inline void write_signal(bool compact, Full &full, Half &half, const Uint &idx, const Float4 &value) {
+    if (compact) field2d_view(half).write_at(idx, encode_fp16(clamp(value, 0.f, 65504.f)));
+    else field2d_view(full).write_at(idx, value);
 }
 
 inline Float luminance(const Float3 &c) { return dot(c, make_float3(.2126f, .7152f, .0722f)); }

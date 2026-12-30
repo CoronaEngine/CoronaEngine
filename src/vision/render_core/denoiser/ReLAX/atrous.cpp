@@ -32,7 +32,7 @@ void Filter::compile_atrous(Device &device) {
                 // Clear all missing stamps on reset, including after a frame counter restart.
                 $if(p.history_valid != 0u) { skip_empty_group(p); };
             } else skip_empty_group(p);
-            Bool missing = compact ? as<float>(field2d_view(p.spatial).read_at(idx).y) <= 0.f : empty_plane(p, idx);
+            Bool missing = compact ? as<float>(read_spatial(p, pixel).y) <= 0.f : empty_plane(p, idx);
             $if(missing) {
                 if (first && !compact) {
                     $if(p.history_valid == 0u) {
@@ -41,7 +41,7 @@ void Filter::compile_atrous(Device &device) {
                     };
                 }
                 if (last) {
-                    Bool present = compact ? field2d_view(p.spatial).read_at(idx).x != 0u : field2d_view(p.positions).read_at(idx).x != 0.f;
+                    Bool present = compact ? read_spatial(p, pixel).x != 0u : field2d_view(p.positions).read_at(idx).x != 0.f;
                     $if(p.compose != 0u && present) {
                         Float3 raw = field2d_view(p.raw_diffuse).read_at(idx).xyz() + field2d_view(p.raw_specular).read_at(idx).xyz();
                         field2d_view(p.composite).write_at(idx, make_float4(field2d_view(p.base_radiance).read_at(idx).xyz() + raw, 1.f));
@@ -49,7 +49,7 @@ void Filter::compile_atrous(Device &device) {
                 }
                 $return();
             };
-            auto center = compact ? spatial_guide(p, idx, pixel) : load_geometry(p, idx);
+            auto center = compact ? spatial_guide(p, pixel) : load_geometry(p, idx);
             if (last) {
                 Uint n = p.size.x * p.size.y;
                 if (compact) {
@@ -148,7 +148,7 @@ void Filter::compile_atrous(Device &device) {
                     $for(Int y = -radius; y <= radius; ++y) {
                         $for(Int x = -radius; x <= radius; ++x) {
                             Uint tap = pixel_index(pixel + make_int2(x, y), p.size);
-                            auto g = compact ? spatial_guide(p, tap, pixel + make_int2(x, y)) : load_geometry(p, tap);
+                            auto g = compact ? spatial_guide(p, pixel + make_int2(x, y)) : load_geometry(p, tap);
                             $if(valid_guide(g) && (p.shared_planes != 0u || spatial_compatible(center, g))) {
                                 Float angle = denoiser::normal_distance(dot(normal, g.normal_roughness.xyz()));
                                 Float w = nonexp_weight(angle * diffuse_normal);
@@ -171,7 +171,7 @@ void Filter::compile_atrous(Device &device) {
                     // The first step always has unit stride. Share its 3x3
                     // illumination footprint with the variance estimate.
                     const int slot = 3 * y + x + 4;
-                    Bool empty = compact ? as<float>(field2d_view(p.spatial).read_at(tap).y) <= 0.f : empty_plane(p, tap);
+                    Bool empty = compact ? as<float>(read_spatial(p, pixel + make_int2(x, y)).y) <= 0.f : empty_plane(p, tap);
                     taps_d[slot] = select(empty, make_float4(0.f), read_d(tap));
                     taps_s[slot] = select(empty, make_float4(0.f), read_s(tap));
                     d += taps_d[slot] * w; s += taps_s[slot] * w;
@@ -193,7 +193,7 @@ void Filter::compile_atrous(Device &device) {
                 Int2 pos = pixel + offset + make_int2(x, y) * cast<int>(p.step);
                 const float kernel_weight = (x == 0 ? .44198f : .27901f) * (y == 0 ? .44198f : .27901f);
                 Uint tap = pixel_index(pos, p.size);
-                auto g = compact ? spatial_guide(p, tap, pos) : load_geometry(p, tap);
+                auto g = compact ? spatial_guide(p, pos) : load_geometry(p, tap);
                 Bool valid = inside(pos, p.size) && valid_guide(g);
                 if (!compact) valid &= p.shared_planes != 0u || spatial_compatible(center, g);
                 auto accumulate = [&] {

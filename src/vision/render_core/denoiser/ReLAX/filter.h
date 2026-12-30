@@ -23,9 +23,7 @@ struct Guide {
 inline constexpr uint GuideColumnCount = 7u;
 struct GeometryHistory {
     float4 position{}, normal_roughness{};
-    // Compact mode reuses the first two columns for metadata and spatial
-    // guides. The last stores identity and the previous RGBA8 normal.
-    // Other modes use identity.w as the next valid frame stamp.
+    // Noncompact history uses identity.w as the next valid frame stamp.
     uint4 identity{};
 };
 struct PersistentHistory {
@@ -46,7 +44,8 @@ struct TemporalData {
 struct FilterParam {
     Settings settings;
     Buffer<float4> guide, positions, normals, identities;
-    Buffer<uint2> spatial, prev_spatial;
+    Texture2D spatial, prev_spatial;
+    Buffer<uint4> prev_identity;
     Buffer<uint> compact_meta, prev_meta; // R8 length, R8 confidence and R16F hit distance.
     ByteBuffer prev_guide;
     ByteBuffer prev_history;
@@ -78,7 +77,7 @@ OC_STRUCT(vision::relax, GeometryHistory, position, normal_roughness, identity) 
 OC_STRUCT(vision::relax, PersistentHistory, diffuse, specular, diffuse_fast, specular_fast, length_hit) {};
 OC_STRUCT(vision::relax, PackedHistory, diffuse, specular, diffuse_fast, specular_fast, length_hit) {};
 OC_STRUCT(vision::relax, TemporalData, diffuse_fast, specular_fast, meta) {};
-VISION_GPU_PARAMS(vision::relax, FilterParam, settings, guide, positions, normals, identities, spatial, prev_spatial, compact_meta, prev_meta, prev_guide, prev_history, history,
+VISION_GPU_PARAMS(vision::relax, FilterParam, settings, guide, positions, normals, identities, spatial, prev_spatial, prev_identity, compact_meta, prev_meta, prev_guide, prev_history, history,
                 base_radiance, composite, raw_diffuse, raw_specular, output_diffuse, output_specular, prepass_diffuse, prepass_specular,
                 noisy_d, noisy_s, fast_d, fast_s, factors, compact, src_diffuse, src_specular, dst_diffuse, dst_specular, size, frame, history_valid, shared_planes, compose, step, first, last,
                 world_to_raster, prev_world_to_raster, world_to_ray, prev_ray_to_world, prev_world_to_view, camera, prev_camera, unproject, framerate_scale,
@@ -88,22 +87,30 @@ namespace vision::relax {
 // The scene adapter and GPU tests execute the same kernels and resource graph.
 class Filter {
     uint2 size_{};
+    // Only the packed receiver, age/hit and spatial pair survive a compact frame.
+    struct CompactGeometry {
+        Field2D<float4> identity;
+        Field2D<uint> meta;
+        Field2D<uint2> spatial;
+        void prepare(Device &device, uint2 size);
+        [[nodiscard]] size_t allocated_bytes() const noexcept;
+    };
     struct Layer {
         GpuByteBuffer geometry;
+        CompactGeometry packed;
         GpuByteBuffer history;
         uint frame{~0u};
-        bool compact{};
     };
     std::array<Layer, 3> layers_;
     Field2D<float4> guide_;
-    // The byte pools swap roles between geometry and temporal history. Bind
-    // each typed interpretation as a field in the pass that consumes it.
     GpuByteBuffer temporal_data_;
+    CompactGeometry current_;
+    bool input_packed_{}, compact_{};
     std::array<Field2D<float4>, 2> diffuse_, specular_;
     Field2D<float4> prepass_diffuse_, prepass_specular_;
     Shader<void(FilterParam)> pack_, reconstruct_, prepass_;
     Shader<void(FilterParam)> temporal_, temporal_linear_, temporal_compact_, temporal_moving_;
-    Shader<void(FilterParam)> fix_, compact_fix_, clamp_, compact_clamp_, firefly_;
+    Shader<void(FilterParam)> fix_, compact_fix_, clamp_, compact_clamp_, firefly_, compact_firefly_;
     Shader<void(FilterParam)> atrous_first_, atrous_, atrous_last_, compact_first_, compact_atrous_, compact_last_;
     static BufferView<float4> buffer_view(const Field2D<float4> &field) {
         return BufferView<float4>{field.buffer()};
@@ -120,14 +127,18 @@ public:
     [[nodiscard]] bool pack_to_prepass() const noexcept {
         return settings.reconstruction == 0u && settings.diffuse_prepass == 0.f && settings.specular_prepass == 0.f;
     }
-    void prepare(Device &device, uint2 size, uint layer_count = 1u, bool shared_planes = false);
+    // The producer determines the scratch layout before it binds its outputs.
+    void prepare(Device &device, uint2 size, uint layer_count = 1u,
+                 bool shared_planes = false, bool input_packed = false);
     void compile(Device &device);
     void reset() noexcept;
     [[nodiscard]] uint2 resolution() const noexcept { return size_; }
     [[nodiscard]] BufferView<float4> guide_storage() const { return buffer_view(guide_); }
-    [[nodiscard]] BufferView<float4> geometry_storage() const { return temporal_data_.view().view_as<float4>(); }
-    [[nodiscard]] BufferView<float4> packed_diffuse() const { return buffer_view(diffuse_[0]); }
-    [[nodiscard]] BufferView<float4> packed_specular() const { return buffer_view(specular_[0]); }
+    [[nodiscard]] bool compact() const noexcept { return compact_; }
+    [[nodiscard]] const Texture2D &spatial_storage() const { return current_.spatial.texture(); }
+    [[nodiscard]] BufferView<float4> geometry_storage() const { return buffer_view(current_.identity); }
+    [[nodiscard]] BufferView<float4> packed_diffuse() const { return compact_ ? buffer_view(prepass_diffuse_) : buffer_view(diffuse_[0]); }
+    [[nodiscard]] BufferView<float4> packed_specular() const { return compact_ ? buffer_view(prepass_specular_) : buffer_view(specular_[0]); }
     // Full-precision diagnostic views are only meaningful for the unpacked path.
     [[nodiscard]] BufferView<TemporalData> history() const {
         if (layers_[0].history.size() != size_t(size_.x) * size_.y * sizeof(PersistentHistory)) return {};
@@ -143,6 +154,6 @@ public:
     [[nodiscard]] size_t allocated_bytes() const noexcept;
     // Evaluation may execute/timestamp each batch in order; normal rendering queues them together.
     using PassSubmit = std::function<void(CommandBatch, string_view)>;
-    [[nodiscard]] CommandBatch dispatch(FilterParam param, uint layer = 0u, PassSubmit submit = {}, bool input_packed = false);
+    [[nodiscard]] CommandBatch dispatch(FilterParam param, uint layer = 0u, PassSubmit submit = {});
 };
 }
