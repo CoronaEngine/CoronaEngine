@@ -133,6 +133,30 @@ void check_relax_spatial(ocarina::Device &device, ocarina::Stream &stream) {
     shared.param.shared_planes = 1u;
     shared.filter.prepare(device, shared.size, 3u, true);
     check_packed_layers(shared);
+
+    // Check the wire format independently of the filtering result. In particular
+    // -0 has a nonzero bit pattern, unlike the +0 sentinel for an occupied miss.
+    Kernel check = [](BufferVar<uint4> result) {
+        $if(dispatch_id() != 0u) { $return(); };
+        using Codec = FieldCodec<vision::relax::Spatial>;
+        vision::relax::SpatialVar input;
+        input.normal_roughness = make_float4(0.f, 0.f, -1.f, 1.f);
+        input.depth = as<float>(Uint{0x80000000u});
+        Uint2 bits = Codec::encode(input);
+        auto sample = Codec::decode(bits);
+        auto sky = Codec::decode(make_uint2(1u, 0u));
+        auto empty = Codec::decode(make_uint2(0u));
+        result.write(0u, make_uint4(bits.x, as<uint>(sample.depth), as<uint>(sample.normal_roughness.w),
+                                    cast<uint>(sample->has_depth() && sky->missing() &&
+                                               all(Codec::encode(sky) == make_uint2(1u, 0u)) &&
+                                               all(Codec::encode(empty) == make_uint2(0u)))));
+    };
+    auto verify = device.compile(check, "RELAX-test-spatial-codec");
+    auto output = device.create_buffer<uint4>(1u, "RELAX spatial codec bits");
+    uint4 bits{};
+    stream << verify(output.descriptor()).dispatch(shared.size) << output.download(&bits) << synchronize() << commit();
+    expect(bits.x == (512u | (512u << 10u) | (1023u << 20u)) && bits.y == 0x80000000u &&
+           bits.z == std::bit_cast<uint>(1.f) && bits.w == 1u, "spatial codec must preserve the packed guide format");
 }
 
 static void check_packed_layers(relax_test::Fixture &shared) {
