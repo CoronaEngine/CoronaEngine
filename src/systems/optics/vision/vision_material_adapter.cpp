@@ -5,9 +5,14 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
+#include <filesystem>
 
 #include "base/import/node_desc.h"
-#include "base/scattering/material.h"
+#include "base/mgr/scene.h"
+#include "dsl/compiler/shader_files.h"
+#include "systems/common/diagnostic_env.h"
+#include "base/scattering/material_program.h"
 #include "base/illumination/light.h"
 #include "base/shape.h"
 #include "vision_texture_adapter.h"
@@ -76,6 +81,8 @@ std::shared_ptr<::vision::Material> create_vision_material(
     material_json["param"] = ::vision::DataWrap::object();
     ::vision::MaterialDesc desc("principled_bsdf");
     desc.init(::vision::ParameterSet{material_json});
+    const auto* setting = std::getenv("CORONA_STANDARD_MATERIALS");
+    desc.set_value("runtime_graph", !setting || std::string_view(setting) != "0");
     // Imported surfaces do not request Vision's default subsurface component.
     desc.set_value("subsurface_weight",0.f);
 
@@ -207,6 +214,91 @@ std::shared_ptr<::vision::Material> create_vision_material(
     desc.set_value("sheen_tint", grayscale(optics.sheenTint));
 
     return ::vision::Material::create_root(desc);
+}
+
+StandardMaterialSlots prepare_standard_materials(::vision::Scene& scene) {
+    auto& materials = scene.materials();
+    if (materials.empty() || materials.mode() != ocarina::ETopology ||
+        scene.process_mediums() || materials.topology_num() > 6) return {};
+    const bool programmed = std::all_of(materials.begin(), materials.end(), [](const auto& material) {
+        return ::vision::material_program(material.get()) != nullptr;
+    });
+    // Programmed scenes always share a dispatch table, including when building
+    // the cache locally. Only the legacy specializations require a baked set.
+    const auto* setting = std::getenv("CORONA_STANDARD_MATERIALS");
+    std::error_code ec;
+    if (setting ? !Corona::Systems::Diagnostics::parse_env_flag(setting)
+                : !programmed && !std::filesystem::is_regular_file(ocarina::ShaderFiles::instance().runtime_directory() /
+                                                    "precompiled" / "standard-v1.json", ec)) return {};
+
+    // Use real Principled graphs so their layout, switches and topology hashes
+    // follow the same code as the importer. IDs are the sorted topology ranks.
+    auto make = [programmed](bool two_sided, float metallic, float transmission,
+                             bool textured = false, float coat = 0.f, float sheen = 0.f) {
+        ::vision::MaterialDesc desc("principled_bsdf");
+        desc.init(::vision::ParameterSet{vision_json({{"type","principled_bsdf"},{"param",AppearanceJson::object()}})});
+        desc.set_value("runtime_graph", programmed);
+        desc.set_value("two_sided", two_sided);
+        desc.set_value("sheen_weight", sheen);
+        desc.set_value("subsurface_weight", 0.f);
+        desc.set_value("metallic", metallic);
+        desc.set_value("transmission_weight", transmission);
+        desc.set_value("coat_weight", coat);
+        if (textured) {
+            const AppearanceJson node = {{"type","image"}, {"param", {
+                {"fn",":corona:standard-white"}, {"color_space","linear"}}}};
+            ::vision::ShaderNodeDesc image;
+            image.init(::vision::ParameterSet{vision_json(node)});
+            auto& pool = ::vision::Global::instance().pipeline()->image_pool();
+            if (!pool.is_contain(image.hash())) {
+                register_appearance_image(node, ocarina::Image::pure_color(
+                    ocarina::make_float4(1.f), ocarina::LINEAR, ocarina::make_uint2(1)));
+            }
+            desc.set_value("color", vision_json({{"channels","xyz"},{"node",node}}));
+        }
+        return ::vision::Material::create_root(desc);
+    };
+    StandardMaterialSlots slots{
+        make(true, 0.f, 0.f), make(true, 1.f, 0.f), make(false, 0.f, 1.f),
+        make(true, 0.f, .5f), make(true, 0.f, 0.f, false, 1.f),
+        // Nonzero sheen requests the complete graph path without a dummy image.
+        programmed ? make(true, 0.f, 0.f, false, 0.f, 1.f) : make(true, 0.f, 0.f, true)};
+    const auto count = materials.topology_num();
+    const auto instances = materials.all_instance_num();
+    // Never replace an authored material or pad an unsupported specialization.
+    for (const auto& material : materials) {
+        const auto key = material->topology_hash();
+        if (std::none_of(slots.begin(), slots.end(), [key](const auto& slot) {
+                return slot->topology_hash() == key;
+            })) {
+            CFW_LOG_INFO("Vision standard materials: specialized fallback for topology {}", key);
+            return {};
+        }
+    }
+    if (programmed) {
+        std::array<unsigned, 6> usage{};
+        materials.for_each_instance([&](const auto& material) {
+            for (size_t i = 0; i < slots.size(); ++i) {
+                if (material->topology_hash() == slots[i]->topology_hash()) ++usage[i];
+            }
+        });
+        CFW_LOG_INFO("Vision lobe instances: opaque={}, metal={}, glass={}, translucent={}, layered={}, graph={}",
+                     usage[0], usage[1], usage[2], usage[3], usage[4], usage[5]);
+    }
+    std::erase_if(slots, [&](const auto& slot) {
+        return std::any_of(materials.begin(), materials.end(), [&](const auto& material) {
+            return slot->topology_hash() == material->topology_hash();
+        });
+    });
+    for (const auto& slot : slots) scene.material_registry().push_back(slot);
+    if (programmed) {
+        CFW_LOG_INFO("Vision material programs: {} fixed topologies, {} live, {} reserved, {} instances",
+                     materials.topology_num(), count, slots.size(), instances);
+    } else {
+        CFW_LOG_INFO("Vision standard materials: {} live topologies, {} reserved, {} total",
+                     count, slots.size(), materials.topology_num());
+    }
+    return slots;
 }
 
 void attach_vision_emission(::vision::Scene& scene, ::vision::ShapeInstance& instance,

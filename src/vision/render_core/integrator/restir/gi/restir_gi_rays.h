@@ -53,8 +53,6 @@ template<typename MaterialInputs>
                                                         const SampledWavelengths &swl,
                                                         Float *accepted_t = nullptr) noexcept {
     const auto &geometry = Toolkit::geometry();
-    if (!accepted_t && !materials.has_alpha_tested())
-        return geometry.trace_closest(input);
     RayVar ray = input;
     TriangleHitVar hit;
     $loop {
@@ -92,8 +90,10 @@ template<typename MaterialInputs>
                                           const MaterialInputs &materials,
                                           const SampledWavelengths &swl) noexcept {
     RayVar ray = native_visibility_ray(it, target);
-    if (!materials.has_alpha_tested()) return Toolkit::geometry().trace_occlusion(ray);
-    return native_trace_closest(ray, materials, swl)->is_hit();
+    Bool occluded;
+    $if(materials.has_alpha_tested()) { occluded = native_trace_closest(ray, materials, swl)->is_hit(); }
+    $else { occluded = Toolkit::geometry().trace_occlusion(ray); };
+    return occluded;
 }
 
 }// namespace vision::restir_gi
