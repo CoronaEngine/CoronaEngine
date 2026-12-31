@@ -20,20 +20,20 @@ inline constexpr uint ris_point_words = 3u;
         (light_count + bsdf_count);
 }
 
-inline void presample_light(const Context &ctx, const Uint2 &position, TSampler &sampler) {
+inline void presample_light(const Context &ctx, const Uint2 &position, TSampler &sampler, const Uint &light_count) {
     sampler->set_seed(position, ctx.frame, Dimension::ReSTIRDI_presample);
     const Float u = sampler->next_1d();
     Float cumulative = 0.f;
     Uint selected = InvalidUI32;
     Float selected_probability = 0.f;
-    if (ctx.environment_index != InvalidUI32) {
-        const Float scaled = u * float(ctx.light_count);
-        const Uint slot = min(cast<uint>(scaled), ctx.light_count - 1u);
+    $if(ctx.has_environment) {
+        const Float scaled = u * cast<float>(light_count);
+        const Uint slot = min(cast<uint>(scaled), light_count - 1u);
         const Uint2 entry = ctx.light_alias.read(slot, false);
         selected = select(scaled - cast<float>(slot) < as<float>(entry.x), slot, entry.y);
         selected_probability = ctx.probabilities.read(selected, false);
-    } else {
-        $for(Uint light = 0u; light < ctx.light_count; ++light) {
+    } $else {
+        $for(Uint light = 0u; light < light_count; ++light) {
             const Float probability = ctx.probabilities.read(light, false);
             $if(!(probability > 0.f)) { $continue; };
             // Preserve the original area-only CDF and random-number mapping.
@@ -42,16 +42,14 @@ inline void presample_light(const Context &ctx, const Uint2 &position, TSampler 
             cumulative += probability;
             $if(u < cumulative) { $break; };
         };
-    }
+    };
     const Uint index = position.y * tile_size + position.x;
     ctx.ris.write(index, make_uint2(selected, as<uint>(selected_probability)), false);
-    if (ctx.precompute_light_points) {
-        $if(selected != InvalidUI32) {
+    if (!ctx.shared_gi) {
+        $if(ctx.has_environment && selected != InvalidUI32) {
             // Share the sampled point across pixels that draw this RIS entry.
             Float2 uv = sampler->next_2d();
-            if (ctx.environment_index != InvalidUI32) {
-                $if(selected == ctx.environment_index) { uv = sample_environment_uv(uv); };
-            }
+            $if(selected == ctx.environment_index) { uv = sample_environment_uv(uv); };
             const auto triangle = ctx.light_geometry.read(selected, false);
             auto point = load_light_point(ctx, selected, triangle, uv);
             const auto emission = light_emission(ctx, selected, triangle, point);
@@ -72,13 +70,11 @@ inline void presample_light(const Context &ctx, const Uint2 &position, TSampler 
     Float2 winner_uv = make_float2(0.f);
     TriangleSample winner_light;
     const Bool base_only = diffuse_proposal(ctx, surface, bsdf);
-    const bool use_proxy = ctx.precompute_light_points;
+    const Bool use_proxy = ctx.shared_gi ? Bool{false} : ctx.has_environment;
     // The reservoir represents a continuous area-light sample, so a material
     // with a discrete lobe uses only the light proposal.
     const Uint flags = bsdf.flag();
     const Bool use_bsdf = !BxDFFlag::is_specular(flags);
-    const bool importance_environment = ctx.environment_index != InvalidUI32 &&
-        !Toolkit::renderer().light_sampler()->env_light()->match(LightType::DeltaDirection);
     const auto offer_candidate = [&](const Uint &light_index, const Float2 &uv, const Float &light_probability,
                                      const TriangleSample &light, const Float &u, const Float *sampled_pdf = nullptr) {
         $if(light.pdf > 0.f && reflection_supported(bsdf, wo, light.direction)) {
@@ -86,7 +82,7 @@ inline void presample_light(const Context &ctx, const Uint2 &position, TSampler 
             const Bool bsdf_supported = use_bsdf && !light.delta && light.distance >= ray_epsilon;
             Float target = 0.f;
             Float bsdf_probability = 0.f;
-            if (use_proxy) {
+            $if(use_proxy) {
                 // The nonzero floor keeps support for scattering that differs from this guide.
                 const Float angular_weight = abs(cosine);
                 target = luminance(abs(light.radiance)) * (angular_weight + 0.015625f);
@@ -97,7 +93,7 @@ inline void presample_light(const Context &ctx, const Uint2 &position, TSampler 
                         bsdf_probability = bsdf.evaluate(wo, light.direction, MaterialEvalMode::PDF).pdf();
                     };
                 }
-            } else {
+            } $else {
                 const auto eval = bsdf.evaluate(
                     wo, light.direction, sampled_pdf ? MaterialEvalMode::F : MaterialEvalMode::All);
                 target = target_weight(eval, light, base_only, dot(bsdf.shading_frame().normal(), light.direction));
@@ -106,7 +102,7 @@ inline void presample_light(const Context &ctx, const Uint2 &position, TSampler 
                 } else {
                     bsdf_probability = select(bsdf_supported, eval.pdf(), 0.f);
                 }
-            }
+            };
             const Float mixture_pdf = initial_mixture_pdf(light_probability, bsdf_probability, light.pdf, light.delta,
                                                           float(light_count), float(bsdf_count));
             $if(mixture_pdf > 0.f && finite(mixture_pdf)) {
@@ -114,10 +110,10 @@ inline void presample_light(const Context &ctx, const Uint2 &position, TSampler 
                 // and weights. Initial RIS sets its count once after normalization.
                 stream_candidate(reservoir, light_index, target, target / mixture_pdf, 1.f, u, [&] {
                     winner_uv = uv;
-                    if (use_proxy) {
+                    $if(use_proxy) {
                         winner_light.direction = light.direction;
                         winner_light.radiance = light.radiance;
-                    }
+                    };
                 });
             };
         };
@@ -137,25 +133,25 @@ inline void presample_light(const Context &ctx, const Uint2 &position, TSampler 
             const Float2 uv = light_sampler->next_2d();
             const Float u = light_sampler->next_1d();
             $if(entry.x != InvalidUI32) {
-                if (ctx.precompute_light_points) {
-                    const Uint base = ris_index * ris_point_words;
-                    const Float4 position_pdf = ctx.ris_points.read(base, false);
-                    const Float4 normal_u = ctx.ris_points.read(base + 1u, false);
-                    const Float4 emission_v = ctx.ris_points.read(base + 2u, false);
-                    LightEvalContext point;
-                    point.pos = position_pdf.xyz();
-                    point.PDF_pos = position_pdf.w;
-                    point.ng = normal_u.xyz();
-                    const auto light = evaluate_light_point(ctx, entry.x, emission_v.xyz(), point, surface);
-                    offer_candidate(entry.x, make_float2(normal_u.w, emission_v.w), as<float>(entry.y), light, u);
-                } else {
-                    Float2 sample_uv = uv;
-                    if (ctx.environment_index != InvalidUI32) {
-                        $if(entry.x == ctx.environment_index) { sample_uv = sample_environment_uv(uv); };
-                    }
-                    const auto light = sample_light(ctx, entry.x, surface, sample_uv);
-                    offer_candidate(entry.x, sample_uv, as<float>(entry.y), light, u);
+                if (!ctx.shared_gi) {
+                    $if(use_proxy) {
+                        const Uint base = ris_index * ris_point_words;
+                        const Float4 position_pdf = ctx.ris_points.read(base, false);
+                        const Float4 normal_u = ctx.ris_points.read(base + 1u, false);
+                        const Float4 emission_v = ctx.ris_points.read(base + 2u, false);
+                        LightEvalContext point;
+                        point.pos = position_pdf.xyz();
+                        point.PDF_pos = position_pdf.w;
+                        point.ng = normal_u.xyz();
+                        const auto light = evaluate_light_point(ctx, entry.x, emission_v.xyz(), point, surface);
+                        offer_candidate(entry.x, make_float2(normal_u.w, emission_v.w), as<float>(entry.y), light, u);
+                        $continue;
+                    };
                 }
+                Float2 sample_uv = uv;
+                $if(entry.x == ctx.environment_index) { sample_uv = sample_environment_uv(uv); };
+                const auto light = sample_light(ctx, entry.x, surface, sample_uv);
+                offer_candidate(entry.x, sample_uv, as<float>(entry.y), light, u);
             };
         };
         bsdf_replacement = light_sampler->next_1d();
@@ -179,18 +175,15 @@ inline void presample_light(const Context &ctx, const Uint2 &position, TSampler 
                 $if(hit.x != InvalidUI32) {
                     // The folded-square sampler accepts the native triangle hit weights.
                     Float2 uv = make_float2(as<float>(hit.z), as<float>(hit.w));
-                    if (importance_environment) {
-                        $if(hit.x == ctx.environment_index) { uv = canonical_environment_uv(uv); };
-                    }
+                    // Only continuous environments get a valid DI sky slot.
+                    $if(hit.x == ctx.environment_index) { uv = canonical_environment_uv(uv); };
                     const auto light = sample_light(ctx, hit.x, surface, uv);
                     Float proposal_pdf = pdf;
-                    if (importance_environment) {
-                        $if(hit.x == ctx.environment_index) {
-                            // Only DI's retained environment direction is rounded.
-                            // gi_proposal above keeps the original BSDF sample.
-                            proposal_pdf = bsdf.evaluate(wo, light.direction, MaterialEvalMode::PDF).pdf();
-                        };
-                    }
+                    $if(hit.x == ctx.environment_index) {
+                        // Only DI's retained environment direction is rounded.
+                        // gi_proposal above keeps the original BSDF sample.
+                        proposal_pdf = bsdf.evaluate(wo, light.direction, MaterialEvalMode::PDF).pdf();
+                    };
                     offer_candidate(hit.x, uv, ctx.probabilities.read(hit.x, false), light, replacement, &proposal_pdf);
                 };
             };
@@ -205,10 +198,10 @@ inline void presample_light(const Context &ctx, const Uint2 &position, TSampler 
 
     reservoir->set_uv(winner_uv);
     finalize_reservoir(reservoir, 1.f, float(light_count + bsdf_count));
-    if (use_proxy) {
+    if (!ctx.shared_gi) {
         // Keep the RIS weight normalized by the target that selected this sample.
         // Reuse consumes the exact target with that weight and its ordinary MIS.
-        $if(valid_reservoir(reservoir)) {
+        $if(use_proxy && valid_reservoir(reservoir)) {
             reservoir.target = reflection_target_weight(bsdf, wo, winner_light, base_only);
         };
     }

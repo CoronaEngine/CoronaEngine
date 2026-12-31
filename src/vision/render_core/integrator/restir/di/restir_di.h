@@ -49,6 +49,9 @@ class ReSTIRDI final : private Toolkit {
     GpuBuffer<restir_di::LightTriangleGeometry> light_geometry_;
     GpuBuffer<float> probabilities_;
     GpuBuffer<uint> light_bases_;
+    // DI indexes individual triangles and directionals, unlike LightSampler's
+    // flat light list. The sky slot is also needed by GI's shared shade pass.
+    GpuBuffer<uint> sky_slot_;
     GpuBuffer<uint2> light_alias_;
     // Keep unnormalized powers so editing the sun can update the distribution
     // without recreating the buffers captured by the compiled DI kernels.
@@ -56,8 +59,8 @@ class ReSTIRDI final : private Toolkit {
     bool environment_lit_{};
     float light_world_radius_{};
     Shader<void()> prepare_light_geometry_;
-    Shader<void(uint)> presample_, shade_;
-    Shader<void(uint, uint)> candidates_;
+    Shader<void(uint)> shade_;
+    Shader<void(uint, uint)> presample_, candidates_;
     Shader<void(uint, uint3, uint)> reuse_;
 
     [[nodiscard]] bool shared_shading() const noexcept { return shared_gi_ && lobe_signals_; }
@@ -136,8 +139,11 @@ class ReSTIRDI final : private Toolkit {
         if (has_environment) {
             environment_index_ = static_cast<uint>(primitives.size());
             primitives.push_back(make_uint4(InvalidUI32));
-            light_alias_ = device().create_buffer<uint2>(light_count_, "ReSTIR DI light selection alias");
         }
+        // Keep bindings identical for a dark and a lit sky. InvalidUI32 cannot
+        // match a dispatched primitive. The area-only CDF never reads the alias.
+        sky_slot_ = uploaded<uint>({environment_index_}, "ReSTIR DI sky slot");
+        light_alias_ = device().create_buffer<uint2>(has_environment ? light_count_ : 1u, "ReSTIR DI light selection alias");
         probabilities_ = device().create_buffer<float>(light_count_, "ReSTIR DI light probabilities");
         upload_light_selection(lit);
         light_primitives_ = uploaded(primitives, "ReSTIR DI emitter primitive IDs");
@@ -187,9 +193,10 @@ class ReSTIRDI final : private Toolkit {
 
     void prepare_sampling_buffers() {
         ris_ = device().create_buffer<uint2>(restir_di::tile_count * restir_di::tile_size, "ReSTIR DI RIS tiles");
-        if (!shared_gi_ && environment_index_ != InvalidUI32) {
-            ris_points_ = device().create_buffer<float4>(restir_di::tile_count * restir_di::tile_size *
-                                                            restir_di::ris_point_words, "ReSTIR DI RIS light points");
+        if (!shared_gi_) {
+            const auto words = environment_index_ == InvalidUI32 ? 1u :
+                restir_di::tile_count * restir_di::tile_size * restir_di::ris_point_words;
+            ris_points_ = device().create_buffer<float4>(words, "ReSTIR DI RIS light points");
         }
         vector<float2> offsets;
         offsets.reserve(restir_di::neighbor_count);
@@ -228,12 +235,10 @@ class ReSTIRDI final : private Toolkit {
         const uint light_samples = settings.M_light(), bsdf_samples = settings.M_bsdf();
         Kernel prepare_light_geometry = [&] {
             const Uint index = dispatch_id();
-            if (environment_index_ != InvalidUI32) {
-                $if(index == environment_index_) {
-                    light_geometry_.write(index, restir_di::LightTriangleGeometryVar{}, false);
-                    $return();
-                };
-            }
+            $if(index == sky_slot_.read(0u, false)) {
+                light_geometry_.write(index, restir_di::LightTriangleGeometryVar{}, false);
+                $return();
+            };
             const Uint4 primitive = light_primitives_.read(index, false);
             $if(primitive.x == InvalidUI32) {
                 restir_di::LightTriangleGeometryVar directional;
@@ -279,16 +284,17 @@ class ReSTIRDI final : private Toolkit {
         prepare_light_geometry_ = device().compile(prepare_light_geometry, "ReSTIR DI light geometry preparation");
 
         const auto context = [&](const Uint &frame, const Bool &has_history) {
-            return restir_di::Context{extent_, frame, has_history, light_count_, environment_index_, surfaces0_, surface_normals_,
+            const Uint sky = sky_slot_.read(0u, false);
+            const Bool has_environment = sky != InvalidUI32;
+            return restir_di::Context{extent_, frame, has_history, has_environment, sky, surfaces0_, surface_normals_,
                                      shared_gi_, previous_hits_, previous_views_,
                                      reservoirs_, neighbors_, light_primitives_, light_geometry_,
                                      probabilities_, light_bases_, ris_, light_alias_, ris_points_,
-                                     !shared_gi_ && environment_index_ != InvalidUI32,
-                                     has_two_sided_emitters_, !directional_light_count_ && environment_index_ == InvalidUI32};
+                                     has_two_sided_emitters_, !has_environment && directional_light_count_ == 0u};
         };
-        Kernel presample = [&](Uint frame) {
+        Kernel presample = [&](Uint frame, Uint light_count) {
             sampler->load_data();
-            restir_di::presample_light(context(frame, Bool{false}), dispatch_idx().xy(), sampler);
+            restir_di::presample_light(context(frame, Bool{false}), dispatch_idx().xy(), sampler, light_count);
         };
         presample.function()->set_block_dim(256u, 1u);
         presample_ = device().compile(presample, "ReSTIR DI light presampling");
@@ -406,13 +412,15 @@ class ReSTIRDI final : private Toolkit {
                     });
                 };
             } $else {
-                if (environment_index_ != InvalidUI32) {
-                    const auto primary = fb.rays().read(i)->to_ray_state().ray;
-                    LightSampleContext ref;
-                    ref.pos = primary.org_min.xyz();
-                    ref.ng = primary.dir_max.xyz();
-                    value = lights->evaluate_miss_wi(ref, primary.dir_max.xyz(), swl, LightEvalMode::L).L.vec3();
-                    if (lobe_signals_) bypass = value;
+                if (lights->env_light()) {
+                    $if(ctx.has_environment) {
+                        const auto primary = fb.rays().read(i)->to_ray_state().ray;
+                        LightSampleContext ref;
+                        ref.pos = primary.org_min.xyz();
+                        ref.ng = primary.dir_max.xyz();
+                        value = lights->evaluate_miss_wi(ref, primary.dir_max.xyz(), swl, LightEvalMode::L).L.vec3();
+                        if (lobe_signals_) bypass = value;
+                    };
                 }
             };
             $if(receiver.hit->is_hit()) {
@@ -450,7 +458,7 @@ class ReSTIRDI final : private Toolkit {
                                             diffuse = split.diffuse;
                                             specular = split.specular;
                                             hit_distance = max(sample.distance, 1e-5f);
-                                        } else if (ctx.split_glossy) {
+                                        } else {
                                             $if(restir_di::diffuse_proposal(ctx, surface, bsdf)) {
                                                 specular = contribution * bsdf.specular_fraction_rgb(it.wo, sample.direction);
                                             };
@@ -465,7 +473,7 @@ class ReSTIRDI final : private Toolkit {
             Float reflection_distance = hit_distance;
             // A narrow glossy peak and a diffuse base compete for the one reservoir
             // sample. Estimate just that peak with its own visible-normal draw.
-            if (ctx.split_glossy) {
+            $if(ctx.split_glossy) {
                 // The native prefix already carries the primary roughness. Reject
                 // broad lobes before reconstructing their material a second time.
                 const Bool possible = shared_shading() ? receiver.primary_roughness <= restir_di::split_roughness : Bool{true};
@@ -511,7 +519,7 @@ class ReSTIRDI final : private Toolkit {
                         };
                     };
                 };
-            }
+            };
             radiance.write_radiance(i, make_float4(value, 1.f));
             return ReSTIRGI::DirectSignals{make_float4(diffuse, hit_distance), make_float4(specular, reflection_distance),
                                           make_float4(bypass, 0.f)};
@@ -605,7 +613,7 @@ public:
         }
         CommandBatch batch;
         batch << prepare_light_geometry_().dispatch(light_count_);
-        batch << presample_(frame).dispatch(make_uint2(restir_di::tile_size, restir_di::tile_count));
+        batch << presample_(frame, light_count_).dispatch(make_uint2(restir_di::tile_size, restir_di::tile_count));
         batch << candidates_(frame, restir_di::final_reservoir_slice(frame)).dispatch(extent_);
         return batch;
     }
