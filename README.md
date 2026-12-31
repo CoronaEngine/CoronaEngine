@@ -188,6 +188,16 @@ ReSTIR DI 以运行时参数传递采样条目数（发光三角形、方向光�
 只需更新实例和图指令。超出指令集或寄存器容量的图可能需要特化，参与介质不做路径补齐。
 可用 `CORONA_STANDARD_MATERIALS=0` 关闭程序化材质和路径补齐，恢复逐图特化。
 
+在同时支持 Vulkan RayQuery、Ray Tracing Pipeline 和 Pipeline Library 的设备上，设置
+`VISION_PT_CALLABLE=1` 可在普通表面 PT 和 ReSTIR GI 两条 PT 采样路径中启用 RayGen，
+保留逐像素循环和内联求交。默认使用原有的计算路径，避免在部分设备上增加稳态帧时。
+
+当前独立的 Callable 使用一个 float4 作为输入输出，负责 Principled GGX 各向异性和清漆粗糙度到
+微表面参数的转换。材质节点解释器、波瓣组合、采样和 PDF 仍在调用端生成。修改这些算法
+仍可能使多个 Kernel 失效。查看 `task Slang compile` 可区分 `callable__` 和 `kernel__` 的编译。
+`RT library reuse` 记录设备库复用情况，`RT library link compile_required` 记录 Vulkan 的链接检查结果，
+其中 `unknown` 表示设备不支持该检查。
+
 ## 运行日志
 
 默认情况下，`corona_engine` 控制台显示启动与退出通知、警告和错误。
