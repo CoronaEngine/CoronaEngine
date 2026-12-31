@@ -2,10 +2,9 @@
 
 #include <atomic>
 #include <chrono>
-#include <condition_variable>
+#include <concurrency/dispatch.h>
 #include <cstddef>
 #include <cstdint>
-#include <deque>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -148,8 +147,7 @@ class PythonRuntimeCoordinator {
     std::atomic<std::uint64_t> next_request_id_{1};
     std::atomic<PythonRuntimeState> state_{PythonRuntimeState::Accepting};
     mutable std::mutex mutex_;
-    std::condition_variable queue_cv_;
-    std::deque<PythonRuntimeRequest> queue_;
+    Dispatch::Inbox<PythonRuntimeRequest> queue_;
     std::unordered_map<std::uint64_t, std::shared_ptr<Detail::PythonRuntimeTicketState>> pending_;
     std::thread::id consumer_thread_id_;
     std::optional<PythonRuntimeRequest> current_request_;

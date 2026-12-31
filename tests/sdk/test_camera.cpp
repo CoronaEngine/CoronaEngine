@@ -113,7 +113,7 @@ int main() {
     vision.denoiser = "reblur";
     vision.denoise = true;
     {
-        Corona::Kernel::ReadScope read;
+        Corona::Kernel::State::ReadScope read;
         // No scene enumeration. A pose read also fixes the other camera fields.
         CHECK(near(camera.pose().position.x, -1.0f));
         CHECK(camera.set_vision(vision) == Status::Ok);

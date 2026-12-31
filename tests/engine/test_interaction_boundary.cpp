@@ -225,7 +225,7 @@ void test_camera_move_coalescing() {
 
 void test_large_camera_batch() {
     SharedDataHub hub;
-    constexpr auto count = Corona::Kernel::CommandBuffer<Corona::CameraMoveCommand>::kDefaultCapacity + 1;
+    constexpr auto count = Corona::Dispatch::Queue<Corona::CameraMoveCommand>::kDefaultCapacity + 1;
     for (EntityId id = 1; id <= count; ++id) {
         Corona::CameraMoveCommand move{};
         move.camera_handle = id;
@@ -313,7 +313,7 @@ void test_large_transform_batch() {
     auto& hub = SharedDataHub::instance();
     std::vector<EntityId> handles;
     // The default LatestWins capacity used to evict the first actor silently.
-    constexpr auto count = Kernel::CommandBuffer<TransformUpdateCommand>::kDefaultCapacity + 1;
+    constexpr auto count = Dispatch::Queue<TransformUpdateCommand>::kDefaultCapacity + 1;
     for (std::size_t i = 1; i <= count; ++i) {
         TransformUpdateCommand edit{};
         edit.transform_handle = Ecs::create_transform_entity({});
@@ -346,11 +346,11 @@ void test_environment_publication_handoff() {
     first.environment_handle = handle;
     first.fields = EnvironmentField::FloorY;
     first.floor_y = -4.0f;
-    channel.push(first);
+    channel.write(first);
     first.fields = EnvironmentField::Exposure | EnvironmentField::SunColor;
     first.exposure = 2.0f;
     first.sun_color = vec3(0.5f, 0.25f, 1.0f);
-    channel.push(first);
+    channel.write(first);
 
     const auto target = channel.progress().submitted();
     const auto applying = channel.begin_apply();
@@ -361,7 +361,7 @@ void test_environment_publication_handoff() {
         second.environment_handle = handle;
         second.fields = EnvironmentField::Exposure;
         second.exposure = 3.0f;
-        channel.push(second);
+        channel.write(second);
     });
     writer.join();
 
@@ -382,7 +382,7 @@ void test_environment_publication_handoff() {
     CHECK(apply_pending_environment_updates());
     CHECK(channel.idle() && environment_row(handle)->exposure == 3.0f);
 
-    channel.push(first);
+    channel.write(first);
     (void)channel.begin_apply();
     Ecs::destroy(handle);
     publish_environment_snapshot();
@@ -415,7 +415,7 @@ void test_mechanics_command_and_snapshot() {
     command.fields = Corona::MechanicsField::Mass | Corona::MechanicsField::BodyType;
     command.mass = 7.5f;
     command.body_type = Corona::BodyType::Static;
-    channel.push(command);
+    channel.write(command);
 
     CHECK(Corona::mechanics_view(handle)->mass == 7.5f);
     CHECK(Corona::mechanics_view(handle)->body_type == Corona::BodyType::Static);
@@ -424,7 +424,7 @@ void test_mechanics_command_and_snapshot() {
 
     // LatestWins：同 handle 再推一条，合并成最后一条
     command.mass = 8.5f;
-    channel.push(command);
+    channel.write(command);
     const auto drained = channel.begin_apply();
     CHECK(Corona::mechanics_view(handle)->mass == 8.5f);
     CHECK(drained.size() == 1);
@@ -467,7 +467,7 @@ void test_optics_command_and_snapshot() {
     Corona::OpticsUpdateCommand material{};
     material.optics_handle = handle;
     material.fields = Corona::OpticsField::MaterialOverrides;
-    channel.push(material);
+    channel.write(material);
     CHECK(!Corona::optics_view(handle, false)->visible);
     CHECK(Corona::optics_view(handle, true)->visible);
     channel.clear_pending();
@@ -483,7 +483,7 @@ void test_optics_command_and_snapshot() {
     command.fields = Corona::OpticsField::Metallic | Corona::OpticsField::Visible;
     command.metallic = 0.9f;
     command.visible = false;
-    channel.push(command);
+    channel.write(command);
 
     CHECK(Corona::optics_view(handle)->metallic == 0.9f);
     CHECK(Corona::optics_view(handle)->visible == false);
@@ -492,7 +492,7 @@ void test_optics_command_and_snapshot() {
 
     // LatestWins：同 handle 再推一条，合并成最后一条
     command.metallic = 0.95f;
-    channel.push(command);
+    channel.write(command);
     const auto drained = channel.begin_apply();
     CHECK(Corona::optics_view(handle)->metallic == 0.95f);
     CHECK(drained.size() == 1);
@@ -537,7 +537,7 @@ void test_acoustics_command_and_snapshot() {
     command.fields = Corona::AcousticsField::ResourceId | Corona::AcousticsField::Volume;
     command.resource_id = 99;
     command.volume = 0.8f;
-    channel.push(command);
+    channel.write(command);
 
     CHECK(Corona::acoustics_view(handle)->resource_id == 99);
     CHECK(Corona::acoustics_view(handle)->volume == 0.8f);
@@ -567,7 +567,7 @@ void test_acoustics_command_and_snapshot() {
     bind.acoustics_handle = fresh;
     bind.fields = Corona::AcousticsField::ResourceId;
     bind.resource_id = 7;
-    channel.push(bind);
+    channel.write(bind);
     CHECK(Corona::acoustics_view(fresh)->resource_id == 7);
     channel.clear_pending();
     Corona::Ecs::destroy(fresh);
@@ -743,16 +743,16 @@ void test_acoustics_owner_snapshot() {
     command.acoustics_handle = handle;
     command.fields = Corona::AcousticsField::Volume;
     command.volume = 0.75f;
-    channel.push(command);
+    channel.write(command);
     command.fields = Corona::AcousticsField::AudioEnabled;
     command.audio_enabled = false;
-    channel.push(command);
+    channel.write(command);
     command.fields = Corona::AcousticsField::ResourceId;
     command.resource_id = 42;
-    channel.push(command);
+    channel.write(command);
     command.fields = Corona::AcousticsField::Volume;
     command.volume = 0.25f;
-    channel.push(command);
+    channel.write(command);
     const auto pending = Corona::acoustics_view(handle);
     CHECK(pending && pending->volume == 0.25f);
     CHECK(pending && !pending->audio_enabled);

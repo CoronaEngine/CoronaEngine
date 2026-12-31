@@ -1,8 +1,9 @@
+#include <concurrency/dispatch.h>
 #include <CoronaEngine.h>
 
 #include <ecs/structural_commands.h>
 #include <kernel/core/kernel_context.h>
-#include <kernel/execution/read_scope.h>
+#include <kernel/state.h>
 #include <kernel/system/i_system_manager.h>
 #include <resource/model_import_options.h>
 #include <resource/resource_manager.h>
@@ -25,7 +26,6 @@
 #include <atomic>
 #include <cmath>
 #include <cstdio>
-#include <future>
 #include <memory>
 #include <mutex>
 #include <stdexcept>
@@ -200,7 +200,7 @@ Status edit_foot_plant(detail::SceneState& state, ActorId id, std::string_view b
     std::lock_guard lock(state.mutex);
     const auto* record = live_record(state, id);
     if (!record) return Status::StaleHandle;
-    Corona::GeometryCommandChannel::instance().commands().push(std::move(command));
+    (void)Dispatch::post(Corona::GeometryCommandChannel::instance().commands(), std::move(command));
     changed(state, "ActorPropertyChanged", record->guid, "footPlant");
     return Status::Ok;
 }
@@ -293,7 +293,7 @@ void push_visibility(detail::ActorRecord& record, bool visible) {
     command.optics_handle = record.optics_handle;
     command.fields = Corona::OpticsField::Visible;
     command.visible = visible;
-    Corona::OpticsCommandChannel::instance().push(command);
+    Corona::OpticsCommandChannel::instance().write(command);
     record.visible = visible;
 }
 
@@ -339,7 +339,7 @@ void push_materials(detail::ActorRecord& record, const std::vector<MaterialOverr
     command.fields = Corona::OpticsField::MaterialOverrides;
     command.material_overrides =
         std::make_shared<const Corona::Materials::Overrides>(to_engine_overrides(overrides));
-    Corona::OpticsCommandChannel::instance().push(command);
+    Corona::OpticsCommandChannel::instance().write(command);
 }
 
 using SdkJson = nlohmann::json;
@@ -430,7 +430,7 @@ void push_principled(detail::ActorRecord& record,
     command.fields = Corona::OpticsField::Principled;
     command.principled = std::make_shared<const Corona::Materials::Principled>(
         to_engine_principled(appearance));
-    Corona::OpticsCommandChannel::instance().push(command);
+    Corona::OpticsCommandChannel::instance().write(command);
 }
 
 // One counted cache pin per scene and model, shared by all local handles and actors.
@@ -788,7 +788,7 @@ Actor Scene::actor_by_guid(std::string_view guid) const {
     return actor(decode(found->second));
 }
 
-void detail::pin_scene(Kernel::ReadScope& scope, const std::shared_ptr<SceneState>& scene) {
+void detail::pin_scene(Kernel::State::ReadScope& scope, const std::shared_ptr<SceneState>& scene) {
     struct Version {
         std::shared_ptr<SceneState> scene;
         std::uint64_t revision;
@@ -1409,7 +1409,7 @@ Status Actor::set_mechanics(const MechanicsState& state) {
     SceneGuard lock(scene_);
     const auto* record = live_record(*scene_, id_);
     if (!record) return Status::StaleHandle;
-    Corona::MechanicsCommandChannel::instance().push(command);
+    Corona::MechanicsCommandChannel::instance().write(command);
     changed(*scene_, "ActorPropertyChanged", record->guid, "mechanics");
     return Status::Ok;
 }
@@ -1560,12 +1560,11 @@ Result<ScreenshotId> Scene::request_screenshot(const ScreenshotDesc& desc) {
         }
     }
 
-    auto promise = std::make_shared<std::promise<bool>>();
-    auto capture = promise->get_future().share();
+    auto capture = Dispatch::make_reply<bool>();
     Corona::OpticsScreenshotCommand command{};
     command.camera_handle = camera_handle;
     command.file_path = desc.path;
-    command.completion_promise = promise;
+    command.reply = capture;
     command.deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
     command.render_frames = desc.render_frames;
     command.warmup_frames = desc.warmup_frames;
@@ -1588,9 +1587,8 @@ Result<ScreenshotId> Scene::request_screenshot(const ScreenshotDesc& desc) {
     // state cell to answer through.
     command.required_transform_sequence =
         Corona::SharedDataHub::instance().transform_progress().submitted();
-    if (!Corona::OpticsScreenshotCommandChannel::instance().commands().push(std::move(command))) {
-        promise->set_value(false);
-    }
+    (void)Dispatch::submit(Corona::OpticsScreenshotCommandChannel::instance().commands(),
+                                   std::move(command));
     return ScreenshotId{bits};
 }
 
@@ -1616,9 +1614,8 @@ ScreenshotState Scene::screenshot_state(ScreenshotId id) const {
         state.status = Status::StaleHandle;
         return state;
     }
-    if (!record->done && record->capture.valid() &&
-        record->capture.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
-        record->ok = record->capture.get();
+    if (!record->done && record->capture && record->capture->ready()) {
+        record->ok = record->capture->peek().value_or(false);
         record->done = true;
     }
     state.done = record->done;

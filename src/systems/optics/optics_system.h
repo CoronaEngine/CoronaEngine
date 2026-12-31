@@ -1,5 +1,8 @@
 #pragma once
 
+#include <concurrency/dispatch.h>
+#include <kernel/entity_id.h>
+
 #include <core/gpu.h>
 #include <kernel/event/i_event_stream.h>
 #include <kernel/system/system_base.h>
@@ -254,7 +257,7 @@ class OpticsSystem : public Kernel::SystemBase, private WindowObserver {
     struct PendingScreenshot {
         EntityId camera_handle = 0;
         std::string file_path;
-        std::shared_ptr<std::promise<bool>> completion_promise;
+        Dispatch::Reply<bool> reply;
         std::chrono::steady_clock::time_point expires_at{};
         unsigned render_frames{};
         unsigned warmup_frames{};

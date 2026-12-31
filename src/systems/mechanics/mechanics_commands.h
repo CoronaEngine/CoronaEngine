@@ -14,7 +14,7 @@
 ///   cmd.mechanics_handle = handle;
 ///   cmd.fields = MechanicsField::Mass;
 ///   cmd.mass = 2.5f;
-///   MechanicsCommandChannel::instance().push(cmd);
+///   MechanicsCommandChannel::instance().write(cmd);
 ///
 ///   // 拥有者（MechanicsSystem::update 开头）
 ///   apply_pending_mechanics_updates();
@@ -24,7 +24,7 @@
 /// @endcode
 
 #include <kernel/core/runtime_context.h>
-#include <kernel/execution/state_channel.h>
+#include <kernel/state.h>
 #include <core/shared_data_hub.h>
 #include <ecs/access.h>
 
@@ -107,7 +107,7 @@ struct MechanicsSnapshot {
 
 /// 单消费者命令队列 + 单发布者快照通道
 class MechanicsCommandChannel
-    : public Kernel::StateChannel<MechanicsSnapshot, MechanicsUpdateCommand, MechanicsUpdateKey> {
+    : public Kernel::State::Channel<MechanicsSnapshot, MechanicsUpdateCommand, MechanicsUpdateKey> {
    public:
     static MechanicsCommandChannel& instance() {
         if (auto* owned = RuntimeContext::find<MechanicsCommandChannel>()) return *owned;
@@ -145,12 +145,12 @@ inline void publish_mechanics_snapshot() {
 }
 
 [[nodiscard]] inline std::optional<MechanicsSnapshotRow> mechanics_row(EntityId handle) {
-    return MechanicsCommandChannel::instance().row(handle);
+    return MechanicsCommandChannel::instance().published(handle);
 }
 
 /// 已发布快照叠加正在应用、尚未入帧的属性修改。
 [[nodiscard]] inline std::optional<MechanicsSnapshotRow> mechanics_view(EntityId handle) {
-    return MechanicsCommandChannel::instance().view(handle);
+    return MechanicsCommandChannel::instance().read(handle);
 }
 
 }  // namespace Corona

@@ -35,7 +35,7 @@ int main() {
     CHECK(!api(1) && !api(2) && !api(3) && !api(4) && !api(ABI_VERSION - 1));
     auto* a = api(ABI_VERSION);
     CHECK(a && a->header.size == sizeof(*a) && a->header.version == ABI_VERSION);
-    using Corona::Kernel::ReadScope;
+    using Corona::Kernel::State::ReadScope;
     CHECK(a->read_consistent(nullptr, nullptr) == ABI_INVALID_ARGUMENT);
     CHECK(!ReadScope::current());
     int calls = 0;

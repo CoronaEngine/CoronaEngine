@@ -69,19 +69,16 @@ struct VisionEngineSceneTest {
             OpticsScreenshotCommand request{};
             request.camera_handle = camera;
             request.file_path = "cutoff.png";
-            request.completion_promise = std::make_shared<std::promise<bool>>();
             request.required_transform_sequence = sequence;
-            auto result = request.completion_promise->get_future();
-            expect(OpticsScreenshotCommandChannel::instance().commands().push(std::move(request)),
-                   "failed to submit screenshot");
-            return result;
+            return Dispatch::submit(OpticsScreenshotCommandChannel::instance().commands(),
+                                            std::move(request));
         };
         auto delayed = submit(first, target);
         auto ready = submit(second, 0);
         optics.begin_screenshot_frame();
         expect(!optics.has_pending_screenshot(first) && optics.has_pending_screenshot(second),
                "a late transform must only defer requests that depend on it");
-        expect(delayed.wait_for(std::chrono::seconds(0)) == std::future_status::timeout,
+        expect(!delayed->wait_for(std::chrono::seconds(0)),
                "a deferred screenshot was discarded");
         hub.apply_pending_transform_updates();
         expect(hub.transform_progress().published() < target && find_transform(pose)->position.x == 12.f,
@@ -93,7 +90,7 @@ struct VisionEngineSceneTest {
         auto cancelled = submit(second, hub.transform_progress().submitted());
         optics.begin_screenshot_frame();
         optics.fail_pending_screenshots(0);
-        expect(!ready.get() && !delayed.get() && !cancelled.get(),
+        expect(!ready->get() && !delayed->get() && !cancelled->get(),
                "cancellation must settle eligible and deferred requests");
         hub.clear_transform_updates(pose);
         Corona::Ecs::destroy(pose);
@@ -1486,21 +1483,20 @@ struct VisionEngineSceneTest {
 
         auto& hub = SharedDataHub::instance();
         const auto capture = [&](const char* path, bool after_cutoff = false) {
-            auto completion = std::make_shared<std::promise<bool>>();
-            auto done = completion->get_future();
+            auto completion = Dispatch::make_reply<bool>();
             OpticsScreenshotCommand request{handle, path, completion, std::chrono::steady_clock::now() + 90s};
             request.required_transform_sequence = hub.transform_progress().submitted();
             OpticsScreenshotCommandChannel::instance().commands().push(std::move(request));
             if (after_cutoff) {
                 system.update();
-                expect(done.wait_for(0s) == std::future_status::timeout,
+                expect(!completion->wait_for(0s),
                        "screenshot used the frame preceding the transform edit");
                 hub.apply_pending_transform_updates();
             }
             system.update();
             hub.publish_transform_snapshot();
-            expect(done.wait_for(0s) == std::future_status::ready, "screenshot did not complete");
-            expect(done.get(), "screenshot export failed");
+            expect(completion->wait_for(0s), "screenshot did not complete");
+            expect(completion->get(), "screenshot export failed");
             Resource::ResourceCache cache;
             auto image = std::dynamic_pointer_cast<Resource::Image>(Resource::ImageParser{}.import_from(path, cache));
             expect(image && image->get_width() == window.geometry.pixel_width &&

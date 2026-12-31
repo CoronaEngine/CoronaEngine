@@ -1,10 +1,10 @@
 #pragma once
 
-#include <kernel/command/command_buffer.h>
+#include <concurrency/dispatch/queue.h>
 #include <kernel/command/snapshot_channel.h>
 #include <kernel/execution/state_query.h>
 #include <kernel/execution/read_scope.h>
-#include <kernel/execution/progress.h>
+#include <concurrency/dispatch/progress.h>
 
 #include <limits>
 
@@ -17,19 +17,19 @@
 #include <utility>
 #include <vector>
 
-namespace Corona::Kernel {
+namespace Corona::Kernel::State {
 
 // Single owner, multiple readers and producers. A submitted property patch moves
 // from pending to applying to published without disappearing between stages.
 // Snapshot::rows contains value records keyed by their nonzero handle.
 template <typename Snapshot, typename Command, typename Key>
-class StateChannel {
+class Channel {
    public:
     using Batch = StateBatch<Snapshot, Command>;
-    using Buffer = CommandBuffer<Command, Key, CoalescePolicy::LatestWins>;
+    using Buffer = Dispatch::Queue<Command, Key, Dispatch::CoalescePolicy::LatestWins>;
     using Row = typename StateQuery<Snapshot>::Row;
 
-    std::uint64_t push(Command command) {
+    std::uint64_t write(Command command) {
         std::unique_lock lock(transition_);
         pending_.push(std::move(command));
         return progress_.submit();
@@ -40,7 +40,7 @@ class StateChannel {
         pending_.clear();
     }
 
-    [[nodiscard]] ExecutionProgress progress() const {
+    [[nodiscard]] Dispatch::ExecutionProgress progress() const {
         std::shared_lock lock(transition_);
         return progress_;
     }
@@ -92,14 +92,14 @@ class StateChannel {
         return lock;
     }
 
-    [[nodiscard]] std::optional<Row> row(EntityId handle) const {
+    [[nodiscard]] std::optional<Row> published(EntityId handle) const {
         if (const auto* batch = ReadScope::find<Batch>(this)) return batch->lookup(handle);
         return StateQuery<Snapshot>::lookup(snapshots_.read(), handle);
     }
 
     // Capture one coherent set of inputs. Producers only take the buffer lock.
     // Search the immutable snapshot and project fields outside both locks.
-    [[nodiscard]] std::optional<Row> view(EntityId handle, Row initial = {}) const {
+    [[nodiscard]] std::optional<Row> read(EntityId handle, Row initial = {}) const {
         if (!handle) return std::nullopt;
         const auto project = [](Row& row, const Command& patch) { Key::project(row, patch); };
         if (const auto* batch = ReadScope::find<Batch>(this))
@@ -123,11 +123,11 @@ class StateChannel {
 
    private:
     mutable std::shared_mutex transition_;
-    ExecutionProgress progress_;
+    Dispatch::ExecutionProgress progress_;
     // One patch per handle. Never silently evict an acknowledged edit.
     Buffer pending_{(std::numeric_limits<std::size_t>::max)()};
     std::vector<Command> applying_;
     SnapshotChannel<Snapshot> snapshots_;
 };
 
-}  // namespace Corona::Kernel
+}  // namespace Corona::Kernel::State

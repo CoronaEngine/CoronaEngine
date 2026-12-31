@@ -66,7 +66,7 @@ private:
     std::vector<BoundClip> embedded_, clips_;
     std::vector<std::string> sources_, requested_sources_;
     std::vector<std::filesystem::path> paths_, requested_paths_;
-    std::shared_future<AnimationSources> pending_;
+    Dispatch::Reply<AnimationSources> pending_;
     std::optional<Switch> command_;
     std::string current_, target_, status_{"loading"}, error_;
     double time_{}, target_time_{}, elapsed_{}, duration_{};

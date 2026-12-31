@@ -16,6 +16,7 @@
 #include <core/shared_data_hub.h>
 #include <systems/geometry/scene_commands.h>
 #include <systems/network/network_identity.h>
+#include <systems/network/network_commands.h>
 #include <systems/network/protocol.h>
 #include <systems/network/sync_boundary.h>
 #include <systems/network/sync_codec.h>
@@ -631,6 +632,28 @@ void test_remote_write_queue_policy() {
     destroy_fixture(hub, fixture);
 }
 
+void test_request_reply_lifetime() {
+    using namespace Corona::Network;
+    using namespace std::chrono_literals;
+    auto& queue = NetworkCommandChannel::instance().commands();
+    expect_true(!submit_and_wait({}, 0ms), "unprocessed request must time out");
+    auto expired = queue.drain();
+    expect_true(expired.size() == 1 && expired[0].reply && expired[0].reply->abandoned(),
+                "timed out receiver must be detached");
+    if (expired.empty() || !expired[0].reply) return;
+    expect_true(!expired[0].reply->complete({0, true}), "late replies cannot accumulate");
+
+    std::optional<NetworkCommandResult> result;
+    std::thread producer([&] { result = submit_and_wait({}, 5s); });
+    if (wait_until([&] { return !queue.empty(); }, 2s)) {
+        auto batch = queue.drain();
+        auto reply = batch.front().reply;
+        if (reply) reply->complete({reply->id(), true, {}, "ok"});
+    }
+    producer.join();
+    expect_true(result && result->ok && result->text == "ok", "next request must receive its own result");
+}
+
 }  // namespace
 
 int main() {
@@ -638,6 +661,7 @@ int main() {
     test_frame_build_cost_at_realistic_actor_count();
     test_remote_state_is_applied_by_the_owner_thread_and_never_echoed();
     test_remote_write_queue_policy();
+    test_request_reply_lifetime();
     if (g_failed != 0) {
         std::cerr << g_failed << " network sync boundary test(s) failed\n";
         return 1;

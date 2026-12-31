@@ -1,3 +1,4 @@
+#include <concurrency/dispatch.h>
 #include <CoronaEngine.h>
 
 #include <ecs/structural_commands.h>
@@ -73,7 +74,7 @@ SceneSubscription subscribe_scene(Scene scene, SceneListener listener) {
     if (!listener || !scene) return {};
     const auto cursor = scene.changes_since(0).sequence;
     if (!scene) return {};
-    return scene_subscribers.subscribe(Subscriber{std::move(scene), std::move(listener), cursor});
+    return Dispatch::subscribe(scene_subscribers, Subscriber{std::move(scene), std::move(listener), cursor});
 }
 
 struct Engine::Impl {

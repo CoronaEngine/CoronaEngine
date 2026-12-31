@@ -1541,10 +1541,10 @@ std::vector<GpuCollisionPipeline::GroundResult> GpuCollisionPipeline::ground(std
 GpuCollisionPipeline::MeshMotionResult GpuCollisionPipeline::move_mesh(
     const Instance& moving, std::span<const Instance> obstacles, Point displacement, bool snap_to_ground,
     float turn, Point pivot, Point turn_axis) {
-    return move_mesh_async(moving,obstacles,displacement,snap_to_ground,turn,pivot,turn_axis).get();
+    return move_mesh_async(moving,obstacles,displacement,snap_to_ground,turn,pivot,turn_axis)->get();
 }
 
-std::future<GpuCollisionPipeline::MeshMotionResult> GpuCollisionPipeline::move_mesh_async(
+Dispatch::Reply<GpuCollisionPipeline::MeshMotionResult> GpuCollisionPipeline::move_mesh_async(
     const Instance& moving, std::span<const Instance> obstacles, Point displacement, bool snap_to_ground,
     float turn, Point pivot, Point turn_axis) {
     GpuPerformance::Scope performance{"collision.mesh_motion"};
@@ -1556,7 +1556,9 @@ std::future<GpuCollisionPipeline::MeshMotionResult> GpuCollisionPipeline::move_m
     auto& a=impl_->mesh(moving.key);
     if(!a.triangles) throw std::invalid_argument("Moving mesh has no triangles");
     if(obstacles.empty()) { MeshMotionResult result{displacement}; result.turn=turn;
-        std::promise<MeshMotionResult> ready;ready.set_value(result);return ready.get_future(); }
+        auto ready = Dispatch::make_reply<MeshMotionResult>();
+        ready->complete(result);
+        return ready; }
     for(const auto& obstacle:obstacles) {
         validate_instance(obstacle); (void)impl_->mesh(obstacle.key);
         if(obstacle.key==moving.key) throw std::invalid_argument("Mesh motion self collision");
@@ -1617,7 +1619,7 @@ std::future<GpuCollisionPipeline::MeshMotionResult> GpuCollisionPipeline::move_m
     // A compact completion record is read on a worker. The mechanics thread
     // never waits for a rendering submission while holding scene/geometry locks.
     // Realtime 道：与资源导入等长任务隔离，避免完成回读被长任务推迟。
-    return Corona::Concurrency::ThreadPool::instance().submit(
+    return Dispatch::async(Corona::Concurrency::ThreadPool::instance(),
         Corona::Concurrency::TaskClass::Realtime,
         [receipt=impl_->last_receipt,buffer=impl_->motion_callback,
         uploads=std::move(impl_->in_flight_uploads)]() -> MeshMotionResult {

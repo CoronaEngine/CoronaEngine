@@ -1,7 +1,6 @@
 #include "window_ticket.h"
 
-#include <condition_variable>
-#include <mutex>
+#include <concurrency/dispatch.h>
 #include <utility>
 
 namespace Corona {
@@ -10,26 +9,14 @@ WindowResult::WindowResult(Status result_status, std::string result_message)
     : status(result_status), message(std::move(result_message)) {}
 
 struct WindowTicket::SharedState {
-    std::mutex mutex;
-    std::condition_variable completed;
-    std::shared_ptr<const WindowResult> result;
+    Dispatch::TaskCompletion<std::shared_ptr<const WindowResult>> completion{0};
 };
 
 WindowTicket::WindowTicket()
     : state_(std::make_shared<SharedState>()) {}
 
 bool WindowTicket::try_complete(WindowResult::Status status, std::string message) const {
-    auto completion =
-        std::make_shared<const WindowResult>(status, std::move(message));
-    {
-        std::lock_guard lock(state_->mutex);
-        if (state_->result) {
-            return false;
-        }
-        state_->result = std::move(completion);
-    }
-    state_->completed.notify_all();
-    return true;
+    return state_->completion.complete(std::make_shared<const WindowResult>(status, std::move(message)));
 }
 
 bool WindowTicket::succeed() const {
@@ -45,19 +32,15 @@ bool WindowTicket::cancel(std::string message) const {
 }
 
 bool WindowTicket::is_ready() const {
-    std::lock_guard lock(state_->mutex);
-    return state_->result != nullptr;
+    return result() != nullptr;
 }
 
 std::shared_ptr<const WindowResult> WindowTicket::result() const {
-    std::lock_guard lock(state_->mutex);
-    return state_->result;
+    return state_->completion.peek().value_or(nullptr);
 }
 
 bool WindowTicket::wait_until(Deadline deadline) const {
-    std::unique_lock lock(state_->mutex);
-    return state_->completed.wait_until(
-        lock, deadline, [this]() { return state_->result != nullptr; });
+    return state_->completion.wait_until(deadline);
 }
 
 }  // namespace Corona

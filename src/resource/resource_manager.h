@@ -1,7 +1,7 @@
 #pragma once
 
 #include <atomic>
-#include <future>
+#include <concurrency/dispatch.h>
 
 #include <concurrency/thread_pool.h>
 #include <kernel/core/runtime_context.h>
@@ -73,14 +73,14 @@ class ResourceManager final {
      * @brief 异步导入资源
      *
      * @param path 资源路径
-     * @return std::future<TResourceID> 包含资源ID的future对象
+     * @return Dispatch::Reply<TResourceID> 包含资源ID的异步回执
      */
-    std::future<TResourceID> import_async(const std::filesystem::path& path, ModelImportOptions options = {});
+    Dispatch::Reply<TResourceID> import_async(const std::filesystem::path& path, ModelImportOptions options = {});
 
     static TResourceID import_uid(const std::filesystem::path& normalized_path, ModelImportOptions options = {});
 
     // Separate typed animation cache; uses the same managed worker lifetime.
-    std::shared_future<AnimationSources> import_animations_async(std::vector<std::filesystem::path> paths);
+    Dispatch::Reply<AnimationSources> import_animations_async(std::vector<std::filesystem::path> paths);
 
     /**
      * @brief 同步导出资源
@@ -97,9 +97,9 @@ class ResourceManager final {
      *
      * @param rid 资源ID
      * @param path 导出路径
-     * @return std::future<bool> 包含导出结果的future对象
+     * @return Dispatch::Reply<bool> 包含导出结果的异步回执
      */
-    std::future<bool> export_async(TResourceID rid, const std::filesystem::path& path);
+    Dispatch::Reply<bool> export_async(TResourceID rid, const std::filesystem::path& path);
 
     /**
      * @brief 获取资源读取句柄
@@ -176,9 +176,9 @@ class ResourceManager final {
     /**
      * @brief 异步移除资源缓存
      * @param rid 资源ID
-     * @return 包含移除结果的future对象
+     * @return 包含移除结果的异步回执
      */
-    std::future<bool> remove_cache_async(TResourceID rid);
+    Dispatch::Reply<bool> remove_cache_async(TResourceID rid);
 
     /**
      * @brief 添加已加载的资源到缓存

@@ -10,7 +10,8 @@
 /// 应用时机：tick 边界阶段（所有节点之前），这样 Mechanics 本 tick 一开始就
 /// 看到新的回调。
 
-#include <kernel/command/command_buffer.h>
+#include <concurrency/dispatch.h>
+#include <kernel/entity_id.h>
 #include <kernel/core/runtime_context.h>
 #include <core/shared_data_hub.h>
 #include <kernel/core/runtime_context.h>
@@ -47,8 +48,8 @@ struct MechanicsCallbackKey {
 class MechanicsStructuralChannel {
    public:
     // 结构命令不可合并：create 后紧跟 destroy 的顺序必须保持
-    using Buffer = Kernel::CommandBuffer<MechanicsCallbackBinding, MechanicsCallbackKey,
-                                         Kernel::CoalescePolicy::Fifo>;
+    using Buffer = Dispatch::Queue<MechanicsCallbackBinding, MechanicsCallbackKey,
+                                         Dispatch::CoalescePolicy::Fifo>;
 
     static MechanicsStructuralChannel& instance() {
         if (auto* owned = RuntimeContext::find<MechanicsStructuralChannel>()) return *owned;

@@ -7,7 +7,7 @@
 
 #include <algorithm>
 #include <chrono>
-#include <deque>
+#include <concurrency/dispatch.h>
 #include <mutex>
 
 namespace Corona::Network {
@@ -59,7 +59,7 @@ struct PeerManager::Impl {
     // Peer tracking
     std::vector<PeerInfo> peer_list;
     mutable std::mutex peer_mutex;
-    std::deque<BulkPacket> bulk_queue;
+    Dispatch::Inbox<BulkPacket> bulk_queue;
     std::vector<TransformPacket> transform_queue;
 
     // Sequence counter
@@ -358,7 +358,7 @@ void PeerManager::broadcast(int channel, const void* data, size_t len,
             CFW_LOG_WARNING("PeerManager: Bulk queue full; dropping broadcast packet ({} bytes)", len);
             return;
         }
-        impl_->bulk_queue.push_back({nullptr, true,
+        impl_->bulk_queue.post({nullptr, true,
                                      std::vector<uint8_t>(
                                          static_cast<const uint8_t*>(data),
                                          static_cast<const uint8_t*>(data) + len),
@@ -401,7 +401,7 @@ void PeerManager::send_to(_ENetPeer* peer, int channel,
             CFW_LOG_WARNING("PeerManager: Bulk queue full; dropping targeted packet ({} bytes)", len);
             return;
         }
-        impl_->bulk_queue.push_back({peer, false,
+        impl_->bulk_queue.post({peer, false,
                                      std::vector<uint8_t>(
                                          static_cast<const uint8_t*>(data),
                                          static_cast<const uint8_t*>(data) + len),
@@ -498,7 +498,7 @@ void PeerManager::poll() {
                             [&](const PeerInfo& p) { return p.peer == event.peer; }),
                         impl_->peer_list.end());
                 }
-                std::erase_if(impl_->bulk_queue,
+                impl_->bulk_queue.discard(
                               [&](const Impl::BulkPacket& packet) {
                                   return !packet.broadcast &&
                                          packet.peer == event.peer;
@@ -596,10 +596,9 @@ void PeerManager::poll() {
     }
 
     BulkPollBudget bulk_budget;
-    while (!impl_->bulk_queue.empty() &&
-           bulk_budget.try_consume(impl_->bulk_queue.front().data.size())) {
-        auto packet = std::move(impl_->bulk_queue.front());
-        impl_->bulk_queue.pop_front();
+    while (impl_->bulk_queue.front() &&
+           bulk_budget.try_consume(impl_->bulk_queue.front()->data.size())) {
+        auto packet = std::move(*impl_->bulk_queue.pop());
         if (packet.broadcast) {
             ENetPacket* enet_packet = enet_packet_create(
                 packet.data.data(), packet.data.size(),

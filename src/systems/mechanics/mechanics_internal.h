@@ -14,7 +14,8 @@
 #include <cmath>
 #include <cstdint>
 #include <functional>
-#include <future>
+#include <concurrency/dispatch.h>
+#include <kernel/entity_id.h>
 #include <limits>
 #include <optional>
 #include <shared_mutex>
@@ -45,9 +46,9 @@ namespace Corona::Systems::MechanicsInternal {
 template <class T>
 class PreparedGpuPipeline {
 public:
-    std::packaged_task<void()> prepare(std::string name, void (*warmup)(T&) = nullptr) {
-        if (value_ || pending_.valid() || failure_) return {};
-        std::packaged_task<std::unique_ptr<T>()> task([name = std::move(name), warmup] {
+    std::function<void()> prepare(std::string name, void (*warmup)(T&) = nullptr) {
+        if (value_ || pending_ || failure_) return {};
+        return Dispatch::defer(pending_, [name = std::move(name), warmup] {
             const auto start = std::chrono::steady_clock::now();
             auto value = std::make_unique<T>();
             if (warmup) warmup(*value);
@@ -55,15 +56,13 @@ public:
             CFW_LOG_INFO("Mechanics GPU pipeline '{}' prepared in {:.1f} ms", name, elapsed);
             return value;
         });
-        pending_ = task.get_future();
-        return std::packaged_task<void()>([task = std::move(task)]() mutable { task(); });
     }
     T& ensure() {
         if (failure_) std::rethrow_exception(failure_);
         if (!value_) {
             GpuPerformance::Scope timing{"pipeline.acquire"};
             try {
-                value_ = pending_.valid() ? pending_.get() : std::make_unique<T>();
+                value_ = pending_ ? pending_->take() : std::make_unique<T>();
             } catch (...) {
                 failure_ = std::current_exception();
                 throw;
@@ -72,7 +71,7 @@ public:
         return *value_;
     }
     bool ready() const {
-        return value_ || (pending_.valid() && pending_.wait_for(std::chrono::seconds(0)) == std::future_status::ready);
+        return value_ || (pending_ && pending_->ready());
     }
     explicit operator bool() const noexcept { return bool(value_); }
     T* operator->() { return &ensure(); }
@@ -83,7 +82,7 @@ public:
     }
 private:
     std::unique_ptr<T> value_;
-    std::future<std::unique_ptr<T>> pending_;
+    Dispatch::Reply<std::unique_ptr<T>> pending_;
     std::exception_ptr failure_;
 };
 

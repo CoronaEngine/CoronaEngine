@@ -104,7 +104,7 @@ int main() {
     const auto reader = [&]() {
         std::uint64_t cursor = 0;
         while (!stop_readers.load(std::memory_order_acquire)) {
-            Corona::Kernel::ReadScope read;
+            Corona::Kernel::State::ReadScope read;
             const auto actors = scene.actors();
             for (const auto& actor : actors) {
                 if (!actor) continue;

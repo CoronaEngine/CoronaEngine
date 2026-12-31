@@ -1,3 +1,4 @@
+#include <concurrency/dispatch.h>
 #include <core/engine.h>
 #include <core/runtime_support.h>
 
@@ -589,9 +590,8 @@ void EngineRuntime::poll_exit_signals() {
         if (stream != nullptr) {
             exit_requests_ = std::make_unique<ExitRequests>();
             exit_requests_->shutdown =
-                stream->get_stream<Events::EngineShutdownEvent>()
-                    ->subscribe({.max_queue_size = 1,
-                                 .policy = Kernel::BackpressurePolicy::DropOldest});
+                Dispatch::subscribe(*stream->get_stream<Events::EngineShutdownEvent>(),
+                    Kernel::EventStreamOptions{.max_queue_size = 1, .policy = Kernel::BackpressurePolicy::DropOldest});
         }
     }
 

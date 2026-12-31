@@ -1,3 +1,4 @@
+#include <concurrency/dispatch.h>
 #include <host/ui/ui_host.h>
 
 #include <core/engine.h>
@@ -24,7 +25,7 @@ bool register_engine_module() {
     provider.create = [ui]() -> std::shared_ptr<Kernel::ISystem> { return ui; };
     provider.pump = std::move(pump);
     Corona::Host::set_show_window_handler([] {
-        Corona::UiCommandChannel::instance().commands().push(Corona::UiShowWindowCommand{});
+        (void)Corona::Dispatch::post(Corona::UiCommandChannel::instance().commands(), Corona::UiShowWindowCommand{});
     });
     return register_engine_system_provider(std::move(provider));
 }

@@ -19,9 +19,10 @@
 /// 为什么应用在 **tick 边界**：Mechanics 在 DAG 里排在 Geometry 之前，
 /// 若在 Geometry::update 里应用，Mechanics 会晚一帧看到成员变更。
 
+#include <concurrency/dispatch.h>
+#include <kernel/entity_id.h>
 #include <ecs/actor_world.h>
 #include <kernel/core/runtime_context.h>
-#include <kernel/command/command_buffer.h>
 #include <kernel/core/runtime_context.h>
 #include <core/shared_data_hub.h>
 #include <kernel/core/runtime_context.h>
@@ -69,8 +70,8 @@ struct SceneCommandKey {
 
 class SceneCommandChannel {
    public:
-    using Buffer = Kernel::CommandBuffer<SceneCommand, SceneCommandKey,
-                                         Kernel::CoalescePolicy::Fifo>;
+    using Buffer = Dispatch::Queue<SceneCommand, SceneCommandKey,
+                                         Dispatch::CoalescePolicy::Fifo>;
 
     static SceneCommandChannel& instance() {
         if (auto* owned = RuntimeContext::find<SceneCommandChannel>()) return *owned;
@@ -95,7 +96,7 @@ class SceneCommandChannel {
     command.kind = kind;
     command.target = target;
     command.flag = flag;
-    return SceneCommandChannel::instance().commands().push(command);
+    return Dispatch::post(SceneCommandChannel::instance().commands(), command);
 }
 
 /// 按权威关系重建 SceneDevice 的成员缓存。

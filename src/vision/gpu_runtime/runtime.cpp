@@ -1,7 +1,7 @@
 #include "runtime.h"
 #include "core/runtime/platform.h"
 #include <cstdlib>
-#include <future>
+#include <concurrency/dispatch.h>
 #include <list>
 #include <map>
 
@@ -18,9 +18,9 @@ struct PipelineCache {
     std::mutex mutex;
     std::map<string, ::ComputePipeline<>> compute;
     std::map<string, ::RayTracePipeline<>> trace;
-    // Destroy the async future before the maps. The worker borrows a stable
+    // Join the worker before destroying the maps. The worker borrows a stable
     // map node, never the Shader or its scene captures.
-    std::future<void> preparation;
+    std::jthread preparation;
 };
 
 // A topology refresh replaces Shader objects, even when it emits the same
@@ -81,7 +81,7 @@ void prewarm_compute(PipelineCache &cache, const KernelVariant &variant) {
     // Only static programs opt in, so there is one job at most per cache.
     // First use shares Horizon's once_flag and retries failed preparation.
     try {
-        cache.preparation = std::async(std::launch::async, [pipeline = &it->second] { pipeline->prepare(); });
+        (void)Corona::Dispatch::async(cache.preparation, [pipeline = &it->second] { pipeline->prepare(); });
     } catch (const std::system_error &) {
         // Worker unavailable. The normal first submission initializes it.
     }

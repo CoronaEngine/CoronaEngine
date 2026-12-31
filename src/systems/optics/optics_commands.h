@@ -1,5 +1,8 @@
 #pragma once
 
+#include <concurrency/dispatch.h>
+#include <kernel/entity_id.h>
+
 /// Optics 的跨线程交互边界（P3：写走命令，读走快照）。
 ///
 /// 标量、可见性与不可变材质载荷按字段合并，由 Optics 消费线程统一应用。
@@ -9,7 +12,7 @@
 /// 避免每加一个命令类型就让全仓 600 个 TU 重编。
 
 #include <kernel/core/runtime_context.h>
-#include <kernel/execution/state_channel.h>
+#include <kernel/state.h>
 #include <systems/optics/material_source.h>
 #include <core/shared_data_hub.h>
 #include <ecs/access.h>
@@ -17,7 +20,6 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdint>
-#include <future>
 #include <memory>
 #include <optional>
 #include <string>
@@ -195,11 +197,11 @@ struct OpticsSnapshot {
     std::vector<OpticsSnapshotRow> rows;
 };
 
-/// 截图请求（FIFO；调用方持有 promise，Optics 在 DAG tick 消费）。
+/// 截图请求（FIFO；调用方持有 Dispatch 回执，Optics 在 DAG tick 消费）。
 struct OpticsScreenshotCommand {
     EntityId camera_handle{0};
     std::string file_path;
-    std::shared_ptr<std::promise<bool>> completion_promise;
+    Dispatch::Reply<bool> reply;
     std::chrono::steady_clock::time_point deadline{};
     /// 0 = 下一帧普通截图；非 0 为固定帧数捕获。
     unsigned render_frames{};
@@ -215,8 +217,8 @@ struct OpticsScreenshotCommand {
 
 class OpticsScreenshotCommandChannel {
    public:
-    using Buffer = Kernel::CommandBuffer<OpticsScreenshotCommand, OpticsScreenshotCommand,
-                                         Kernel::CoalescePolicy::Fifo>;
+    using Buffer = Dispatch::Queue<OpticsScreenshotCommand, OpticsScreenshotCommand,
+                                         Dispatch::CoalescePolicy::Fifo>;
 
     static OpticsScreenshotCommandChannel& instance() {
         if (auto* owned = RuntimeContext::find<OpticsScreenshotCommandChannel>()) return *owned;
@@ -231,7 +233,7 @@ class OpticsScreenshotCommandChannel {
 };
 
 class OpticsCommandChannel
-    : public Kernel::StateChannel<OpticsSnapshot, OpticsUpdateCommand, OpticsUpdateKey> {
+    : public Kernel::State::Channel<OpticsSnapshot, OpticsUpdateCommand, OpticsUpdateKey> {
    public:
     static OpticsCommandChannel& instance() {
         if (auto* owned = RuntimeContext::find<OpticsCommandChannel>()) return *owned;
@@ -280,13 +282,13 @@ inline void publish_optics_snapshot() {
 }
 
 [[nodiscard]] inline std::optional<OpticsSnapshotRow> optics_row(EntityId handle) {
-    return OpticsCommandChannel::instance().row(handle);
+    return OpticsCommandChannel::instance().published(handle);
 }
 
 /// 已发布快照叠加正在应用、尚未入帧的属性修改。
 [[nodiscard]] inline std::optional<OpticsSnapshotRow> optics_view(
     EntityId handle, bool initial_visibility = true) {
-    return OpticsCommandChannel::instance().view(handle, OpticsSnapshotRow{.visible = initial_visibility});
+    return OpticsCommandChannel::instance().read(handle, OpticsSnapshotRow{.visible = initial_visibility});
 }
 
 }  // namespace Corona

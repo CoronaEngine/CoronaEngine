@@ -1,6 +1,6 @@
+#include <concurrency/dispatch.h>
 #include <core/shared_data_hub.h>
-#include <kernel/execution/state_query.h>
-#include <kernel/execution/read_scope.h>
+#include <kernel/state.h>
 #include <ecs/access.h>
 #include <ecs/structural_commands.h>
 #include <systems/geometry/transform_commands.h>
@@ -306,10 +306,10 @@ void SharedDataHub::remove_camera_snapshot_row(EntityId camera_handle) {
 }
 
 std::optional<CameraSnapshotRow> SharedDataHub::camera_row(EntityId camera_handle) const {
-    using Batch = Kernel::StateBatch<CameraSnapshot, CameraPatch>;
-    if (const auto* batch = Kernel::ReadScope::find<Batch>(&camera_snapshot_))
+    using Batch = Kernel::State::StateBatch<CameraSnapshot, CameraPatch>;
+    if (const auto* batch = Kernel::State::ReadScope::find<Batch>(&camera_snapshot_))
         return batch->lookup(camera_handle);
-    return Kernel::StateQuery<CameraSnapshot>::lookup(camera_snapshot_.read(), camera_handle);
+    return Kernel::State::StateQuery<CameraSnapshot>::lookup(camera_snapshot_.read(), camera_handle);
 }
 
 namespace {
@@ -395,12 +395,12 @@ void SharedDataHub::CameraPatch::project(CameraSnapshotRow& row, const CameraPat
 }
 
 CameraSnapshotRow SharedDataHub::camera_view(EntityId camera_handle) const {
-    using Batch = Kernel::StateBatch<CameraSnapshot, CameraPatch>;
-    if (const auto* batch = Kernel::ReadScope::find<Batch>(&camera_snapshot_)) {
+    using Batch = Kernel::State::StateBatch<CameraSnapshot, CameraPatch>;
+    if (const auto* batch = Kernel::State::ReadScope::find<Batch>(&camera_snapshot_)) {
         return batch->view(camera_handle, {}, CameraPatch::project)
             .value_or(CameraSnapshotRow{.handle = camera_handle});
     }
-    Kernel::StateQuery<CameraSnapshot> query;
+    Kernel::State::StateQuery<CameraSnapshot> query;
     std::optional<CameraPatch> applying;
     std::optional<CameraPatch> pending;
     {
@@ -454,7 +454,7 @@ std::size_t SharedDataHub::apply_pending_transform_updates() {
     return applied;
 }
 
-Kernel::ExecutionProgress SharedDataHub::transform_progress() const {
+Dispatch::ExecutionProgress SharedDataHub::transform_progress() const {
     std::lock_guard lock(transform_update_mutex_);
     return transform_progress_;
 }
@@ -547,19 +547,19 @@ std::optional<GeometrySceneRow> SharedDataHub::geometry_scene_row(EntityId geome
     if (geometry_handle == 0) {
         return std::nullopt;
     }
-    using Rows = Kernel::PublishedRows<GeometrySceneSnapshot>;
-    if (const auto* rows = Kernel::ReadScope::find<Rows>(&geometry_scene_snapshot_))
+    using Rows = Kernel::State::PublishedRows<GeometrySceneSnapshot>;
+    if (const auto* rows = Kernel::State::ReadScope::find<Rows>(&geometry_scene_snapshot_))
         return rows->lookup(geometry_handle);
-    return Kernel::StateQuery<GeometrySceneSnapshot>::lookup(geometry_scene_snapshot_.read(), geometry_handle);
+    return Kernel::State::StateQuery<GeometrySceneSnapshot>::lookup(geometry_scene_snapshot_.read(), geometry_handle);
 }
 
 
 std::optional<TransformSnapshotRow> SharedDataHub::transform_row(
     EntityId transform_handle) const {
-    using Batch = Kernel::StateBatch<TransformSnapshot, TransformUpdateCommand>;
-    if (const auto* batch = Kernel::ReadScope::find<Batch>(&transform_snapshot_))
+    using Batch = Kernel::State::StateBatch<TransformSnapshot, TransformUpdateCommand>;
+    if (const auto* batch = Kernel::State::ReadScope::find<Batch>(&transform_snapshot_))
         return batch->lookup(transform_handle);
-    return Kernel::StateQuery<TransformSnapshot>::lookup(transform_snapshot_.read(), transform_handle);
+    return Kernel::State::StateQuery<TransformSnapshot>::lookup(transform_snapshot_.read(), transform_handle);
 }
 
 std::optional<TransformSnapshotRow> SharedDataHub::transform_view(
@@ -568,10 +568,10 @@ std::optional<TransformSnapshotRow> SharedDataHub::transform_view(
         return std::nullopt;
     }
 
-    using Batch = Kernel::StateBatch<TransformSnapshot, TransformUpdateCommand>;
-    if (const auto* batch = Kernel::ReadScope::find<Batch>(&transform_snapshot_))
+    using Batch = Kernel::State::StateBatch<TransformSnapshot, TransformUpdateCommand>;
+    if (const auto* batch = Kernel::State::ReadScope::find<Batch>(&transform_snapshot_))
         return batch->view(transform_handle, {}, apply_transform_fields<TransformSnapshotRow>);
-    Kernel::StateQuery<TransformSnapshot> query;
+    Kernel::State::StateQuery<TransformSnapshot> query;
     std::optional<TransformUpdateCommand> pending;
     {
         std::lock_guard lock(transform_update_mutex_);
@@ -584,23 +584,23 @@ std::optional<TransformSnapshotRow> SharedDataHub::transform_view(
                                     pending);
 }
 
-void SharedDataHub::pin_scene_state(Kernel::ReadScope& scope) const {
+void SharedDataHub::pin_scene_state(Kernel::State::ReadScope& scope) const {
     std::scoped_lock lock(transform_update_mutex_, camera_state_update_mutex_);
     scope.pin(&transform_snapshot_, [&] {
-        Kernel::StateBatch<TransformSnapshot, TransformUpdateCommand> batch(transform_snapshot_.read());
+        Kernel::State::StateBatch<TransformSnapshot, TransformUpdateCommand> batch(transform_snapshot_.read());
         batch.previews = transform_previews_;
         batch.pending = transform_updates_.copy_latest();
         return batch;
     });
     scope.pin(&camera_snapshot_, [&] {
-        Kernel::StateBatch<CameraSnapshot, CameraPatch> batch(camera_snapshot_.read());
+        Kernel::State::StateBatch<CameraSnapshot, CameraPatch> batch(camera_snapshot_.read());
         batch.applying = applying_cameras_;
         for (const auto& [handle, move] : camera_moves_.copy_latest()) batch.pending[handle].include(move);
         for (const auto& [handle, state] : pending_camera_state_updates_) batch.pending[handle].include(state);
         return batch;
     });
     scope.pin(&geometry_scene_snapshot_, [&] {
-        return Kernel::PublishedRows<GeometrySceneSnapshot>(geometry_scene_snapshot_.read());
+        return Kernel::State::PublishedRows<GeometrySceneSnapshot>(geometry_scene_snapshot_.read());
     });
 }
 
@@ -833,7 +833,7 @@ void SharedDataHub::enqueue_camera_release(CameraReleaseCommand command) {
 
     clear_camera_state_updates(command.camera_handle);
     // Fifo：同一相机多次释放不会被合并，顺序保持不变。
-    camera_releases_.push(command);
+    (void)Dispatch::post(camera_releases_, command);
 }
 
 std::vector<CameraReleaseCommand> SharedDataHub::drain_camera_releases() {

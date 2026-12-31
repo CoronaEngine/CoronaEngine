@@ -48,13 +48,12 @@
 /// 装配方一旦宣布"拥有者即将上线"（DAG 装配完成 / DAG 线程启动），
 /// 之后所有请求一律经由队列结算 —— 见 `owner_expected()`。
 
+#include <concurrency/dispatch.h>
+#include <kernel/entity_id.h>
 #include <ecs/access.h>
 #include <kernel/core/runtime_context.h>
 #include <ecs/components.h>
-#include <kernel/command/command_buffer.h>
 #include <kernel/command/thread_affinity.h>
-#include <kernel/execution/task_completion.h>
-#include <kernel/execution/progress.h>
 #include <core/shared_data_hub.h>
 
 #include <horizon/core/logging.h>
@@ -135,7 +134,7 @@ inline constexpr std::int64_t kDefaultFramePeriodUs = 8333;
     return std::max(two_frames_ms, kMinSlowWaitDiagnosticMs);
 }
 
-using StructuralRequest = Kernel::TaskCompletion<EntityId>;
+using StructuralRequest = Dispatch::TaskCompletion<EntityId>;
 
 // ============================================================================
 // 每类结构变更携带的初始组件值
@@ -590,8 +589,8 @@ class StructuralCommandChannel {
    public:
     /// 由 RuntimeContext 拥有时在装配阶段构造；单例路径仍是 instance()。
     StructuralCommandChannel() = default;
-    using Buffer = Kernel::CommandBuffer<StructuralCommand, StructuralCommandKey,
-                                         Kernel::CoalescePolicy::Fifo>;
+    using Buffer = Dispatch::Queue<StructuralCommand, StructuralCommandKey,
+                                         Dispatch::CoalescePolicy::Fifo>;
 
     /// 诊断计数（进程内累计；`reset_stats()` 供测试用）
     struct Stats {
@@ -629,8 +628,8 @@ class StructuralCommandChannel {
     StructuralCommandChannel& operator=(const StructuralCommandChannel&) = delete;
 
     [[nodiscard]] Buffer& commands() noexcept { return commands_; }
-    [[nodiscard]] Kernel::ProgressSignal& progress_signal() noexcept { return progress_signal_; }
-    [[nodiscard]] Kernel::ExecutionProgress destroy_progress() const {
+    [[nodiscard]] Dispatch::ProgressSignal& progress_signal() noexcept { return progress_signal_; }
+    [[nodiscard]] Dispatch::ExecutionProgress destroy_progress() const {
         std::lock_guard lock(destroy_mutex_);
         return destroy_progress_;
     }
@@ -983,7 +982,7 @@ class StructuralCommandChannel {
         {
             std::lock_guard lock(destroy_mutex_);
             const EntityId handle = payload.handle;
-            destroy_queue_.push_back(DeferredDestroy{payload, what, handle});
+            destroy_queue_.post(DeferredDestroy{payload, what, handle});
             destroy_progress_.submit();
         }
         record_deferred_destroy();
@@ -998,13 +997,8 @@ class StructuralCommandChannel {
 
     /// 拥有者线程：取走当前所有延迟销毁（在创建之后应用）。
     [[nodiscard]] std::vector<DeferredDestroy> drain_deferred_destroys() {
-        std::vector<DeferredDestroy> out;
         std::lock_guard lock(destroy_mutex_);
-        out.reserve(destroy_queue_.size());
-        for (const auto& entry : destroy_queue_) {
-            out.push_back(entry);
-        }
-        destroy_queue_.clear();
+        auto out = destroy_queue_.drain(destroy_queue_.size());
         destroy_progress_.begin_apply();
         return out;
     }
@@ -1022,7 +1016,7 @@ class StructuralCommandChannel {
     /// `await()` 的结算结果：结果本身 + 失败属于哪一类（决定计数与日志级别）。
     template <typename T>
     struct WaitOutcome {
-        typename Kernel::TaskCompletion<T>::Result result;  ///< 结算槽里的结果
+        typename Dispatch::TaskCompletion<T>::Result result;  ///< 结算槽里的结果
         bool abandoned{false};             ///< 等待方放弃（命令会被拥有者跳过）
         bool no_progress{false};           ///< 无进展预算耗尽（唯一的"真卡死"，计入 timeouts）
         bool unresponsive{false};          ///< 被闩锁立即拒绝（计入 unresponsive_rejections）
@@ -1044,7 +1038,7 @@ class StructuralCommandChannel {
     /// 无进展超时会打开 `DAG_UNRESPONSIVE` 闩锁：同一次卡死里后续的请求（以及装载
     /// 失败后的回滚销毁）不再各等一个预算，而是立即失败/立即返回。
     template <typename T>
-    [[nodiscard]] WaitOutcome<T> await(Kernel::TaskCompletion<T>& request, std::string_view what) {
+    [[nodiscard]] WaitOutcome<T> await(Dispatch::TaskCompletion<T>& request, std::string_view what) {
         const auto budget = no_progress_budget();
         const auto diagnostic = slow_wait_diagnostic_threshold();
         const auto slice = std::min<std::chrono::milliseconds>(
@@ -1219,10 +1213,10 @@ class StructuralCommandChannel {
     std::atomic<std::int64_t> no_progress_override_ms_{structural_no_progress_override_ms()};
 
     /// 延迟销毁队列：自己的锁、**不设固定容量**（规模 = 被卸载场景的实体数）。
-    Kernel::ProgressSignal progress_signal_;
-    Kernel::ExecutionProgress destroy_progress_;
+    Dispatch::ProgressSignal progress_signal_;
+    Dispatch::ExecutionProgress destroy_progress_;
     mutable std::mutex destroy_mutex_;
-    std::deque<DeferredDestroy> destroy_queue_;
+    Dispatch::Inbox<DeferredDestroy> destroy_queue_;
 
     /// 额外边界任务（网络同步收口）。注册在装配期，执行在拥有者线程。
     mutable std::mutex boundary_tasks_mutex_;
@@ -1333,7 +1327,7 @@ inline void on_dag_thread_stopping() {
     command.request = request;
     command.payload = std::move(payload);
     command.what = what;
-    if (!channel.commands().push(std::move(command))) {
+    if (!Dispatch::post(channel.commands(), std::move(command))) {
         channel.record_rejected();
         if (loud) {
             CFW_LOG_ERROR(

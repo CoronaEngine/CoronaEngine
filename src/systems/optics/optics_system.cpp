@@ -1553,8 +1553,8 @@ void OpticsSystem::drain_screenshot_commands() {
     for (auto& command : commands) {
         if (command.camera_handle == 0 || command.file_path.empty() ||
             !Corona::find_camera(command.camera_handle)) {
-            if (command.completion_promise) {
-                command.completion_promise->set_value(false);
+            if (command.reply) {
+                command.reply->complete(false);
             }
             continue;
         }
@@ -1568,13 +1568,13 @@ void OpticsSystem::drain_screenshot_commands() {
         };
         if (std::any_of(incoming_screenshots_.begin(), incoming_screenshots_.end(), conflicting_capture) ||
             std::any_of(pending_screenshots_.begin(), pending_screenshots_.end(), conflicting_capture)) {
-            if (command.completion_promise) command.completion_promise->set_value(false);
+            if (command.reply) command.reply->complete(false);
             continue;
         }
         incoming_screenshots_.push_back(
             {command.camera_handle,
              command.file_path,
-             command.completion_promise,
+             command.reply,
              expires_at, command.render_frames, command.warmup_frames, command.timings_path,
              command.required_transform_sequence});
     }
@@ -1621,8 +1621,8 @@ void OpticsSystem::fail_pending_screenshots(EntityId camera_handle) {
     }
 
     for (auto& req : matched) {
-        if (req.completion_promise) {
-            req.completion_promise->set_value(false);
+        if (req.reply) {
+            req.reply->complete(false);
         }
     }
 }
@@ -1649,8 +1649,8 @@ void OpticsSystem::fail_expired_pending_screenshots() {
     for (auto& req : expired) {
         CFW_LOG_WARNING("OpticsSystem: dropping expired screenshot request for camera {}: {}",
                         req.camera_handle, req.file_path);
-        if (req.completion_promise) {
-            req.completion_promise->set_value(false);
+        if (req.reply) {
+            req.reply->complete(false);
         }
     }
 }
@@ -1722,7 +1722,7 @@ void OpticsSystem::process_pending_screenshots(EntityId camera_handle,
     if (w == 0 || h == 0) {
         CFW_LOG_WARNING("OpticsSystem: Cannot take screenshot - zero render dimensions");
         for (auto& req : matched) {
-            if (req.completion_promise) req.completion_promise->set_value(false);
+            if (req.reply) req.reply->complete(false);
         }
         return;
     }
@@ -1764,7 +1764,7 @@ void OpticsSystem::process_pending_screenshots(EntityId camera_handle,
                 CFW_LOG_ERROR("OpticsSystem: Screenshot export failed: {}", error.what());
             }
         }
-        if (req.completion_promise) req.completion_promise->set_value(saved);
+        if (req.reply) req.reply->complete(saved);
     }
 }
 

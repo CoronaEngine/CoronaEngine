@@ -12,7 +12,7 @@
 /// `authored_lighting`（shared_ptr<json>）是结构负载，不进这条通道。
 
 #include <kernel/core/runtime_context.h>
-#include <kernel/execution/state_channel.h>
+#include <kernel/state.h>
 #include <core/shared_data_hub.h>
 #include <ecs/access.h>
 
@@ -134,7 +134,7 @@ struct EnvironmentSnapshot {
 };
 
 class EnvironmentCommandChannel
-    : public Kernel::StateChannel<EnvironmentSnapshot, EnvironmentUpdateCommand, EnvironmentUpdateKey> {
+    : public Kernel::State::Channel<EnvironmentSnapshot, EnvironmentUpdateCommand, EnvironmentUpdateKey> {
    public:
     static EnvironmentCommandChannel& instance() {
         if (auto* owned = RuntimeContext::find<EnvironmentCommandChannel>()) return *owned;
@@ -238,12 +238,12 @@ inline bool apply_pending_environment_updates() {
 }
 
 [[nodiscard]] inline std::optional<EnvironmentSnapshotRow> environment_row(EntityId handle) {
-    return EnvironmentCommandChannel::instance().row(handle);
+    return EnvironmentCommandChannel::instance().published(handle);
 }
 
 /// 已发布快照叠加正在应用、尚未入帧的属性修改。
 [[nodiscard]] inline std::optional<EnvironmentSnapshotRow> environment_view(EntityId handle) {
-    return EnvironmentCommandChannel::instance().view(handle);
+    return EnvironmentCommandChannel::instance().read(handle);
 }
 
 }  // namespace Corona

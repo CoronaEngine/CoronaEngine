@@ -57,7 +57,7 @@ struct CameraKey {
 void test_progress_signal() {
     using namespace std::chrono_literals;
     using Clock = std::chrono::steady_clock;
-    Corona::Kernel::ProgressSignal signal;
+    Corona::Dispatch::ProgressSignal signal;
     std::atomic<int> progress{0};
     std::promise<void> entered;
     auto waiter = std::async(std::launch::async, [&] {
@@ -83,65 +83,65 @@ void test_progress_signal() {
 }
 
 void test_publication_cutoff() {
-    Corona::Kernel::StateChannel<CameraSnapshot, CameraRow, CameraKey> channel;
-    const auto first = channel.push({1, 1, 999});
-    const auto second = channel.push({1, 2, 998});
+    Corona::Kernel::State::Channel<CameraSnapshot, CameraRow, CameraKey> channel;
+    const auto first = channel.write({1, 1, 999});
+    const auto second = channel.write({1, 2, 998});
     CHECK(second == first + 1);
     const auto batch = channel.begin_apply();
     CHECK(batch.size() == 1 && channel.progress().applied() == 0);
-    const auto later = channel.push({1, 3, 997});
+    const auto later = channel.write({1, 3, 997});
     channel.finish_apply();
     const auto applied = channel.progress();
     CHECK(applied.submitted() == later && applied.applied() == second);
     CHECK(applied.published() == 0);
     channel.publish({1, {batch.front()}});
     CHECK(channel.progress().published() == second && !channel.idle());
-    CHECK(channel.row(1)->a == 2 && channel.view(1)->a == 3);
+    CHECK(channel.published(1)->a == 2 && channel.read(1)->a == 3);
     const auto next = channel.begin_apply();
     channel.publish({2, {next.front()}});
     CHECK(channel.progress().published() == later && channel.idle());
 }
 
 void test_scoped_read_survives_publication() {
-    using namespace Corona::Kernel;
-    StateChannel<CameraSnapshot, CameraRow, CameraKey> channel;
+    using namespace Corona::Kernel::State;
+    Channel<CameraSnapshot, CameraRow, CameraKey> channel;
     channel.publish({1, {{1, 1, 999}}});
-    channel.push({1, 2, 998});
-    channel.push({2, 4, 996});
+    channel.write({1, 2, 998});
+    channel.write({2, 4, 996});
     (void)channel.begin_apply();
-    channel.push({1, 3, 997});
+    channel.write({1, 3, 997});
     {
         ReadScope outer;
         { auto lock = channel.pin(outer); }
         // Publish and enqueue before the first lookup. A lazily cached live
         // getter would see the replacement here.
         channel.publish({2, {{1, 2, 998}, {2, 4, 996}}});
-        channel.push({1, 5, 995});
-        channel.push({3, 6, 994});
-        CHECK(channel.row(1)->a == 1);
-        CHECK(channel.view(1)->a == 3);
-        CHECK(!channel.row(2) && channel.view(2)->a == 4);
-        CHECK(!channel.view(3));
+        channel.write({1, 5, 995});
+        channel.write({3, 6, 994});
+        CHECK(channel.published(1)->a == 1);
+        CHECK(channel.read(1)->a == 3);
+        CHECK(!channel.published(2) && channel.read(2)->a == 4);
+        CHECK(!channel.read(3));
         {
             ReadScope nested;
             { auto lock = channel.pin(nested); }
-            CHECK(channel.row(1)->a == 2 && channel.view(1)->a == 5);
-            CHECK(channel.view(3)->a == 6);
+            CHECK(channel.published(1)->a == 2 && channel.read(1)->a == 5);
+            CHECK(channel.read(3)->a == 6);
         }
-        CHECK(channel.view(1)->a == 3 && outer.valid());
+        CHECK(channel.read(1)->a == 3 && outer.valid());
     }
-    CHECK(channel.view(1)->a == 5 && channel.pending().size() == 2);
+    CHECK(channel.read(1)->a == 5 && channel.pending().size() == 2);
 }
 
 void test_state_handoff() {
-    Corona::Kernel::StateChannel<CameraSnapshot, CameraRow, CameraKey> channel;
-    channel.push({1, 1, 999});
-    CHECK(!channel.idle() && !channel.row(1));
+    Corona::Kernel::State::Channel<CameraSnapshot, CameraRow, CameraKey> channel;
+    channel.write({1, 1, 999});
+    CHECK(!channel.idle() && !channel.published(1));
     const auto batch = channel.begin_apply();
     CHECK(batch.size() == 1 && !channel.idle());
-    CHECK(!channel.view(0) && !channel.view(2));
-    const auto first = channel.view(1);
-    CHECK(first && first->a == 1 && !channel.row(1));
+    CHECK(!channel.read(0) && !channel.read(2));
+    const auto first = channel.read(1);
+    CHECK(first && first->a == 1 && !channel.published(1));
     bool rejected = false;
     try {
         (void)channel.begin_apply();
@@ -159,7 +159,7 @@ void test_state_handoff() {
     std::thread reader([&] {
         int last = 1;
         do {
-            auto view = channel.view(1);
+            auto view = channel.read(1);
             if (!view || view->a < last || view->a + view->b != 1000) consistent = false;
             if (view) last = view->a;
             started = true;
@@ -167,26 +167,26 @@ void test_state_handoff() {
     });
     while (!started) std::this_thread::yield();
     for (int i = 2; i <= 2000; ++i) {
-        channel.push({1, i, 1000 - i});
+        channel.write({1, i, 1000 - i});
         const auto applying = channel.begin_apply();
         channel.publish({static_cast<std::uint64_t>(i), {applying.front()}});
     }
     done = true;
     reader.join();
     CHECK(consistent);
-    const auto final = channel.row(1);
+    const auto final = channel.published(1);
     CHECK(final && final->a == 2000);
 }
 
 void test_read_before_publish() {
-    Corona::Kernel::SnapshotChannel<CameraSnapshot> channel;
+    Corona::Kernel::State::SnapshotChannel<CameraSnapshot> channel;
     CHECK(!channel.published());
     CHECK(channel.read() == nullptr);
     CHECK(channel.revision() == 0);
 }
 
 void test_publish_and_revision() {
-    Corona::Kernel::SnapshotChannel<CameraSnapshot> channel;
+    Corona::Kernel::State::SnapshotChannel<CameraSnapshot> channel;
 
     CameraSnapshot first;
     first.tick = 1;
@@ -216,7 +216,7 @@ void test_publish_and_revision() {
 }
 
 void test_old_snapshot_survives() {
-    Corona::Kernel::SnapshotChannel<CameraSnapshot> channel;
+    Corona::Kernel::State::SnapshotChannel<CameraSnapshot> channel;
 
     CameraSnapshot first;
     first.tick = 1;
@@ -242,7 +242,7 @@ void test_old_snapshot_survives() {
 }
 
 void test_concurrent_readers_see_consistent_payload() {
-    Corona::Kernel::SnapshotChannel<CameraSnapshot> channel;
+    Corona::Kernel::State::SnapshotChannel<CameraSnapshot> channel;
     std::atomic<bool> stop{false};
     std::atomic<int> tornado_reads{0};
     std::atomic<int> failures{0};

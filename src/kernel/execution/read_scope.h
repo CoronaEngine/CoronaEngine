@@ -1,10 +1,11 @@
 #pragma once
 
 #include <memory>
+#include <tuple>
 #include <unordered_map>
 #include <utility>
 
-namespace Corona::Kernel {
+namespace Corona::Kernel::State {
 
 // Thread-local only for the duration of a synchronous projection. Sources own
 // their pinned inputs and validate their versions without locking the caller.
@@ -26,6 +27,12 @@ class ReadScope {
 
    public:
     ReadScope() { current_ = this; }
+    // Lock in the caller's canonical order and release only after every pin.
+    template<class... Channels>
+    explicit ReadScope(const Channels&... channels) : ReadScope() {
+        auto locks = std::tuple{channels.pin(*this)...};
+    }
+
     ~ReadScope() { current_ = previous_; }
     ReadScope(const ReadScope&) = delete;
     ReadScope& operator=(const ReadScope&) = delete;
@@ -58,4 +65,4 @@ class ReadScope {
     }
 };
 
-}  // namespace Corona::Kernel
+}  // namespace Corona::Kernel::State

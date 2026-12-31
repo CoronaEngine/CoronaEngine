@@ -5,9 +5,8 @@
 #include <nlohmann/json.hpp>
 #include <systems/common/camera_command_authority.h>
 #include <kernel/entity_id.h>
-#include <kernel/command/command_buffer.h>
-#include <kernel/command/snapshot_channel.h>
-#include <kernel/execution/progress.h>
+#include <concurrency/dispatch.h>
+#include <kernel/state.h>
 #include <memory/gpu_mem_ledger.h>
 #include <resource/types/scene.h>  // Resource::IkChain（GeometryDevice::ik_chains）
 #include <resource/model_import_options.h>
@@ -38,7 +37,6 @@
 // Forward declarations
 
 namespace Corona {
-namespace Kernel { class ReadScope; }
 
 class Model;
 namespace Systems { struct DeferredMeshDraw; }
@@ -1014,14 +1012,14 @@ class SharedDataHub {
     /// Owner only. Apply the batch and keep its results visible until final publication.
     std::size_t apply_pending_transform_updates();
     void publish_transform_snapshot();
-    [[nodiscard]] Kernel::ExecutionProgress transform_progress() const;
+    [[nodiscard]] Dispatch::ExecutionProgress transform_progress() const;
     [[nodiscard]] std::optional<TransformSnapshotRow> transform_row(
         EntityId transform_handle) const;
     /// 有效值 = 创建或应用变换后的预览（否则用已提交快照）+ 下一批待处理命令。
     [[nodiscard]] std::optional<TransformSnapshotRow> transform_view(
         EntityId transform_handle) const;
     /// Pin editable camera and transform state plus the published geometry for a scoped read.
-    void pin_scene_state(Kernel::ReadScope& scope) const;
+    void pin_scene_state(Kernel::State::ReadScope& scope) const;
     void clear_transform_updates(EntityId transform_handle);
 
     // ---- 几何场景状态快照：外部读者不再对 GeometryStorage 加读锁 ----
@@ -1035,8 +1033,8 @@ class SharedDataHub {
     /// 从相机槽位重建整份快照（Optics，DAG 线程；tick 内应用完命令之后调用）
     void publish_camera_snapshot();
     struct CameraProgress {
-        Kernel::ExecutionProgress moves;
-        Kernel::ExecutionProgress settings;
+        Dispatch::ExecutionProgress moves;
+        Dispatch::ExecutionProgress settings;
     };
     [[nodiscard]] CameraProgress camera_progress() const;
     /// 创建时使用调用方的初始值播种，避免首帧读到空快照。
@@ -1070,27 +1068,27 @@ class SharedDataHub {
    private:
     mutable std::mutex actor_metadata_mutex_;
     std::unordered_map<EntityId, std::string> actor_guids_;
-    Kernel::SnapshotChannel<CameraSnapshot> camera_snapshot_;
+    Kernel::State::SnapshotChannel<CameraSnapshot> camera_snapshot_;
     // One lock covers the transitions from queued to in-flight to published.
     // At most one pending edit per handle. A fixed cap would silently discard
     // earlier actors' writes in a large scene while still acknowledging them.
     mutable std::mutex transform_update_mutex_;
-    Kernel::ExecutionProgress transform_progress_;
+    Dispatch::ExecutionProgress transform_progress_;
     std::unordered_map<EntityId, TransformSnapshotRow> transform_previews_;
-    Kernel::CommandBuffer<TransformUpdateCommand, TransformUpdateKey,
-                          Kernel::CoalescePolicy::LatestWins>
+    Dispatch::Queue<TransformUpdateCommand, TransformUpdateKey,
+                          Dispatch::CoalescePolicy::LatestWins>
         transform_updates_{(std::numeric_limits<std::size_t>::max)()};
-    Kernel::SnapshotChannel<TransformSnapshot> transform_snapshot_;
+    Kernel::State::SnapshotChannel<TransformSnapshot> transform_snapshot_;
 
-    Kernel::SnapshotChannel<GeometrySceneSnapshot> geometry_scene_snapshot_;
+    Kernel::State::SnapshotChannel<GeometrySceneSnapshot> geometry_scene_snapshot_;
     // 图像按句柄分锁：同一张图互斥，不同图可并行。用全局单锁会让
     // 同时持有 optics / ui 两张图写租约的 Display 线程自死锁。
     [[nodiscard]] std::shared_ptr<std::shared_mutex> image_lock_for(EntityId handle) const;
     mutable std::mutex image_locks_mutex_;
     mutable std::unordered_map<EntityId, std::shared_ptr<std::shared_mutex>> image_locks_;
     // 相机姿态：LatestWins（拖拽在 120Hz 下只需最后一次），P5 起统一走 CommandBuffer
-    Kernel::CommandBuffer<CameraMoveCommand, CameraMoveKey,
-                          Kernel::CoalescePolicy::LatestWins>
+    Dispatch::Queue<CameraMoveCommand, CameraMoveKey,
+                          Dispatch::CoalescePolicy::LatestWins>
         camera_moves_{(std::numeric_limits<std::size_t>::max)()};
     // 默认 surface：标量 + 版本号，不占命令队列（Optics 每 tick 比对版本）。
     mutable std::mutex default_surface_mutex_;
@@ -1115,8 +1113,8 @@ class SharedDataHub {
         requested_camera_vision_;
     CameraProgress camera_progress_;
     // Release is also the rollback path for failed creation. Never drop teardown at a fixed cap.
-    Kernel::CommandBuffer<CameraReleaseCommand, CameraReleaseKey,
-                          Kernel::CoalescePolicy::Fifo>
+    Dispatch::Queue<CameraReleaseCommand, CameraReleaseKey,
+                          Dispatch::CoalescePolicy::Fifo>
         camera_releases_{(std::numeric_limits<std::size_t>::max)()};
 };
 

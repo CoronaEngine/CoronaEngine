@@ -5,8 +5,10 @@
 /// 可写标量：volume / audio_enabled / resource_id；play()/stop() 也走这里的 FIFO 命令队列，
 /// 不再使用事件总线。
 
+#include <concurrency/dispatch.h>
+#include <kernel/entity_id.h>
 #include <kernel/core/runtime_context.h>
-#include <kernel/execution/state_channel.h>
+#include <kernel/state.h>
 #include <core/shared_data_hub.h>
 #include <ecs/access.h>
 
@@ -92,10 +94,10 @@ struct AcousticsSnapshot {
 };
 
 class AcousticsCommandChannel
-    : public Kernel::StateChannel<AcousticsSnapshot, AcousticsUpdateCommand, AcousticsUpdateKey> {
+    : public Kernel::State::Channel<AcousticsSnapshot, AcousticsUpdateCommand, AcousticsUpdateKey> {
    public:
     using Playback = std::variant<AcousticsPlayCommand, AcousticsStopCommand>;
-    using PlaybackBuffer = Kernel::CommandBuffer<Playback>;
+    using PlaybackBuffer = Dispatch::Queue<Playback>;
 
     static AcousticsCommandChannel& instance() {
         if (auto* owned = RuntimeContext::find<AcousticsCommandChannel>()) return *owned;
@@ -107,7 +109,7 @@ class AcousticsCommandChannel
     // playback queue must leave the pending device view untouched.
     [[nodiscard]] bool submit(Playback playback) {
         std::lock_guard lock(playback_mutex_);
-        if (!playback_.push(playback)) return false;
+        if (!Dispatch::post(playback_, playback)) return false;
         AcousticsUpdateCommand patch{};
         if (const auto* play = std::get_if<AcousticsPlayCommand>(&playback)) {
             patch.acoustics_handle = play->acoustics_handle;
@@ -121,7 +123,7 @@ class AcousticsCommandChannel
             patch.fields = AcousticsField::ResourceId;
             patch.resource_id = 0;
         }
-        if (patch.acoustics_handle != 0) push(patch);
+        if (patch.acoustics_handle != 0) write(patch);
         return true;
     }
 
@@ -166,12 +168,12 @@ inline void publish_acoustics_snapshot() {
 }
 
 [[nodiscard]] inline std::optional<AcousticsSnapshotRow> acoustics_row(EntityId handle) {
-    return AcousticsCommandChannel::instance().row(handle);
+    return AcousticsCommandChannel::instance().published(handle);
 }
 
 /// 已发布快照叠加正在应用、尚未入帧的属性修改。
 [[nodiscard]] inline std::optional<AcousticsSnapshotRow> acoustics_view(EntityId handle) {
-    return AcousticsCommandChannel::instance().view(handle);
+    return AcousticsCommandChannel::instance().read(handle);
 }
 
 }  // namespace Corona

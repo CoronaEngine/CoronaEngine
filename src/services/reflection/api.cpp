@@ -1,4 +1,4 @@
-#include <kernel/execution/read_scope.h>
+#include <kernel/state.h>
 #include <stdexcept>
 #include <set>
 
@@ -384,7 +384,7 @@ reflection_value detail::ValueViews::encode(const Value& v, unsigned depth) {
 static abi_status ABI_CALL read_consistent(abi_status (ABI_CALL* read)(void*), void* context) noexcept {
     if (!read) return ABI_INVALID_ARGUMENT;
     try {
-        Kernel::ReadScope scope;
+        auto scope = Kernel::State::read_scope();
         const auto status = read(context);
         return scope.valid() ? status : ABI_NOT_READY;
     } catch (const std::bad_alloc&) {

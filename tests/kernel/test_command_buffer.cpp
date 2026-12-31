@@ -10,9 +10,10 @@
  * - 多生产者：并发 push 不丢、不重、顺序可复现
  */
 
-#include <kernel/command/command_buffer.h>
-
-#include <kernel/execution/task_completion.h>
+#include <concurrency/dispatch.h>
+#include <kernel/state.h>
+#include <future>
+#include <functional>
 
 #include <memory>
 #include <stdexcept>
@@ -45,10 +46,10 @@ struct MoveKey {
     static std::uintptr_t get(const Move& move) noexcept { return move.handle; }
 };
 
-using FifoMoves = Corona::Kernel::CommandBuffer<Move, MoveKey,
-                                                Corona::Kernel::CoalescePolicy::Fifo>;
-using LatestMoves = Corona::Kernel::CommandBuffer<Move, MoveKey,
-                                                  Corona::Kernel::CoalescePolicy::LatestWins>;
+using FifoMoves = Corona::Dispatch::Queue<Move, MoveKey,
+                                                Corona::Dispatch::CoalescePolicy::Fifo>;
+using LatestMoves = Corona::Dispatch::Queue<Move, MoveKey,
+                                                  Corona::Dispatch::CoalescePolicy::LatestWins>;
 
 struct PropertyPatch {
     std::uintptr_t handle{};
@@ -65,8 +66,8 @@ struct PropertyPatchKey {
 };
 
 void test_partial_properties_coalesce_without_erasing_other_fields() {
-    Corona::Kernel::CommandBuffer<PropertyPatch, PropertyPatchKey,
-        Corona::Kernel::CoalescePolicy::LatestWins> buffer;
+    Corona::Dispatch::Queue<PropertyPatch, PropertyPatchKey,
+        Corona::Dispatch::CoalescePolicy::LatestWins> buffer;
     buffer.push({7, 1, 20, 0});
     buffer.push({7, 2, 0, 5});
     buffer.push({9, 1, 30, 0});
@@ -276,7 +277,7 @@ void test_multithreaded_producers_latest_wins() {
 }
 
 void test_fifo_batch() {
-    Corona::Kernel::CommandBuffer<std::unique_ptr<int>> queue(2);
+    Corona::Dispatch::Queue<std::unique_ptr<int>> queue(2);
     CHECK(queue.push(std::make_unique<int>(1)));
     std::unique_ptr<int> batch[]{std::make_unique<int>(2), std::make_unique<int>(3)};
     CHECK(!queue.push_batch(batch));
@@ -297,7 +298,7 @@ void test_fifo_batch() {
 
 void test_task_completion() {
     using namespace std::chrono_literals;
-    using Corona::Kernel::TaskCompletion;
+    using Corona::Dispatch::TaskCompletion;
     TaskCompletion<std::unique_ptr<int>> task(1);
     CHECK(!task.wait_for(0ms));
     std::thread owner([&] { task.apply([] { return std::make_unique<int>(42); }); });
@@ -329,12 +330,109 @@ void test_task_completion() {
     CHECK(zero.take_result().value == 0);
 }
 
+void test_dispatch_and_state() {
+    using namespace Corona::Kernel;
+    namespace Dispatch = Corona::Dispatch;
+    using namespace std::chrono_literals;
+    struct Request { int value; Dispatch::Reply<int> reply; };
+    Dispatch::Queue<Request> queue(1);
+    auto task = Dispatch::submit(queue, Request{41});
+    auto rejected = Dispatch::submit(queue, Request{1});
+    CHECK(rejected->wait_for(0ms) && !rejected->take_result().ok());
+    CHECK(!task->wait_for(0ms));
+    auto waiter = std::async(std::launch::async, [task] { return task->get(); });
+    auto batch = queue.drain();
+    CHECK(batch.front().reply->complete(batch.front().value + 1));
+    CHECK(!task->complete(0));
+    CHECK(waiter.get() == 42 && task->get() == 42);
+    auto cancelled = Dispatch::submit(queue, Request{0});
+    CHECK(cancelled->abandon("timeout"));
+    CHECK(!queue.drain().front().reply->complete(1));
+    CHECK(Dispatch::post(queue, Request{2}));
+    CHECK(!queue.drain().front().reply);
+
+    auto discarded = Dispatch::submit(queue, Request{7});
+    queue.clear();
+    CHECK(discarded->wait_for(0ms) && !discarded->take_result().ok());
+
+    Dispatch::Reply<std::unique_ptr<int>> prepared;
+    auto prepare = Dispatch::defer(prepared, [] { return std::make_unique<int>(17); });
+    CHECK(!prepared->ready());
+    prepare();
+    CHECK(*prepared->take() == 17);
+    Dispatch::Reply<int> skipped;
+    { auto ignored = Dispatch::defer(skipped, [] { return 10; }); }
+    CHECK(skipped->ready() && !skipped->take_result().ok());
+
+    std::jthread owner;
+    auto pinned = Dispatch::async(owner, [] { return std::this_thread::get_id(); });
+    CHECK(pinned->get() == owner.get_id());
+    owner.join();
+
+    struct Executor {
+        bool submit(int priority, std::function<void()> fn) {
+            if (priority == 0) return false;
+            fn();
+            return true;
+        }
+    } executor;
+    auto built = Dispatch::async(executor, 1, [] { return std::make_unique<int>(42); });
+    CHECK(*built->take_result().value.value() == 42);
+    auto stopped = Dispatch::async(executor, 0, [] { return 7; });
+    CHECK(stopped->wait_for(0ms) && !stopped->take_result().ok());
+    auto failed = Dispatch::async(executor, 1, []() -> int { throw std::runtime_error("worker"); });
+    CHECK(failed->take_result().error == "worker");
+
+    auto fallback = Dispatch::async(executor, 0, [] { return 1; }, -1);
+    CHECK(fallback->get() == -1);
+    bool ran = false;
+    auto signal = Dispatch::async(executor, 1, [&] { ran = true; });
+    CHECK(signal->wait_for(0ms) && signal->take_result().ok() && ran);
+
+    LatestMoves latest(2);
+    CHECK(latest.upsert({1, 10}) == Dispatch::Update::Inserted);
+    CHECK(latest.upsert({2, 20}) == Dispatch::Update::Inserted);
+    CHECK(latest.upsert({1, 11}) == Dispatch::Update::Replaced);
+    CHECK(latest.upsert({3, 30}) == Dispatch::Update::Evicted);
+    CHECK(!latest.peek(2) && latest.peek(1)->value == 11);
+    CHECK(latest.erase(1) && latest.drain().size() == 1);
+
+    Dispatch::Inbox<int> inbox;
+    inbox.post(1);
+    inbox.post(2);
+    inbox.post(3, true);
+    CHECK(*inbox.front() == 3 && *inbox.back() == 2);
+    *inbox.back() = 4;
+    CHECK(inbox.drain(2) == std::vector<int>({3, 1}));
+    auto rest = inbox.take_all();
+    CHECK(rest.size() == 1 && rest.front() == 4 && !inbox.front() && !inbox.back());
+
+    struct Row { std::uintptr_t handle; int value; };
+    struct Snapshot { std::vector<Row> rows; };
+    struct Key {
+        static auto get(const Row& r) { return r.handle; }
+        static void project(Row& row, const Row& edit) { row.value = edit.value; }
+    };
+    State::Channel<Snapshot, Row, Key> a, b;
+    a.write({1, 10});
+    b.write({1, 11});
+    {
+        auto scope = State::read_scope(a, b);
+        std::thread producer([&] { a.write({1, 20}); b.write({1, 21}); });
+        producer.join();
+        CHECK(a.read(1)->value == 10 && b.read(1)->value == 11);
+        CHECK(!a.published(1));
+    }
+    CHECK(a.read(1)->value == 20 && b.read(1)->value == 21);
+}
+
 }  // namespace
 
 int main() {
     std::printf("== CommandBuffer tests ==\n");
     test_fifo_batch();
     test_task_completion();
+    test_dispatch_and_state();
     test_fifo_preserves_order();
     test_fifo_rejects_when_full();
     test_latest_wins_coalesces_per_key();

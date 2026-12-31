@@ -199,7 +199,7 @@ Status Scene::set_environment(const EnvironmentDesc& environment, const std::str
     }
 
     command.environment_handle = environment_handle;
-    Corona::EnvironmentCommandChannel::instance().push(std::move(command));
+    Corona::EnvironmentCommandChannel::instance().write(std::move(command));
     ++impl_->revision;
     return Status::Ok;
 }

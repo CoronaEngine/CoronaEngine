@@ -7,7 +7,7 @@
 #include <unordered_map>
 #include <utility>
 
-namespace Corona::Kernel {
+namespace Corona::Kernel::State {
 
 // Capture the immutable snapshot (or a complete owner preview) and patches
 // under the channel transition lock. Resolve afterwards so scanning a large
@@ -92,4 +92,4 @@ struct StateBatch : PublishedRows<Snapshot> {
     }
 };
 
-}  // namespace Corona::Kernel
+}  // namespace Corona::Kernel::State

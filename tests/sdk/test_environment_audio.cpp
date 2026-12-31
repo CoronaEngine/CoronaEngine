@@ -130,7 +130,7 @@ int main() {
     CHECK(near(read_back.gravity.y, -3.0f));
     CHECK(near(read_back.floor_y, -1.0f));
     {
-        Corona::Kernel::ReadScope read;
+        Corona::Kernel::State::ReadScope read;
         CHECK(near(scene.environment().sun_intensity, 3.5f));
         auto update = env;
         update.sun_intensity = 8.0f;

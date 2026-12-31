@@ -6,11 +6,11 @@
 // through the single-writer command channels.
 
 #include <CoronaEngine.h>
-#include <kernel/execution/read_scope.h>
+#include <kernel/state.h>
 
 #include <cstdint>
 #include <deque>
-#include <future>
+#include <concurrency/dispatch.h>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -78,7 +78,7 @@ struct TriggerRecord {
 
 struct ScreenshotRecord {
     std::string path;
-    std::shared_future<bool> capture;
+    Dispatch::Reply<bool> capture;
     bool done = false;
     bool ok = false;
     std::uint32_t generation = 1;
@@ -122,7 +122,7 @@ struct SceneState {
     bool alive = true;
 };
 
-void pin_scene(Kernel::ReadScope& scope, const std::shared_ptr<SceneState>& scene);
+void pin_scene(Kernel::State::ReadScope& scope, const std::shared_ptr<SceneState>& scene);
 
 // Every SDK entry point participates, even when a projection starts with a
 // camera or a single property and never enumerates actors.
@@ -132,7 +132,7 @@ class SceneGuard {
    public:
     template<class T>
     explicit SceneGuard(const std::shared_ptr<T>& scene) : lock_(scene->mutex) {
-        if (auto* scope = Kernel::ReadScope::current()) pin_scene(*scope, scene);
+        if (auto* scope = Kernel::State::ReadScope::current()) pin_scene(*scope, scene);
     }
 };
 

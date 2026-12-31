@@ -93,14 +93,14 @@ struct NetworkSystem::Impl {
     /// 对端可以反复发 EDITOR_SNAPSHOT_REQUEST，没有去重就会把一条请求放大成 N 次全量
     /// 发送。规模上界 = 当前 peer 数（通常个位数），`kMaxPendingFullSyncs` 只是安全阀。
     static constexpr std::size_t kMaxPendingFullSyncs = 16;
-    std::deque<std::string> pending_full_syncs;
+    Dispatch::Inbox<std::string> pending_full_syncs;
 
     /// 追加一个全量快照目标（去重 + 封顶）。调用方必须持有 `pending_mutex`。
     void queue_full_sync(std::string peer_id) {
-        std::erase(pending_full_syncs, peer_id);
-        pending_full_syncs.push_back(std::move(peer_id));
+        pending_full_syncs.discard([&](const auto& id) { return id == peer_id; });
+        pending_full_syncs.post(std::move(peer_id));
         while (pending_full_syncs.size() > kMaxPendingFullSyncs) {
-            pending_full_syncs.pop_front();
+            (void)pending_full_syncs.pop();
         }
     }
 
@@ -381,25 +381,12 @@ namespace {
 void drain_network_commands(NetworkSystem& sys) {
     auto commands = Corona::Network::NetworkCommandChannel::instance().commands().drain();
     for (const auto& command : commands) {
-        // 需要回执的分支在应用后回一条结果；fire-and-forget 的 request_id 为 0。
-        const auto reply = [&command](bool ok, std::string error = {}) {
-            if (command.request_id == 0) {
-                return;
+        const auto reply = [&command](bool ok, std::string error = {}, std::string text = {}) {
+            if (command.reply) {
+                command.reply->complete({command.reply->id(), ok, std::move(error), std::move(text)});
             }
-            Corona::Network::NetworkReplyQueue::instance().push(
-                {command.request_id, ok, std::move(error)});
         };
-        // 标量字符串回执（locked_by / check_preview_collision）。
-        const auto reply_text = [&command](std::string text) {
-            if (command.request_id == 0) {
-                return;
-            }
-            Corona::Network::NetworkCommandResult payload;
-            payload.request_id = command.request_id;
-            payload.ok = true;
-            payload.text = std::move(text);
-            Corona::Network::NetworkReplyQueue::instance().push(std::move(payload));
-        };
+        const auto reply_text = [&](std::string text) { reply(true, {}, std::move(text)); };
         const auto arg = [&command](std::size_t index) -> std::string {
             return index < command.params.size() ? command.params[index] : std::string{};
         };
@@ -557,7 +544,7 @@ void NetworkSystem::update() {
                 if (sync_due) {
                     impl_->last_sync_time = now;
                 }
-                full_sync_targets.swap(impl_->pending_full_syncs);
+                full_sync_targets = impl_->pending_full_syncs.take_all();
 
                 for (auto it = impl_->incoming_transfers.begin();
                      it != impl_->incoming_transfers.end(); ) {

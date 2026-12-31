@@ -174,7 +174,7 @@ void AnimationPlayer::request_switch(std::string_view animation, double seconds)
         }
     }
     if (!selected) throw std::invalid_argument(status_ == "loading" ? "ANIMATION_NOT_READY" : "ANIMATION_NOT_FOUND");
-    if (pending_.valid() && selected->info.id.starts_with("source:") &&
+    if (pending_ && selected->info.id.starts_with("source:") &&
         std::find(requested_sources_.begin(), requested_sources_.end(), selected->info.source) == requested_sources_.end())
         throw std::invalid_argument("ANIMATION_SOURCE_REMOVAL_PENDING");
     command_ = Switch{selected->info.id, seconds};
@@ -222,7 +222,7 @@ void AnimationPlayer::stop() {
 
 void AnimationPlayer::reset_model() {
     std::lock_guard lock(mutex_);
-    if (!pending_.valid()) {
+    if (!pending_) {
         requested_sources_ = sources_;
         requested_paths_ = paths_;
         if (!requested_paths_.empty()) pending_ = ResourceManager::get_instance().import_animations_async(requested_paths_);
@@ -246,7 +246,7 @@ void AnimationPlayer::initialize(std::uint64_t model, const SkeletonData& skelet
                                  const std::vector<AnimationClip>& embedded, std::string_view path) {
     // A model can change before its GPU skin cache has ever been materialized.
     // Rebind the last committed source set even when no reset_model call arrived.
-    if (model_ != 0 && !pending_.valid() && !paths_.empty()) {
+    if (model_ != 0 && !pending_ && !paths_.empty()) {
         requested_sources_ = sources_;
         requested_paths_ = paths_;
         pending_ = ResourceManager::get_instance().import_animations_async(requested_paths_);
@@ -261,7 +261,7 @@ void AnimationPlayer::initialize(std::uint64_t model, const SkeletonData& skelet
     paused_ = false;
     last_pose_ = sample(current_, 0); frozen_from_.clear();
     sources_.clear(); paths_.clear(); model_ = model;
-    status_ = pending_.valid() ? "loading" : "ready"; error_.clear(); ++revision_;
+    status_ = pending_ ? "loading" : "ready"; error_.clear(); ++revision_;
 }
 
 bool AnimationPlayer::evaluate(std::uint64_t model, const SkeletonData& skeleton,
@@ -270,11 +270,11 @@ bool AnimationPlayer::evaluate(std::uint64_t model, const SkeletonData& skeleton
     if (!std::isfinite(dt) || dt < 0) throw std::invalid_argument("Invalid animation timestep");
     std::lock_guard lock(mutex_);
     if (model_ != model) initialize(model, skeleton, embedded, path);
-    if (pending_.valid() && pending_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+    if (pending_ && pending_->ready()) {
         try {
             if (skeleton.bone_count <= 0 && !requested_sources_.empty()) throw std::invalid_argument("ACTOR_HAS_NO_SKIN");
             ensure_not_removing(requested_sources_);
-            const auto sources = pending_.get();
+            const auto sources = pending_->get();
             auto next = embedded_;
             for (std::size_t i = 0; i < sources.size(); ++i) {
                 auto added = bind(sources[i], requested_sources_[i], false);

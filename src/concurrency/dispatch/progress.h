@@ -5,7 +5,7 @@
 #include <cstdint>
 #include <mutex>
 
-namespace Corona::Kernel {
+namespace Corona::Dispatch {
 
 // Value snapshots are safe to pass across threads. The owning channel guards
 // each transition with the same lock as the associated queue or snapshot.
@@ -51,4 +51,4 @@ class ProgressSignal {
     std::condition_variable changed_;
 };
 
-}  // namespace Corona::Kernel
+}  // namespace Corona::Dispatch

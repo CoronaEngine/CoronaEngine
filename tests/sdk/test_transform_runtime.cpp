@@ -151,7 +151,7 @@ int main(int argc, char** argv) {
     CHECK(actor.set_mechanics(body) == Status::Ok);
     CHECK(actor.set_visible(false) == Status::Ok);
     {
-        Corona::Kernel::ReadScope read;
+        Corona::Kernel::State::ReadScope read;
         (void)actor.name();  // A metadata-only read starts the same cut.
         CHECK(actor.transform().position.x == 42.0f);
         CHECK(read.valid());
@@ -210,7 +210,7 @@ int main(int argc, char** argv) {
         CHECK(static_cast<bool>(request));
         auto requests = Corona::OpticsScreenshotCommandChannel::instance().commands().drain();
         CHECK(requests.size() == 1 && requests.front().required_transform_sequence == required);
-        for (auto& item : requests) item.completion_promise->set_value(false);
+        for (auto& item : requests) item.reply->complete(false);
         if (request) CHECK(scene.screenshot_state(request.value()).done);
     }
     CHECK(engine.destroy_scene(scene) == Status::Ok);
