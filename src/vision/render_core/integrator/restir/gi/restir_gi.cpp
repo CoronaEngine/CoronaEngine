@@ -1677,6 +1677,11 @@ void ReSTIRGI::compile_initial_samples(const AreaLightPoint &area_point) noexcep
         if (!inline_only) shader.prewarm_compute();
         return shader;
     };
+    // Only the offline package builder needs both implementations.
+    if (!material_source.empty() && std::getenv("CORONA_BAKE_PT_VARIANTS")) {
+        (void)compile_fill(false, true);
+        if (reuse_camera_hit) (void)compile_fill(true, true);
+    }
     restir_gi_initial_samples_ = compile_fill(false);
     restir_gi_camera_samples_.reset();
     if (reuse_camera_hit) restir_gi_camera_samples_.emplace(compile_fill(true));
