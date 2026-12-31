@@ -687,6 +687,7 @@ struct OpticsSystem::VisionPipelineRuntime {
     uint64_t scene_gpu_transform_version{0};
     bool engine_geometry_ready{false};
     bool engine_geometry_available{false};
+    bool waiting_for_initial_imports{false};
     bool participating_media{false};
     std::shared_ptr<const nlohmann::json> authored_media;
     std::size_t applied_signature{0};
@@ -878,6 +879,7 @@ struct OpticsSystem::VisionPipelineRuntime {
         scene_gpu_transform_version = 0;
         engine_geometry_ready = false;
         engine_geometry_available = false;
+        waiting_for_initial_imports = false;
         geometry_debounce.reset();
         engine_lighting.reset();
         next_geometry_retry = {};
@@ -1790,7 +1792,9 @@ void OpticsSystem::shutdown() {
 
 std::size_t OpticsSystem::compute_vision_scene_signature(const SceneDevice* locked_scene,
                                                         const VisionPipelineRuntime* runtime,
-                                                        bool use_bound_materials) const {
+                                                        bool use_bound_materials,
+                                                        bool* imports_pending) const {
+    if (imports_pending) *imports_pending = false;
     // Lightweight per-frame change detector. Traverses the same hierarchy as
     // build_vision_geometry (enabled scene �� actor �� profile �� optics �� geometry)
     // and folds the topology/transform/material-relevant fields into one hash.
@@ -1865,6 +1869,9 @@ std::size_t OpticsSystem::compute_vision_scene_signature(const SceneDevice* lock
                     mix(static_cast<std::size_t>(model->model_id));
                     // Refresh residency when Vision visits the model, once per scene traversal.
                     if (model->model_id) Resource::ResourceManager::get_instance().touch(model->model_id);
+                }
+                if (imports_pending && geom->gpu_build_state == GeometryDevice::GpuBuildState::PendingImport) {
+                    *imports_pending = true;
                 }
                 mix(static_cast<std::size_t>(geom->gpu_build_state));
                 mix(geom->mesh_handles.size());
@@ -2060,7 +2067,9 @@ void OpticsSystem::sync_vision_dynamic_scene(VisionPipelineRuntime& runtime) {
 
 void OpticsSystem::sync_vision_scene_topology(VisionPipelineRuntime& runtime) {
     if (!vision_initialized_) return;
-    const std::size_t sig = compute_vision_scene_signature(nullptr, &runtime);
+    bool imports_pending = false;
+    const std::size_t sig = compute_vision_scene_signature(nullptr, &runtime, false,
+        runtime.waiting_for_initial_imports ? &imports_pending : nullptr);
     const bool revision_changed = sig != runtime.pending_signature;
     if (revision_changed) {
         // Substitute the published overrides only on a dirty frame. A simultaneous
@@ -2097,13 +2106,20 @@ void OpticsSystem::sync_vision_scene_topology(VisionPipelineRuntime& runtime) {
         return;
     }
     const auto now = std::chrono::steady_clock::now();
-    if (now < runtime.next_geometry_retry || !runtime.geometry_debounce.poll(revision_changed, now)) return;
+    // A batch can expose the camera before its CPU imports finish. Raster uploads
+    // keep changing the signature even when Vision can already use every mesh.
+    // Trigger one early attempt, retaining the complete-snapshot check below.
+    const bool first_imports_ready = runtime.waiting_for_initial_imports && !imports_pending;
+    if (!first_imports_ready &&
+        (now < runtime.next_geometry_retry || !runtime.geometry_debounce.poll(revision_changed, now))) return;
+    if (first_imports_ready) runtime.waiting_for_initial_imports = false;
     runtime.geometry_debounce.reset();
     // Staging drops hidden actors. Snapshot the membership it will actually
     // publish, even if the previous runtime retained hidden slots.
     const auto build_signature = compute_vision_scene_signature();
     const auto result = rebuild_vision_scene(runtime);
     if (result.complete()) {
+        runtime.waiting_for_initial_imports = false;
         runtime.applied_signature = build_signature;
         runtime.pending_signature = build_signature;
         runtime.rebuild_retries = 0;
@@ -2810,6 +2826,11 @@ bool OpticsSystem::initialize_engine_built_vision_runtime(VisionPipelineRuntime&
         }
         const auto build_signature = compute_vision_scene_signature();
         auto build_result = Vision::build_vision_geometry(scene, key.authored_media.get());
+        if (std::getenv("CORONA_DISPLAY_FIRST_FRAME")) {
+            CFW_LOG_INFO("Vision initial geometry counts candidates={} instances={} missing={} invalid={} complete={}",
+                         build_result.candidate_count, build_result.instance_count, build_result.skipped_no_data,
+                         build_result.invalid_data, build_result.complete());
+        }
         auto standard_materials = Vision::prepare_standard_materials(scene);
         sync_logical_instances_from_pipeline_scene(*scene_resource, scene);
 
@@ -2827,6 +2848,7 @@ bool OpticsSystem::initialize_engine_built_vision_runtime(VisionPipelineRuntime&
         runtime.pipeline->activate_global_context();
         const auto current_signature = compute_vision_scene_signature();
         runtime.engine_geometry_available = build_result.complete();
+        runtime.waiting_for_initial_imports = build_result.skipped_no_data > 0 && !build_result.invalid_data;
         runtime.engine_geometry_ready = build_result.complete() && current_signature == build_signature;
         runtime.engine_lighting = Vision::make_vision_lighting_state(env);
         runtime.applied_signature = build_result.complete() ? build_signature : 0;

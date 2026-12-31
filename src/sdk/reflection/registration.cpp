@@ -156,6 +156,7 @@ void register_scene_objects(Reflection::Registration& batch) {
         .reflect<&SceneEntry::poll_triggers>().meta("editor", false).param("observer")
         .reflect<&SceneEntry::create_actor>().param("name", "").param("guid", "")
             .param("desc", make_desc<ActorDesc>())
+        .reflect<&SceneEntry::create_actors>().param("descriptions")
         .reflect<&SceneEntry::actor_by_id>().param("id")
         .reflect<&SceneEntry::actor_by_guid>().param("guid")
         .reflect<&SceneEntry::create_camera>().param("desc", make_desc<CameraDesc>())
