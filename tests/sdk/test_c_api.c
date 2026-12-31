@@ -351,7 +351,7 @@ int main(int argc, char** argv) {
     g_self_path = argv[0];
     test_defaults();
 
-    CHECK(ABI_VERSION == 6u && !get_engine_api(5u) && !get_engine_api(ABI_VERSION + 1));
+    CHECK(ABI_VERSION == 7u && !get_engine_api(ABI_VERSION - 1) && !get_engine_api(ABI_VERSION + 1));
     const engine_api* engine_table = get_engine_api(ABI_VERSION);
     CHECK(engine_table && engine_table->header.size == sizeof(engine_api));
     const reflection_api* api = engine_table->reflection;
@@ -394,7 +394,6 @@ int main(int argc, char** argv) {
     CHECK(engine_initialize(&desc) == ABI_OK);
     test_scene_reflection(api);
     CHECK(engine_tick(0.0) == ABI_OK);
-    CHECK(engine_flush() == ABI_OK);
 
     {
         scene_desc sd;
@@ -1569,7 +1568,6 @@ int main(int argc, char** argv) {
         CHECK(trigger_events_count(live_events, &shutdown_events) == ABI_NOT_FOUND);
         CHECK(trigger_events_release(live_events) == ABI_NOT_FOUND);
     }
-    CHECK(engine_flush() == ABI_SHUTTING_DOWN);
     CHECK(engine_initialize(&desc) == ABI_UNSUPPORTED);
 
     if (failures != 0) {

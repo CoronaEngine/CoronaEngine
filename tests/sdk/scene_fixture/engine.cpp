@@ -19,6 +19,5 @@ abi_status engine_shutdown() {
 }
 uint8_t engine_initialized() { return service()->initialized(); }
 abi_status engine_tick(double dt) { return service()->tick(dt); }
-abi_status engine_flush() { return service()->flush(); }
 void engine_request_exit() { service()->request_exit(); }
 uint8_t engine_should_exit() { return service()->should_exit(); }

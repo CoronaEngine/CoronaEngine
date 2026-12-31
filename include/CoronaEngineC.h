@@ -3,7 +3,7 @@
 #ifndef CORONA_ENGINE_C_H
 #define CORONA_ENGINE_C_H
 
-/* CoronaEngine C ABI v6. Rebuild clients and plugins together. */
+/* CoronaEngine C ABI v7. Rebuild clients and plugins together. */
 #include <stddef.h>
 #include <stdint.h>
 
@@ -38,7 +38,7 @@ extern "C" {
 #endif
 
 /* base_types */
-#define ABI_VERSION 6u
+#define ABI_VERSION 7u
 #define STRUCT_VERSION 1u
 
 typedef uint32_t abi_status;
@@ -221,7 +221,6 @@ typedef struct engine_api {
     abi_status (ABI_CALL* shutdown)(void);
     uint8_t (ABI_CALL* initialized)(void);
     abi_status (ABI_CALL* tick)(double delta_seconds);
-    abi_status (ABI_CALL* flush)(void);
     void (ABI_CALL* request_exit)(void);
     uint8_t (ABI_CALL* should_exit)(void);
 } engine_api;

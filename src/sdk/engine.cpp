@@ -90,7 +90,7 @@ struct Engine::Impl {
     /// Guards `scenes`; a Scene's own state is guarded by Scene::Impl::mutex.
     mutable std::mutex scenes_mutex;
     std::vector<std::shared_ptr<Scene::Impl>> scenes;
-    /// Serializes the host entries that drive the runtime (`tick` / `flush` / `initialize` /
+    /// Serializes the host entries that drive the runtime (`tick` / `initialize` /
     /// `shutdown`). It is not held by the SDK's Scene/Actor/Camera calls, so a scene write never
     /// waits behind a frame.
     mutable std::mutex host_mutex;
@@ -162,7 +162,7 @@ Status Engine::initialize(const EngineDesc& desc) {
 
 void Engine::shutdown() {
     if (impl_ == nullptr) return;
-    // Serializes against a concurrent tick/flush; the contexts below are not safe to tear down
+    // Serializes against a concurrent tick; the contexts below are not safe to tear down
     // under a frame in progress. `ui_mutex` keeps a pump that is already running out of the
     // teardown window.
     std::lock_guard<std::mutex> host_lock(impl_->host_mutex);
@@ -217,7 +217,7 @@ void Engine::tick(double delta_seconds) {
 void Engine::poll_host() {
     if (impl_ == nullptr) return;
     // Retain lifetime protection, but never queue the event loop behind a
-    // synchronous SDK flush. A missed poll is retried on the next iteration.
+    // paced tick. A missed poll is retried on the next iteration.
     std::unique_lock lock(impl_->host_mutex, std::try_to_lock);
     if (!lock || !impl_->runtime) return;
     impl_->runtime->step();
@@ -233,15 +233,6 @@ bool Engine::pump_ui() {
     if (impl_->runtime == nullptr) return false;
     return impl_->runtime->pump_ui();
 }
-
-Status Engine::flush() {
-    if (impl_ == nullptr) return Status::ShuttingDown;
-    std::lock_guard<std::mutex> host_lock(impl_->host_mutex);
-    if (impl_->runtime == nullptr) return Status::ShuttingDown;
-
-    return Corona::wait_for_scene_writes() ? Status::Ok : Status::Internal;
-}
-
 
 void Engine::request_exit() {
     if (impl_ == nullptr || impl_->runtime == nullptr) return;

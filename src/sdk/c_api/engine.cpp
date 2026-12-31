@@ -126,13 +126,6 @@ abi_status engine_tick(double delta_seconds) {
     });
 }
 
-abi_status engine_flush(void) {
-    return CApi::guarded([]() -> abi_status {
-        const Status status = Engine::instance().flush();
-        return CApi::fail_status(status, "flush");
-    });
-}
-
 void engine_request_exit(void) {
     try {
         Engine::instance().request_exit();
@@ -153,6 +146,6 @@ uint8_t engine_should_exit(void) {
 
 const engine_api* ABI_CALL get_engine_api(uint32_t version) {
     static const engine_api table{
-        {sizeof(engine_api), ABI_VERSION}, Corona::Reflection::api(ABI_VERSION), status_string, engine_last_error, engine_desc_default, engine_initialize, engine_shutdown, engine_initialized, engine_tick, engine_flush, engine_request_exit, engine_should_exit};
+        {sizeof(engine_api), ABI_VERSION}, Corona::Reflection::api(ABI_VERSION), status_string, engine_last_error, engine_desc_default, engine_initialize, engine_shutdown, engine_initialized, engine_tick, engine_request_exit, engine_should_exit};
     return version == ABI_VERSION ? &table : nullptr;
 }

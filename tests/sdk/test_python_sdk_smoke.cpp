@@ -14,11 +14,9 @@
 
 #include <Python.h>
 
-#include <chrono>
 #include <cstdio>
 #include <cstring>
 #include <string>
-#include <thread>
 
 // Defined by the nanobind module (`corona_engine_module.cpp`).
 extern "C" PyObject* PyInit_CoronaEngine();
@@ -116,18 +114,9 @@ int main() {
     // 4. The namespaces the dynamic binding generates, exercised directly (no sdk/ package).
     const char* smoke = R"PY(
 import CoronaEngine as ce
-import time
-
-def wait_for_transform(read, expected):
-    # A tick can consume a pending transform before its published snapshot is visible.
-    deadline = time.monotonic() + 1.0
-    while (current := read()) != expected:
-        if time.monotonic() >= deadline:
-            raise AssertionError((current, expected))
-        time.sleep(0.002)
-
 import inspect
-assert not {"scene.create", "actor.create", "camera.create", "model.import", "engine.info"}.intersection(ce.__reflection__["functions"])
+assert not hasattr(ce.engine, "flush")
+assert not {"engine.flush", "scene.create", "actor.create", "camera.create", "model.import", "engine.info"}.intersection(ce.__reflection__["functions"])
 assert inspect.signature(ce.engine.create_scene).parameters["name"].default == ""
 assert isinstance(inspect.signature(ce.Scene.create_camera).parameters["desc"].default, ce.CameraDesc)
 assert inspect.signature(ce.engine.create_scene).return_annotation is ce.Scene
@@ -343,7 +332,6 @@ assert desc.appearance.base_color.texture.uv == tex.uv
 assert desc.appearance.base_color.texture.resource_id == (1 << 63) + 17
 desc.appearance = None
 child = second.create_actor(desc=desc)
-ce.engine.flush()
 assert not child.visible, (desc.visible, child.visible, child.name)
 try:
     child.set_matrix([0.] * 16)
@@ -412,8 +400,6 @@ try:
     mcp.camera_set_view(test_scene, cam, width=640, height=480)
     mcp.camera_set_projection(test_scene, cam, near_plane=0.5, mirrored=True)
     mcp.camera_set_active(test_scene, cam)
-    ce.engine.flush()
-    wait_for_transform(lambda: mcp.actor_info(test_scene, obj)["transform"]["position"], [4, 5, 6])
     row = mcp.actor_info(test_scene, obj)
     assert row["transform"]["scale"] == [2, 3, 4] and row["transform"]["position"] == [4, 5, 6], row
     assert not row["visible"]
@@ -479,8 +465,7 @@ namespace = {}
 exec(module["source"], namespace)
 context = blueprint_runtime.BlueprintContext(loaded)
 namespace["HANDLERS"]["start"][0](context)
-ce.engine.flush()
-wait_for_transform(lambda: (context.actor("typed").transform.scale.y, context.actor("typed").position.x), (3, 8))
+assert (context.actor("typed").transform.scale.y, context.actor("typed").position.x) == (3, 8)
 assert loaded.active_camera.id == built["cameras"][0]["camera"]
 assert context.actor("absent") is None
 loaded.destroy()

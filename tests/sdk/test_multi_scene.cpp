@@ -94,9 +94,6 @@ int main() {
     CHECK(a.set_environment(env_a) == Status::Ok);
     CHECK(b.set_environment(env_b) == Status::Ok);
 
-    for (int frame = 0; frame < 3; ++frame) engine.tick(1.0 / 60.0);
-    CHECK(engine.flush() == Status::Ok);
-
     // Counts are per scene.
     CHECK(a.actor_count() == 1);
     CHECK(b.actor_count() == 1);
@@ -119,7 +116,7 @@ int main() {
     CHECK(near(a.environment().sun_intensity, 1.0f));
     CHECK(near(b.environment().sun_intensity, 2.0f));
 
-    // Switching the active camera is per scene and lands on the next tick.
+    // Switching the active camera is visible immediately within its scene.
     CameraDesc camera_a2_desc{};
     corona_camera_desc_default(&camera_a2_desc);
     camera_a2_desc.pose.fov = 20.0f;
@@ -127,8 +124,6 @@ int main() {
     if (!camera_a2_result) return 1;
     Camera camera_a2 = std::move(camera_a2_result).value();
     CHECK(a.set_active_camera(camera_a2) == Status::Ok);
-    engine.tick(1.0 / 60.0);
-    CHECK(engine.flush() == Status::Ok);
     CHECK(near(a.active_camera().pose().fov, 20.0f));
     CHECK(near(b.active_camera().pose().fov, 30.0f));
 
@@ -138,8 +133,6 @@ int main() {
 
     // Destroying A leaves B untouched.
     CHECK(engine.destroy_scene(a) == Status::Ok);
-    engine.tick(1.0 / 60.0);
-    CHECK(engine.flush() == Status::Ok);
     CHECK(!static_cast<bool>(a));
     CHECK(!actor_a);
     CHECK(static_cast<bool>(b));

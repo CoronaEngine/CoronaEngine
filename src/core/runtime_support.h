@@ -8,7 +8,7 @@
 
 namespace Corona {
 
-/// 单调递增的 tick 边界计数；SDK 的 tick()/flush() 用它判断"引擎又推进了一帧"。
+/// 单调递增的 tick 边界计数；SDK 的 tick() 用它判断"引擎又推进了一帧"。
 std::uint64_t tick_boundary_count() noexcept;
 
 /// 记录一次 tick 边界（两个运行时都在边界钩子里调用）。
@@ -27,7 +27,6 @@ struct TickTarget {
 
 [[nodiscard]] TickTarget capture_tick_target();
 void wait_for_tick(TickTarget target, std::chrono::steady_clock::time_point deadline);
-[[nodiscard]] bool wait_for_scene_writes();
 
 /// 系统集合的依赖校验（Optics 需要 Geometry，Geometry 和 Acoustics 需要 Mechanics）。
 bool engine_systems_valid(std::uint32_t systems) noexcept;

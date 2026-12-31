@@ -10,7 +10,6 @@
 #include <atomic>
 #include <chrono>
 #include <cstdio>
-#include <future>
 #include <string_view>
 #include <thread>
 
@@ -118,23 +117,22 @@ int main(int argc, char** argv) {
     CHECK(actor.transform().position.x == 1.0f);
     CHECK(actor.matrix()[3][0] == 1.0f && actor.matrix()[2][2] == 4.0f);
     hold_owner = false;
-    CHECK(engine.flush() == Status::Ok);
-    CHECK(hub.transform_row(handle.load()).has_value());
     CHECK(committed(1.0f));
     CHECK(!scene.simulation_enabled());
     hold_owner = true;
     CHECK(wait_until([] { return owner_held.load(); }));
     if (mode == "mechanics") {
-        // A scene-only flush must wait even when there is no transform receipt.
-        CHECK(scene.set_enabled(true) == Status::Ok);
+        // SDK state is readable while the scene command is still queued.
+        CHECK(scene.set_enabled(false) == Status::Ok);
         auto& queue = Corona::SceneCommandChannel::instance().commands();
         const auto submitted = queue.stats().pushed;
-        CHECK(queue.stats().applied < submitted);
-        CHECK(engine.flush() == Status::Internal);
-        CHECK(queue.stats().applied < submitted);
+        CHECK(!scene.enabled() && queue.stats().applied < submitted);
         hold_owner = false;
-        CHECK(engine.flush() == Status::Ok);
-        CHECK(queue.stats().applied >= submitted);
+        auto& progress = Corona::Ecs::StructuralCommandChannel::instance().progress_signal();
+        CHECK(progress.wait_until(std::chrono::steady_clock::now() + std::chrono::seconds(3),
+                                  [&] { return queue.stats().applied >= submitted; }));
+        CHECK(scene.set_enabled(true) == Status::Ok);
+        CHECK(scene.enabled());
         CHECK(wait_until([] { return !owner_held.load(); }));
         hold_owner = true;
         CHECK(wait_until([] { return owner_held.load(); }));
@@ -174,20 +172,11 @@ int main(int argc, char** argv) {
     CHECK(actor.set_transform(edit) == Status::Ok);
     const auto target = hub.transform_progress().submitted();
     CHECK(hub.transform_progress().published() < target);
-    if (mode == "mechanics") {
-        auto& channel = Corona::Ecs::StructuralCommandChannel::instance();
-        const auto budget = channel.no_progress_budget();
-        channel.set_no_progress_budget(std::chrono::milliseconds(20));
-        CHECK(engine.flush() == Status::Internal);
-        channel.set_no_progress_budget(budget);
-        CHECK(hub.transform_progress().published() < target);
-        CHECK(actor.transform().position.x == 42.0f);
-    }
-    auto flush = std::async(std::launch::async, [&] { return engine.flush(); });
-    CHECK(flush.wait_for(std::chrono::milliseconds(20)) == std::future_status::timeout);
+    CHECK(actor.transform().position.x == 42.0f);
     hold_owner = false;
-    CHECK(flush.get() == Status::Ok);
-    CHECK(hub.transform_progress().published() >= target);
+    auto& progress = Corona::Ecs::StructuralCommandChannel::instance().progress_signal();
+    CHECK(progress.wait_until(std::chrono::steady_clock::now() + std::chrono::seconds(3),
+                              [&] { return hub.transform_progress().published() >= target; }));
     const auto row = hub.transform_row(handle.load());
     CHECK(row && row->position.x == 42.0f);
     CHECK(row && row->euler_rotation.y == 0.75f && row->scale.z == 2.0f);
@@ -203,10 +192,9 @@ int main(int argc, char** argv) {
         for (int r = 0; r < 4; ++r) CHECK(actual[c][r] == matrix[c][r]);
     CHECK(actor.transform().scale.z == 1.0f);
     CHECK(actor.transform().rotation.yaw == 0.0f);
-    CHECK(engine.flush() == Status::Ok);
+    CHECK(committed(73.0f));
     const auto affine = hub.transform_row(handle.load());
     CHECK(affine && affine->position.x == 73.0f && affine->affine_basis[0][1] == 0.375f);
-    CHECK(committed(73.0f));
 
     // No Optics consumer in this configuration. Inspect the real SDK request.
     if (mode == "mechanics") {
@@ -226,7 +214,6 @@ int main(int argc, char** argv) {
         if (request) CHECK(scene.screenshot_state(request.value()).done);
     }
     CHECK(engine.destroy_scene(scene) == Status::Ok);
-    CHECK(engine.flush() == Status::Ok);
     CHECK(!actor && actor.set_transform(edit) == Status::StaleHandle);
     CHECK(wait_until([&] { return !hub.transform_view(handle.load()); }));
     engine.shutdown();

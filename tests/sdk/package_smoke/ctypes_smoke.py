@@ -6,7 +6,7 @@ from pathlib import Path
 import sys
 
 U32, U64, Size, Ptr = c.c_uint32, c.c_uint64, c.c_size_t, c.c_void_p
-ABI_VERSION = 6
+ABI_VERSION = 7
 Header = U32 * 2
 Id = U64 * 2
 
@@ -63,6 +63,7 @@ class Reflection(c.Structure):
         ("release_snapshot", c.CFUNCTYPE(None, View)),
         ("release_result", c.CFUNCTYPE(None, ResultPtr)),
         ("retain", c.CFUNCTYPE(U32, U64, c.POINTER(U64))), ("release", c.CFUNCTYPE(U32, U64)),
+        ("read_consistent", Ptr),
     ]
 
 
@@ -77,8 +78,8 @@ class Engine(c.Structure):
         ("defaults", c.CFUNCTYPE(None, c.POINTER(EngineDesc), Size)),
         ("initialize", c.CFUNCTYPE(U32, c.POINTER(EngineDesc))),
         ("shutdown", c.CFUNCTYPE(U32)), ("initialized", Ptr),
-        ("tick", c.CFUNCTYPE(U32, c.c_double)), ("flush", Ptr),
-        ("request_exit", c.CFUNCTYPE(None)), ("should_exit", Ptr),
+        ("tick", c.CFUNCTYPE(U32, c.c_double)),
+        ("request_exit", c.CFUNCTYPE(None)), ("should_exit", c.CFUNCTYPE(c.c_uint8)),
     ]
 
 
@@ -135,6 +136,8 @@ def exercise(lib):
         call(b"Actor.destroy", actor)
         call(b"Scene.destroy", scene)
         engine.request_exit()
+        if not engine.should_exit():
+            raise RuntimeError("exit request was not observed")
     finally:
         for handle in reversed(handles):
             api.release(handle)

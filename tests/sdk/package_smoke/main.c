@@ -18,7 +18,7 @@ static const reflection_function* find(const reflection_snapshot* view, const ch
 
 int main(void) {
     const engine_api* engine = get_engine_api(ABI_VERSION);
-    CHECK(!get_engine_api(4) && engine && engine->header.version == ABI_VERSION);
+    CHECK(!get_engine_api(ABI_VERSION - 1) && engine && engine->header.version == ABI_VERSION);
     CHECK(engine->header.size >= sizeof(*engine));
     const reflection_api* api = engine->reflection;
     CHECK(api && api->header.size >= sizeof(*api) && api->header.version == ABI_VERSION);
@@ -28,6 +28,7 @@ int main(void) {
     CHECK(engine->initialize(&desc) == ABI_OK && engine->initialized());
     const reflection_snapshot* view = NULL;
     CHECK(api->acquire_snapshot(&view) == ABI_OK);
+    CHECK(!find(view, "engine.flush"));
     const reflection_function* create = find(view, "engine.create_scene");
     const reflection_function* destroy = find(view, "Scene.destroy");
     const reflection_function* add = find(view, "Scene.create_actor");

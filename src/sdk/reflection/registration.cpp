@@ -181,7 +181,6 @@ bool install(Reflection::Registry& registry) {
     }};
     register_scene_objects(batch);
     batch.function("engine.exit", &request_exit);
-    batch.function("engine.flush", &flush);
     batch.function("texture.import", &import_texture).param("path");
     batch.function("scene.subscribe_changes", &subscribe_changes).param("scene");
     batch.function("scene.take_changes", &take_changes).param("subscription");
