@@ -25,6 +25,7 @@ reblur_cpu::ReblurSettings method_settings(const Settings &settings) {
     reblur_cpu::ReblurSettings result{};
     result.maxAccumulatedFrameNum = static_cast<uint>(std::clamp(settings.max_history, 0.f, 63.f));
     result.maxFastAccumulatedFrameNum = static_cast<uint>(std::clamp(settings.fast_history, 0.f, 63.f));
+    result.responsiveAccumulationRoughnessThreshold = settings.responsive_roughness;
     result.maxStabilizedFrameNum = settings.stabilization <= 0.f ? 0u :
         static_cast<uint>(std::clamp(std::round(settings.stabilization / std::max(1.f - settings.stabilization, 1e-6f)), 0.f, 63.f));
     result.historyFixFrameNum = static_cast<uint>(std::clamp(settings.history_fix_frames, 0.f, 3.f));
@@ -55,13 +56,20 @@ struct Storage {
     reblur_cpu::Format format{};
     [[nodiscard]] edsl::ImageDesc descriptor() const { return {texture, size}; }
 };
+struct PackedGeometry {
+    Storage motion, normal, view_z, disocclusion;
+};
 struct Resources {
     reblur_cpu::Instance *instance{};
     uint2 size{};
-    std::array<uint, 3> frames{UINT32_MAX, UINT32_MAX, UINT32_MAX};
+    uint layer_count{};
+    std::array<uint, 4> frames{UINT32_MAX, UINT32_MAX, UINT32_MAX, UINT32_MAX};
     float plane1_pack_range{};
     std::vector<Storage> permanent, transient;
-    Storage motion, normal, view_z, disocclusion, input_d, input_s, output_d, output_s;
+    PackedGeometry geometry, secondary;
+    float primary_pack_range{};
+    bool paired_direct{};
+    Storage input_d, input_s, output_d, output_s;
     bool shared_io{};
     std::array<Storage, 2> deferred_d, deferred_s;
     Storage ta_probe, ts_probe, hf_probe, hrd_probe, prepass_probe;
@@ -85,7 +93,20 @@ struct ReblurDispatcher::Impl {
                std::getenv("REBLUR_EDSL_XVIRTUAL_PROBE") || std::getenv("REBLUR_EDSL_EDGE_PROBE");
     }
     const bool diagnostic = diagnostic_mode();
-    edsl::PassShader pack, unpack, classify, reconstruct3, reconstruct5, prepass, temporal, history_fix, blur, post, post_no_ts, stabilization;
+    edsl::PassShader pack, unpack, classify, reconstruct3, reconstruct5, stabilization;
+    // Native Pack encodes material 0 in every normal, including invalid pixels.
+    // External packed replay may carry arbitrary material IDs.
+    struct MaterialPasses {
+        edsl::PassShader prepass, temporal, history_fix, blur, post, post_no_ts;
+        void compile(Device &device, bool uniform_material) {
+            prepass = edsl::compile_prepass(device, uniform_material);
+            temporal = edsl::compile_temporal(device, uniform_material);
+            history_fix = edsl::compile_history_fix(device, uniform_material);
+            blur = edsl::compile_blur(device, false, true, uniform_material);
+            post = edsl::compile_blur(device, true, true, uniform_material);
+            post_no_ts = edsl::compile_blur(device, true, false, uniform_material);
+        }
+    } native_passes, replay_passes;
     edsl::ComposingUnpackShader unpack_compose;
     edsl::RestirUnpackShader unpack_restir;
     edsl::BatchedUnpackShader unpack_batch;
@@ -151,9 +172,7 @@ struct ReblurDispatcher::Impl {
         }
         classify = edsl::compile_classify(device);
         reconstruct3 = edsl::compile_reconstruction(device, false); reconstruct5 = edsl::compile_reconstruction(device, true);
-        prepass = edsl::compile_prepass(device); temporal = edsl::compile_temporal(device);
-        history_fix = edsl::compile_history_fix(device); blur = edsl::compile_blur(device, false);
-        post = edsl::compile_blur(device, true); post_no_ts = edsl::compile_blur(device, true, false);
+        native_passes.compile(device, true);
         stabilization = edsl::compile_stabilization(device, has_base_color_metalness);
     }
     Storage allocate(uint2 size, reblur_cpu::Format format) {
@@ -197,12 +216,22 @@ struct ReblurDispatcher::Impl {
                  << ',' << prepass_probe_pixel.y << "],\"probeCoordinateSlot\":23,\"probeMarkerSlot\":22";
         meta << "}\n";
     }
-    std::shared_ptr<Resources> allocate_resources(uint2 size, bool independent = false, bool shared_io = false) {
+    PackedGeometry allocate_geometry(uint2 size) {
+        return {allocate(size, reblur_cpu::Format::RGBA16_SFLOAT),
+                allocate(size, reblur_cpu::Format::R10_G10_B10_A2_UNORM),
+                allocate(size, reblur_cpu::Format::R32_SFLOAT),
+                allocate(size, reblur_cpu::Format::R8_UNORM)};
+    }
+    std::shared_ptr<Resources> allocate_resources(uint2 size, uint layer_count, bool shared_io = false) {
         auto r = std::make_shared<Resources>(); r->size = size;
         r->zeros.resize(size_t(size.x)*size.y*8u);
-        const reblur_cpu::DenoiserDesc denoisers[]{{0u, reblur_cpu::Denoiser::REBLUR_DIFFUSE_SPECULAR},
-            {1u, reblur_cpu::Denoiser::REBLUR_DIFFUSE_SPECULAR}, {2u, reblur_cpu::Denoiser::REBLUR_DIFFUSE_SPECULAR}};
-        reblur_cpu::InstanceCreationDesc creation{}; creation.denoisers = denoisers; creation.denoisersNum = independent ? 1u : 3u;
+        r->layer_count = layer_count;
+        std::array<reblur_cpu::DenoiserDesc, 4> denoisers{};
+        for (uint i = 0; i < layer_count; ++i)
+            denoisers[i] = {i, reblur_cpu::Denoiser::REBLUR_DIFFUSE_SPECULAR};
+        reblur_cpu::InstanceCreationDesc creation{};
+        creation.denoisers = denoisers.data();
+        creation.denoisersNum = layer_count;
         check_edsl(reblur_cpu::CreateInstance(creation, r->instance), "CreateInstance");
         const auto &desc = reblur_cpu::GetInstanceDesc(*r->instance);
         auto pool = [&](const reblur_cpu::TextureDesc *textures, uint count, std::vector<Storage> &result) {
@@ -213,8 +242,7 @@ struct ReblurDispatcher::Impl {
         };
         pool(desc.permanentPool, desc.permanentPoolSize, r->permanent);
         pool(desc.transientPool, desc.transientPoolSize, r->transient);
-        r->motion = allocate(size, reblur_cpu::Format::RGBA16_SFLOAT); r->normal = allocate(size, reblur_cpu::Format::R10_G10_B10_A2_UNORM);
-        r->view_z = allocate(size, reblur_cpu::Format::R32_SFLOAT); r->disocclusion = allocate(size, reblur_cpu::Format::R8_UNORM);
+        r->geometry = allocate_geometry(size);
         r->input_d = allocate(size, reblur_cpu::Format::RGBA16_SFLOAT); r->input_s = allocate(size, reblur_cpu::Format::RGBA16_SFLOAT);
         r->shared_io = shared_io;
         if (!shared_io) {
@@ -243,24 +271,25 @@ struct ReblurDispatcher::Impl {
         }
         return r;
     }
-    Resources &prepare(uint2 size, bool shared_io) {
-        if (!resources || resources->size.x != size.x || resources->size.y != size.y || resources->shared_io != shared_io)
-            resources = allocate_resources(size, false, shared_io);
+    Resources &prepare(uint2 size, bool shared_io, uint layer_count) {
+        if (!resources || resources->size.x != size.x || resources->size.y != size.y || resources->shared_io != shared_io ||
+            resources->layer_count != layer_count)
+            resources = allocate_resources(size, layer_count, shared_io);
         return *resources;
     }
     std::shared_ptr<Resources> prepare_replay(uint2 size, uint layer) {
         require_edsl(layer < replay_resources.size() && size.x && size.y &&
             size.x <= UINT16_MAX && size.y <= UINT16_MAX, "invalid replay plane/resolution");
         auto &r = replay_resources[layer];
-        if (!r || r->size.x != size.x || r->size.y != size.y) r = allocate_resources(size, true);
+        if (!r || r->size.x != size.x || r->size.y != size.y) r = allocate_resources(size, 1u);
         return r;
     }
     static Storage &resolve(Resources &r, const reblur_cpu::ResourceDesc &resource, uint deferred_layer = 2u) {
         switch (resource.type) {
-            case reblur_cpu::ResourceType::IN_MV: return r.motion;
-            case reblur_cpu::ResourceType::IN_NORMAL_ROUGHNESS: return r.normal;
-            case reblur_cpu::ResourceType::IN_VIEWZ: return r.view_z;
-            case reblur_cpu::ResourceType::IN_DISOCCLUSION_THRESHOLD_MIX: return r.disocclusion;
+            case reblur_cpu::ResourceType::IN_MV: return r.geometry.motion;
+            case reblur_cpu::ResourceType::IN_NORMAL_ROUGHNESS: return r.geometry.normal;
+            case reblur_cpu::ResourceType::IN_VIEWZ: return r.geometry.view_z;
+            case reblur_cpu::ResourceType::IN_DISOCCLUSION_THRESHOLD_MIX: return r.geometry.disocclusion;
             case reblur_cpu::ResourceType::IN_DIFF_RADIANCE_HITDIST: return r.input_d;
             case reblur_cpu::ResourceType::IN_SPEC_RADIANCE_HITDIST: return r.input_s;
             case reblur_cpu::ResourceType::OUT_DIFF_RADIANCE_HITDIST: return r.shared_io ? r.input_d : deferred_layer < 2u ? r.deferred_d[deferred_layer] : r.output_d;
@@ -270,21 +299,21 @@ struct ReblurDispatcher::Impl {
             default: throw std::runtime_error("ReBLUR: unexpected optional resource");
         }
     }
-    edsl::PassShader &shader(std::string_view file) {
+    edsl::PassShader &shader(std::string_view file, MaterialPasses &passes) {
         if (file.find("ClassifyTiles") != file.npos) return classify;
         if (file.find("HitDistReconstruction") != file.npos) return file.find("5x5") != file.npos ? reconstruct5 : reconstruct3;
-        if (file.find("PrePass") != file.npos) return prepass;
-        if (file.find("TemporalAccumulation") != file.npos) return temporal;
-        if (file.find("HistoryFix") != file.npos) return history_fix;
-        if (file.find("PostBlur") != file.npos) return file.find("NoTemporalStabilization") != file.npos ? post_no_ts : post;
-        if (file.find("Blur") != file.npos) return blur;
+        if (file.find("PrePass") != file.npos) return passes.prepass;
+        if (file.find("TemporalAccumulation") != file.npos) return passes.temporal;
+        if (file.find("HistoryFix") != file.npos) return passes.history_fix;
+        if (file.find("PostBlur") != file.npos) return file.find("NoTemporalStabilization") != file.npos ? passes.post_no_ts : passes.post;
+        if (file.find("Blur") != file.npos) return passes.blur;
         if (file.find("TemporalStabilization") != file.npos) return stabilization;
         throw std::runtime_error("ReBLUR: unsupported scheduled pass: " + std::string(file));
     }
     CommandBatch upload_replay_inputs(uint2 size, uint layer, std::shared_ptr<const PackedReblurInputs> inputs) {
         require_edsl(bool(inputs), "missing replay input owner");
         auto r = prepare_replay(size, layer);
-        Storage *textures[]{&r->motion, &r->normal, &r->view_z, &r->input_d, &r->input_s, &r->disocclusion};
+        Storage *textures[]{&r->geometry.motion, &r->geometry.normal, &r->geometry.view_z, &r->input_d, &r->input_s, &r->geometry.disocclusion};
         CommandBatch commands;
         for (uint slot = 0u; slot != inputs->size(); ++slot) {
             const auto &image = *textures[slot];
@@ -316,6 +345,7 @@ struct ReblurDispatcher::Impl {
             // they are empty boundary dispatches, never format conversions.
             replay_begin = device.compile(begin_boundary, "REBLUR-EDSL-Pack");
             replay_end = device.compile(end_boundary, "REBLUR-EDSL-Unpack");
+            replay_passes.compile(device, false);
             replay_boundaries_ready = true;
         }
         edsl::Dispatch parameters{}; parameters.external.size = size;
@@ -323,7 +353,7 @@ struct ReblurDispatcher::Impl {
         parameters.temporal_stabilization = method.maxStabilizedFrameNum != 0u;
         parameters.reconstruction_5x5 = method.hitDistanceReconstructionMode == reblur_cpu::HitDistanceReconstructionMode::AREA_5X5;
         CommandBatch commands;
-        const Storage *packed[]{&r->input_d, &r->input_s, &r->normal, &r->view_z, &r->motion, &r->disocclusion};
+        const Storage *packed[]{&r->input_d, &r->input_s, &r->geometry.normal, &r->geometry.view_z, &r->geometry.motion, &r->geometry.disocclusion};
         for (uint slot = 0u; slot != 6u; ++slot)
             snapshot(commands, *packed[slot], common.frameIndex, layer, 0u, slot, "Pack");
         commands << replay_begin(parameters).dispatch(size);
@@ -377,7 +407,7 @@ struct ReblurDispatcher::Impl {
                     ? static_cast<const void *>(prepass_probe_initial.data()) : static_cast<const void *>(r->zeros.data()));
                 parameters.outputs.t3 = r->prepass_probe.descriptor();
             }
-            commands << shader(file)(parameters).dispatch(make_uint2(dispatch.gridWidth * 8u, dispatch.gridHeight * block_y));
+            commands << shader(file, replay_passes)(parameters).dispatch(make_uint2(dispatch.gridWidth * 8u, dispatch.gridHeight * block_y));
             ++ordinal;
             if (!snapshot_directory.empty() && (!snapshot_frame_enabled || common.frameIndex == snapshot_frame)) {
                 std::ofstream constants(snapshot_directory / (snapshot_prefix(common.frameIndex, layer, ordinal) + ".constants.bin"), std::ios::binary);
@@ -413,7 +443,7 @@ struct ReblurDispatcher::Impl {
     }
     CommandBatch dispatch(FilterParam p, const NativeCameraParams &camera, uint layer, const Settings &settings, bool reset,
                           const ReblurDispatcher::PackCommand &prepare_and_pack, const edsl::ComposeParam *composition, bool defer_unpack,
-                          const edsl::RestirComposeParam *restir) {
+                          const edsl::RestirComposeParam *restir, uint layer_count) {
         require_edsl(!compact_guide_cache || bool(prepare_and_pack), "compact guide cache requires a fused preparation command");
         require_edsl(!restir || (layer == restir->layer && compact_guide_cache && !composition), "invalid ReSTIR plane composition");
         require_edsl(!composition || compact_guide_cache, "composing Unpack requires compact guide cache");
@@ -427,7 +457,7 @@ struct ReblurDispatcher::Impl {
                     "batched Unpack supports dispatch/core profiling; filter ranges require one Unpack per Pack");
             }
         }
-        require_edsl(layer < 3u && p.size.x && p.size.y && p.size.x <= UINT16_MAX && p.size.y <= UINT16_MAX, "invalid layer/resolution");
+        require_edsl(layer < layer_count && layer_count <= 4u && p.size.x && p.size.y && p.size.x <= UINT16_MAX && p.size.y <= UINT16_MAX, "invalid layer/resolution");
         require_edsl(std::isfinite(camera.denoising_range) && camera.denoising_range > 0.f, "invalid denoising range");
         // Reconstruction consumes IN and writes TMP2. PrePass can then store
         // TEMP1 (OUT) in the retired IN images. Without specular PrePass,
@@ -439,7 +469,7 @@ struct ReblurDispatcher::Impl {
             method.specularPrepassBlurRadius > 0.f &&
             snapshot_directory.empty() && !ta_probe_enabled && !ts_probe_enabled &&
             !hf_probe_enabled && !hrd_probe_enabled && !prepass_probe_enabled;
-        auto &r = prepare(p.size, shared_io);
+        auto &r = prepare(p.size, shared_io, layer_count);
         const bool layered_batch = defer_unpack && composition->layer_count == 3u;
         const uint deferred_layer = layered_batch ? layer : 2u;
         if (layered_batch && r.deferred_d[0].size.x == 0u) {
@@ -471,19 +501,42 @@ struct ReblurDispatcher::Impl {
         const reblur_cpu::DispatchDesc *dispatches{}; uint count{};
         check_edsl(reblur_cpu::GetComputeDispatches(*r.instance, &identifier, 1u, dispatches, count), "GetComputeDispatches");
         edsl::Dispatch parameters{}; parameters.external = p;
+        parameters.restir_layer = restir ? layer : 0u;
         parameters.defer_unpack = uint(defer_unpack);
         // All six Pack inputs and the compact guide are shared. Only the immediately
         // preceding, non-deferred Plane 1 can supply Plane 2's invalid texels.
-        // Pack writes zero radiance and out-of-range depth for invalid guides.
-        // PrePass, HistoryFix and stabilization skip these pixels. The shared
-        // output therefore still holds both zeros when the next layer starts.
+        // Invalid depths survive PrePass, HistoryFix and stabilization. A missing
+        // pair of secondary branches also skips both composing Unpacks.
         const bool compact_pack = compact_guide_cache && !defer_unpack && preserve_inputs;
+        // Preserve plane zero's packed geometry for DI, without changing the
+        // order in which the three GI planes consume shared transient textures.
+        const bool cache_primary = compact_pack && restir && restir->cache_primary;
+        const bool secondary_plane = layer == 1u || layer == 2u;
+        const bool secondary = cache_primary && secondary_plane;
+        // With shared I/O, reconstruction and Blur are the only neighborhood
+        // consumers of the retired input pair. They mask depth-rejected taps.
+        parameters.sparse_secondary = uint(secondary && shared_io && !diagnostic);
+        if (secondary) {
+            if (!r.secondary.motion.size.x) r.secondary = allocate_geometry(p.size);
+            std::swap(r.geometry, r.secondary);
+        }
+        if (layer == 0u) r.primary_pack_range = cache_primary ? camera.denoising_range : 0.f;
+        parameters.reuse_primary_guide = uint(cache_primary && layer == 3u &&
+            r.frames[0] == p.frame && r.primary_pack_range == camera.denoising_range);
         parameters.reuse_invalid_inputs = uint(compact_pack && layer == 2u && r.frames[1] == p.frame &&
                                                r.plane1_pack_range == camera.denoising_range);
         r.plane1_pack_range = compact_pack && layer == 1u ? camera.denoising_range : 0.f;
         parameters.constants.gDenoisingRange = camera.denoising_range;
         parameters.constants.gHitDistParams = make_float4(3.f, .1f, 20.f, -25.f);
         for (uint c = 0u; c != 4u; ++c) parameters.previous_view_depth_row[c] = camera.world_to_view_prev[c * 4u + 2u];
+        if (restir && continuous) {
+            float travel = 0.f;
+            for (uint axis = 0; axis < 3; ++axis)
+                travel += (p.camera[axis] - p.prev_camera[axis]) * camera.world_to_view[axis * 4u + 2u];
+            // Secondary paths can magnify parallax at a reflection or refraction.
+            // Halve the projected scale change allowed over their history.
+            parameters.axial_travel = std::abs(travel) * (secondary_plane ? 2.f : 1.f);
+        }
         auto alias = [](const Buffer<float4> &a, const Buffer<float4> &b) {
             return a.offset_in_byte() == b.offset_in_byte() &&
                    GpuBuffer<float4>{a}.native() == GpuBuffer<float4>{b}.native();
@@ -491,15 +544,33 @@ struct ReblurDispatcher::Impl {
         parameters.output_alias_mask = uint(alias(p.raw_diffuse, p.output_diffuse)) | (uint(alias(p.raw_specular, p.output_specular)) << 1u);
         require_edsl(!defer_unpack || parameters.output_alias_mask == 3u,
             "batched Unpack requires retired in-place raw/output lobe buffers");
+        // With shared I/O the separate output pair is unused. Reserve it
+        // for Direct across the secondary planes. No history image is swapped.
+        if (layer == 0u) {
+            r.paired_direct = cache_primary && shared_io && !diagnostic && restir->stacked_lobes;
+            if (r.paired_direct && !r.output_d.size.x) {
+                r.output_d = allocate(p.size, reblur_cpu::Format::RGBA16_SFLOAT);
+                r.output_s = allocate(p.size, reblur_cpu::Format::RGBA16_SFLOAT);
+            }
+        }
+        const bool consume_direct = r.paired_direct && parameters.reuse_primary_guide;
+        if (consume_direct) {
+            std::swap(r.input_d, r.output_d);
+            std::swap(r.input_s, r.output_s);
+        }
+        const bool produce_direct = r.paired_direct && layer == 0u;
+        parameters.paired_direct = uint(produce_direct || consume_direct);
+        parameters.outputs[6] = (produce_direct ? r.output_d : r.input_d).descriptor();
+        parameters.outputs[7] = (produce_direct ? r.output_s : r.input_s).descriptor();
         parameters.outputs[0] = r.input_d.descriptor(); parameters.outputs[1] = r.input_s.descriptor();
-        parameters.outputs[2] = r.normal.descriptor(); parameters.outputs[3] = r.view_z.descriptor();
-        parameters.outputs[4] = r.motion.descriptor(); parameters.outputs[5] = r.disocclusion.descriptor();
+        parameters.outputs[2] = r.geometry.normal.descriptor(); parameters.outputs[3] = r.geometry.view_z.descriptor();
+        parameters.outputs[4] = r.geometry.motion.descriptor(); parameters.outputs[5] = r.geometry.disocclusion.descriptor();
         CommandBatch commands;
         // Keep CPU-side replay and snapshot data alive across queued resizes.
         // Hardware commands retain their own sampled/storage descriptors.
         if (prepare_and_pack) commands << prepare_and_pack(parameters);
         else commands << pack(parameters).dispatch(p.size);
-        const Storage *packed[]{&r.input_d, &r.input_s, &r.normal, &r.view_z, &r.motion, &r.disocclusion};
+        const Storage *packed[]{&r.input_d, &r.input_s, &r.geometry.normal, &r.geometry.view_z, &r.geometry.motion, &r.geometry.disocclusion};
         for (uint slot=0u; slot!=6u; ++slot)
             snapshot(commands,*packed[slot],p.frame,layer,0u,slot,
                 prepare_and_pack ? (defer_unpack ? "Pack-FusedGuides-BatchCompose" : "Pack-FusedGuides") : "Pack");
@@ -567,7 +638,7 @@ struct ReblurDispatcher::Impl {
                 commands << r.ts_probe.texture.upload(r.zeros.data());
                 parameters.outputs.t6 = r.ts_probe.descriptor();
             }
-            commands << shader(file)(parameters).dispatch(make_uint2(dispatch.gridWidth * 8u, dispatch.gridHeight * block_y));
+            commands << shader(file, native_passes)(parameters).dispatch(make_uint2(dispatch.gridWidth * 8u, dispatch.gridHeight * block_y));
             ++ordinal;
             if (!snapshot_directory.empty() && (!snapshot_frame_enabled || p.frame == snapshot_frame)) {
                 std::ofstream constants(snapshot_directory / (snapshot_prefix(p.frame,layer,ordinal) + ".constants.bin"), std::ios::binary);
@@ -610,6 +681,11 @@ struct ReblurDispatcher::Impl {
         else if (composition) commands << unpack_compose(parameters, *composition).dispatch(p.size);
         else commands << unpack(parameters).dispatch(p.size);
         commands << ocarina::retain_until_complete(resources);
+        if (consume_direct) {
+            std::swap(r.input_d, r.output_d);
+            std::swap(r.input_s, r.output_s);
+        }
+        if (secondary) std::swap(r.geometry, r.secondary);
         r.frames[layer] = p.frame;
         return commands;
     }
@@ -627,8 +703,8 @@ void ReblurDispatcher::reset_history() noexcept {
 }
 CommandBatch ReblurDispatcher::dispatch(FilterParam p, const NativeCameraParams &camera, uint layer, const Settings &settings, bool reset,
                                  const PackCommand &prepare_and_pack, const edsl::ComposeParam *composition, bool defer_unpack,
-                                 const edsl::RestirComposeParam *restir) {
-    return impl_->dispatch(p, camera, layer, settings, reset, prepare_and_pack, composition, defer_unpack, restir);
+                                 const edsl::RestirComposeParam *restir, uint layer_count) {
+    return impl_->dispatch(p, camera, layer, settings, reset, prepare_and_pack, composition, defer_unpack, restir, layer_count);
 }
 CommandBatch ReblurDispatcher::upload_replay_inputs(uint2 size, uint layer, std::shared_ptr<const PackedReblurInputs> inputs) {
     return impl_->upload_replay_inputs(size, layer, std::move(inputs));

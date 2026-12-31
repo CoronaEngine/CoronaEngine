@@ -3,6 +3,7 @@
 //
 
 #include "frame_buffer.h"
+#include "base/sensor/primary_jitter.h"
 #include "base/mgr/pipeline.h"
 #include "core/util/switch_profile.h"
 #include <unordered_map>
@@ -238,10 +239,8 @@ void FrameBuffer::compile_compute_geom() noexcept {
             // The 4x4 resampler looks up a single offset for the footprint.
             // Keep a coherent lattice across pixels and visit all four HR
             // phases. Respect integrators that require center primary rays.
-            Float dx = select((frame_index & 1u) != 0u, 0.25f, -0.25f);
-            Float dy = select(((frame_index ^ (frame_index >> 1u)) & 1u) != 0u, -0.25f, 0.25f);
             ss.p_film = make_float2(pixel) + make_float2(0.5f) +
-                        select(param.camera_jitter != 0u, make_float2(dx,dy), make_float2(0.f));
+                        select(param.camera_jitter != 0u, primary_jitter(frame_index), make_float2(0.f));
             ss.filter_weight = 1.f;
         }
 

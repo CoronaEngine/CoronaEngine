@@ -521,13 +521,25 @@ void SceneEntry::apply_lighting(const EnvironmentState& environment, const Refle
     check(scene.set_environment(environment, lighting.dump()), "set_environment");
 }
 
+Reflection::Data CameraEntry::vision_parameters() const {
+    return Reflection::Data::parse(camera.vision_parameters());
+}
+
 void CameraEntry::apply_vision(const VisionSettings& settings, const Reflection::Data& overrides) {
     if (!overrides.is_object()) fail("expected vision overrides");
     auto read = [&](const char* key) {
         auto it = overrides.find(key);
         return it == overrides.end() ? std::string{} : it->dump();
     };
-    check(camera.set_vision(settings, read("restir_settings"), read("reblur_settings")), "set_vision");
+    const auto toggle = [&](const char* key) -> std::optional<bool> {
+        const auto it = overrides.find(key);
+        if (it == overrides.end()) return std::nullopt;
+        if (!it->is_boolean()) fail(std::string(key) + " must be a boolean");
+        return it->get<bool>();
+    };
+    check(camera.set_vision(settings, read("restir_settings"), read("reblur_settings"),
+                            toggle("accumulation"), toggle("super_resolution"), toggle("frame_generation")),
+          "set_vision");
 }
 
 bool CameraEntry::active() const {

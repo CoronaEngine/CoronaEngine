@@ -12,6 +12,7 @@
 #include <vector>
 
 namespace Corona::API {
+/// New cameras use ReSTIR with RELAX enabled.
 /// Set the Vision algorithm without changing independent denoise/accumulation preferences.
 /// Legacy "progressive_path_tracing" selects "path_tracing" and enables accumulation; "ssat" remains supported.
 void set_vision_render_mode(const std::string& mode, EntityId camera_handle = 0);
@@ -19,7 +20,7 @@ void set_vision_render_mode(const std::string& mode, EntityId camera_handle = 0)
 /// 获取当前 camera 请求的 Vision 渲染技术。
 [[nodiscard]] std::string get_vision_render_mode(EntityId camera_handle = 0);
 
-/// Queue an independent denoise preference for this camera (disabled by default).
+/// Queue an independent denoise preference for this camera.
 void set_vision_denoise(bool enabled, EntityId camera_handle = 0);
 
 /// Return the camera's committed denoise preference.

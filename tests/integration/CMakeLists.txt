@@ -76,8 +76,9 @@ add_test(NAME VisionRelaxPrepass COMMAND corona_vision_relax_tests prepass)
 add_test(NAME VisionRelaxTemporal COMMAND corona_vision_relax_tests temporal)
 add_test(NAME VisionRelaxHistory COMMAND corona_vision_relax_tests history)
 add_test(NAME VisionRelaxAtrous COMMAND corona_vision_relax_tests atrous)
+add_test(NAME VisionRelaxSpatial COMMAND corona_vision_relax_tests spatial)
 add_test(NAME VisionRelaxLayerHistory COMMAND corona_vision_relax_tests layers)
-set_tests_properties(VisionRelaxHelpers VisionRelaxPrepass VisionRelaxTemporal VisionRelaxHistory VisionRelaxAtrous VisionRelaxLayerHistory PROPERTIES
+set_tests_properties(VisionRelaxHelpers VisionRelaxPrepass VisionRelaxTemporal VisionRelaxHistory VisionRelaxAtrous VisionRelaxLayerHistory VisionRelaxSpatial PROPERTIES
     WORKING_DIRECTORY "$<TARGET_FILE_DIR:corona_vision_relax_tests>"
     RUN_SERIAL TRUE TIMEOUT 120)
 

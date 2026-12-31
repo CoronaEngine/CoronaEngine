@@ -241,6 +241,10 @@ def test_scheduled_camera_sequence_keeps_previous_pose_and_frame_history(offline
     events[80] = (42.16, 0., 0., math.sin(math.radians(25)), 0., -math.cos(math.radians(25)), 0., 1., 0.)
     events[96] = (100000., 100000., 100000., *source[3:])
     events[112] = source
+    # Dolly along -Z, cross the original pose on the way back, then stop at it.
+    for step in range(1, 49):
+        offset = min(step, 24 - step) if step <= 24 else -min(step - 24, 48 - step)
+        events[127 + step] = (*source[:2], -.01 * offset, *source[3:])
     with sequence.open("w", newline="", encoding="utf-8") as stream:
         writer = csv.writer(stream)
         writer.writerow(("frame", "pos_x", "pos_y", "pos_z", "forward_x", "forward_y", "forward_z", "up_x", "up_y", "up_z"))

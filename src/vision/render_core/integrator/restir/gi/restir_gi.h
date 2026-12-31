@@ -72,35 +72,48 @@ void finalize(ReSTIRGIReservoirVar &r, const Float &numerator, const Float &deno
 [[nodiscard]] Float mis_initial_weight(const Float3 &true_f, const Float3 &rough_f) noexcept;
 }// namespace vision::restir_gi
 
+template<>
+struct ocarina::FieldCodec<vision::ReSTIRGIReservoir> {
+    using storage_type = vision::ReSTIRGIStorage;
+
+    [[nodiscard]] static auto encode(const vision::ReSTIRGIReservoirVar &r) noexcept {
+        return vision::restir_gi::pack(r);
+    }
+    [[nodiscard]] static auto decode(const vision::ReSTIRGIStorageVar &value) noexcept {
+        return vision::restir_gi::unpack(value);
+    }
+};
+
 namespace vision {
 class ReSTIRGI final : public ReSTIR {
     SP<ScreenBuffer> radiance_{make_shared<ScreenBuffer>("ReSTIRGI::radiance_")};
-    RegistrableBuffer<ReSTIRGICandidate> samples_{pipeline()->bindless_array()};
-    mutable RegistrableBuffer<uint2> raw_radiance_{pipeline()->bindless_array()};
+    restir::RegisteredField<ReSTIRGICandidate> samples_{pipeline()->bindless_array()};
+    mutable restir::RegisteredField<uint2> raw_radiance_{pipeline()->bindless_array()};
     bool compact_radiance_{};
     bool radiance_prepared_{};
     bool retain_raw_{true};
     std::string unsupported_backend_;
     // Endpoint position or miss direction in xyz, proposal PDF in w.
-    RegistrableBuffer<float4> restir_gi_proposals_{pipeline()->bindless_array()};
-    RegistrableBuffer<float4> restir_gi_bypass_{pipeline()->bindless_array()};
+    restir::RegisteredField<float4> restir_gi_proposals_{pipeline()->bindless_array()};
+    restir::RegisteredField<float4> restir_gi_bypass_{pipeline()->bindless_array()};
     SP<restir_gi::NativeLightSampler> restir_gi_lights_;
     SP<restir_gi::StandardMaterialInputs> restir_gi_materials_;
-    RegistrableBuffer<uint4> restir_gi_prefix_planes_{pipeline()->bindless_array()};
-    RegistrableBuffer<uint2> restir_gi_prefix_headers_{pipeline()->bindless_array()};
-    RegistrableBuffer<float4> restir_gi_prefix_stable_{pipeline()->bindless_array()};
-    RegistrableBuffer<ReSTIRGIPrefixAux> restir_gi_prefix_aux_{pipeline()->bindless_array()};
+    restir::RegisteredField<uint4> restir_gi_prefix_planes_{pipeline()->bindless_array()};
+    restir::RegisteredField<uint2> restir_gi_prefix_headers_{pipeline()->bindless_array()};
+    restir::RegisteredField<float4> restir_gi_prefix_stable_{pipeline()->bindless_array()};
+    restir::RegisteredField<ReSTIRGIPrefixAux> restir_gi_prefix_aux_{pipeline()->bindless_array()};
     Shader<void(GBufferParam, uint, ReSTIRGICameraParam)> restir_gi_prefix_build_;
-    Shader<void(uint, uint, float)> restir_gi_initial_samples_;
+    Shader<void(uint, uint, float, uint)> restir_gi_initial_samples_;
+    optional<Shader<void(uint, uint, float, uint)>> restir_gi_camera_samples_;
     ocarina::GpuBuffer<path_cost::PathWorkCounters> path_work_counters_;
     bool native_reblur_enabled_{};
     std::string backend_error_;
-    mutable GpuBuffer<float4> native_reblur_diffuse_, native_reblur_specular_;
-    mutable GpuBuffer<float> native_reblur_motion_y_;
+    mutable restir::ScreenField<float4> native_reblur_diffuse_, native_reblur_specular_;
+    mutable restir::ScreenField<float> native_reblur_motion_y_;
 
-    RegistrableBuffer<ReSTIRGIStorage> reservoirs_{pipeline()->bindless_array()};
+    restir::RegisteredField<ReSTIRGIReservoir> reservoirs_{pipeline()->bindless_array()};
     RegistrableBuffer<float2> neighbors_{pipeline()->bindless_array()};
-    RegistrableBuffer<uint> surfaces_{pipeline()->bindless_array()};
+    restir::RegisteredField<uint> surfaces_{pipeline()->bindless_array()};
     bool compact_receivers_{};
     RegistrableBuffer<ReSTIRGIPTReference> references_{pipeline()->bindless_array()};
     Shader<void(GIParam, uint, uint2)> temporal_shader_;
@@ -109,6 +122,9 @@ class ReSTIRGI final : public ReSTIR {
     GpuBuffer<float4> pt_validation_output_;
     mutable bool pt_validation_pending_{};
     uint2 extent_{};
+    mutable ReSTIRGICameraParam previous_camera_{};
+    mutable uint64_t previous_visibility_{};
+    mutable uint transmission_history_limit_{};
     mutable uint previous_frame_{InvalidUI32}, previous_jitter_{InvalidUI32};
 
 public:
@@ -131,6 +147,7 @@ private:
     void allocate_compact_radiance() noexcept;
     void allocate_bypass() noexcept;
     void prepare_proposals() noexcept;
+    [[nodiscard]] bool uses_relax() const noexcept;
     [[nodiscard]] bool compact_prefix() const noexcept;
     void prepare_prefix_planes() noexcept;
     void prepare_restir_gi_candidate_buffers() noexcept;
@@ -147,6 +164,7 @@ private:
     [[nodiscard]] GIParam construct_param() const noexcept;
     [[nodiscard]] CommandBatch dispatch_reuse(uint frame, GIParam param) const noexcept;
 
+    using ReservoirCodec = FieldCodec<ReSTIRGIReservoir>;
     [[nodiscard]] Uint reservoir_slot(uint slice) const noexcept;
     [[nodiscard]] ReSTIRGIReservoirVar read(const Uint &index, uint slice) const noexcept;
     void write(const Uint &index, uint slice, const ReSTIRGIReservoirVar &r) const noexcept;
@@ -156,7 +174,7 @@ private:
                                const MaterialEvaluator *evaluator = nullptr) const noexcept;
     [[nodiscard]] Bool similar(const restir_gi::PTSurfaceView &a, const restir_gi::PTSurfaceView &b,
                                const Float &normal_threshold, const Float &depth_threshold,
-                               const Float &expected_depth, const Bool &fallback = false) const noexcept;
+                               const Float &expected_depth) const noexcept;
     [[nodiscard]] restir_gi::PTSurfaceView read_pt_surface(const Uint &index, const Uint &frame, bool previous = false) const noexcept;
     void initialize(const Uint &frame, const Uint2 &pixel) const noexcept;
     void compile_temporal() noexcept;
@@ -196,6 +214,7 @@ public:
     }
     // Caller drains the stream and activates this scene's GPU context before a
     // mode switch. An enabled switch recompiles only private Build/Fill/Final.
+    [[nodiscard]] bool split_native_reblur() const noexcept;
     bool set_native_reblur_enabled(bool enabled) noexcept;
     OC_MAKE_MEMBER_GETTER(native_reblur_enabled, )
     [[nodiscard]] BufferView<float4> native_reblur_diffuse(uint layer) const noexcept {
@@ -225,7 +244,13 @@ public:
     [[nodiscard]] auto di_storage() const noexcept {
         return reservoirs_.view(0u, 2u * di_region_size()).view_as<uint4>();
     }
-    [[nodiscard]] ocarina::ByteBuffer native_reblur_guide_scratch(uint frame) const noexcept {
+    [[nodiscard]] ocarina::ByteBuffer native_reblur_guide_scratch(uint frame, bool secondary) const noexcept {
+        if (secondary) {
+            // Temporal reuse has finished reading the previous receiver slice.
+            // Current receivers occupy the opposite parity and survive to next frame.
+            const auto offset = (frame & 1u) * (surfaces_.size() / 2u);
+            return ocarina::ByteBuffer{surfaces_.view(offset, pipeline()->pixel_num() * (sizeof(reblur::CompactGuide) / sizeof(uint))).descriptor()};
+        }
         // Spatial has consumed all temporal neighbors. Slice 1 must survive for next frame.
         return ocarina::ByteBuffer{reservoirs_.view(((frame & 1u) ^ 1u) * di_region_size(), pipeline()->pixel_num()).descriptor()};
     }

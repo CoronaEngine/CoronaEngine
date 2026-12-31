@@ -1,4 +1,5 @@
 #include "reblur.h"
+#include "base/sensor/primary_jitter.h"
 #include "base/mgr/pipeline.h"
 #include "base/integral/integrator.h"
 #include "base/mgr/evaluation_debug.h"
@@ -9,6 +10,7 @@
 #include <fstream>
 #ifdef VISION_REBLUR_EDSL
 #include "gpu_runtime/runtime.h"
+#include "reblur_resources.h"
 #endif
 
 namespace vision::reblur {
@@ -44,6 +46,27 @@ void update_native_camera(NativeCameraParams &camera, const float4x4 &world_to_r
     }
     camera.frame_delta_ms = frame_delta_ms > 0. ? static_cast<float>(frame_delta_ms) : 1000.f / 60.f;
 }
+
+Settings frame_settings(Settings settings, const FilterParam &p, bool restir, bool secondary = false) {
+    // Reduce variance before reprojection on reflected and transmitted paths.
+    // Keep the final filter tight to avoid spreading the accumulated signal.
+    if (restir && secondary) {
+        settings.specular_prepass = std::min(100.f, settings.specular_prepass * 1.4f);
+        settings.max_radius = std::max(settings.min_radius, settings.max_radius * .75f);
+    }
+    // Translation separates reflected motion from surface motion. Bound the
+    // radiance history as well as the fast luminance response during parallax.
+    if (restir && p.history_valid && p.camera != p.prev_camera) {
+        settings.responsive_roughness = .5f;
+        // Equal frame counts disable fast history in the scheduler.
+        if (static_cast<uint>(settings.fast_history) < static_cast<uint>(settings.max_history))
+            settings.fast_history = std::min(settings.fast_history, settings.moving_fast_history);
+        settings.max_history = std::min(settings.max_history, settings.moving_max_history);
+        settings.fast_history = std::min(settings.fast_history, settings.max_history);
+        settings.stabilization = std::min(settings.stabilization, 4.f / 5.f);
+    }
+    return settings;
+}
 #endif
 Settings read_settings(const DataWrap &data, Settings s) {
     auto read = [&](const char *key, float current, float low, float high) {
@@ -54,6 +77,8 @@ Settings read_settings(const DataWrap &data, Settings s) {
     };
     s.max_history = read("max_history", s.max_history, 1.f, 63.f);
     s.fast_history = std::min(read("fast_history", s.fast_history, 0.f, 63.f), s.max_history);
+    s.moving_max_history = read("moving_max_history", s.moving_max_history, 1.f, 63.f);
+    s.moving_fast_history = read("moving_fast_history", s.moving_fast_history, 0.f, 63.f);
     s.history_fix_frames = read("history_fix_frames", s.history_fix_frames, 0.f, 63.f);
     s.history_fix_stride = read("history_fix_stride", s.history_fix_stride, 0.f, 100.f);
     s.diffuse_prepass = read("diffuse_prepass", s.diffuse_prepass, 0.f, 100.f);
@@ -74,22 +99,57 @@ Settings read_settings(const DataWrap &data, Settings s) {
     return s;
 }
 }
-ReBLUR::ReBLUR(const DenoiserDesc &desc) : Denoiser(desc) {
-    scene_settings_ = read_settings(desc.parameter_set().data(), Settings{});
-    filter_->settings = scene_settings_;
+ReBLUR::ReBLUR(const DenoiserDesc &desc) : Denoiser(desc), scene_settings_(desc.parameter_set().data()) {
+    apply_settings(DataWrap::object());
+}
+void ReBLUR::apply_settings(const DataWrap &overrides) {
+    auto configure = [&](Settings defaults, const char *channel = nullptr) {
+        auto apply = [&](const DataWrap &data, Settings base) {
+            if (!channel || !data.contains(channel) || !data[channel].is_object())
+                return read_settings(data, base);
+            auto merged = data;
+            merged.update(data[channel]);
+            return read_settings(merged, base);
+        };
+        return apply(overrides, apply(scene_settings_, defaults));
+    };
+    filter_->settings = configure({});
+    // A direct sample has a much tighter footprint than a reused GI path.
+    // Apply the scene and live overrides last, including explicit zero radii.
+    Settings gi;
+    gi.diffuse_prepass = 5.f; gi.specular_prepass = 10.f;
+    gi.min_radius = .6f; gi.max_radius = 12.f;
+    gi.plane_sensitivity = .006f; gi.min_hit_weight = .05f;
+    gi.fast_history = 8.f; gi.max_history = 46.f;
+    gi.moving_fast_history = 6.f;
+    // Let stabilization reject stale luminance outside the local one-sigma
+    // band without shortening history on surfaces that still agree.
+    gi.antilag_sigma = 1.f; gi.antilag_sensitivity = 1.f;
+    // Retain temporal clamping but avoid clipping isolated highlights a
+    // second time against the wide HistoryFix neighborhood.
+    gi.anti_firefly = 0u;
+    indirect_settings_ = configure(gi, "indirect");
+    Settings di;
+    di.diffuse_prepass = 2.f; di.specular_prepass = 4.f;
+    di.min_radius = .5f; di.max_radius = 7.f;
+    di.plane_sensitivity = .004f; di.min_hit_weight = .03f;
+    di.fast_history = 5.f; di.max_history = 28.f;
+    di.antilag_sigma = 1.f; di.antilag_sensitivity = 1.f;
+    di.anti_firefly = 0u;
+    direct_settings_ = configure(di, "direct");
 }
 bool ReBLUR::set_reblur_settings(const DataWrap& data) noexcept {
     if (settings_override_ == data) return false;
     if (!data.is_object()) return false;
-    filter_->settings = read_settings(data, scene_settings_);
+    apply_settings(data);
     settings_override_ = data;
     filter_->reset();
     frame_ = InvalidUI32;
     return true;
 }
-DataWrap ReBLUR::reblur_settings() const {
-    const auto &s = filter_->settings;
+static DataWrap settings_data(const Settings &s) {
     return DataWrap{{"max_history", s.max_history}, {"fast_history", s.fast_history},
+        {"moving_max_history", s.moving_max_history}, {"moving_fast_history", s.moving_fast_history},
         {"history_fix_frames", s.history_fix_frames}, {"history_fix_stride", s.history_fix_stride},
         {"diffuse_prepass", s.diffuse_prepass}, {"specular_prepass", s.specular_prepass},
         {"min_radius", s.min_radius}, {"max_radius", s.max_radius},
@@ -98,6 +158,12 @@ DataWrap ReBLUR::reblur_settings() const {
         {"stabilization", s.stabilization}, {"antilag_sigma", s.antilag_sigma},
         {"antilag_sensitivity", s.antilag_sensitivity}, {"anti_firefly", bool(s.anti_firefly)},
         {"reconstruction", static_cast<uint>(s.reconstruction)}};
+}
+DataWrap ReBLUR::reblur_settings() const {
+    if (!restir_layers_) return settings_data(filter_->settings);
+    auto settings = settings_data(indirect_settings_);
+    if (restir_layers_ > StablePlaneCount) settings["direct"] = settings_data(direct_settings_);
+    return settings;
 }
 void ReBLUR::prepare() noexcept {
     update_resolution(frame_buffer().raytracing_resolution());
@@ -157,6 +223,22 @@ Shader<void(Param)> ReBLUR::compile_guides(bool prefix_only) noexcept {
                         $if(parameters.pack.reuse_invalid_inputs != 0u && !valid) {
                             $if(output.diffuse_depth.read(i).w == 0.f) { $return(); };
                         };
+#ifdef VISION_REBLUR_EDSL
+                        // Use this guide while it is still in registers. Direct
+                        // repairs non-primary receivers in its own Pack.
+                        $if(parameters.pack.paired_direct != 0u && p.prepared_plane == 0u) {
+                            Int2 pos = make_int2(dispatch_idx().xy());
+                            $if(valid) {
+                                Uint direct = i + StablePlaneCount * p.size.x * p.size.y;
+                                edsl::emit_pack_radiance(parameters.pack, pos, make_float4(guide.diffuse_factor.xyz(), z),
+                                    make_float4(guide.specular_factor.xyz(), guide.normal_roughness.w),
+                                    p.diffuse.read(direct), p.specular.read(direct), true);
+                            } $else {
+                                edsl::Image<float4, edsl::Format::RGBA16Float>{parameters.pack.outputs.t6}.write_in_bounds(pos, make_float4(0.f));
+                                edsl::Image<float4, edsl::Format::RGBA16Float>{parameters.pack.outputs.t7}.write_in_bounds(pos, make_float4(0.f));
+                            };
+                        };
+#endif
                     }
                     // Both Unpack variants test diffuse_depth.w before reading specular_roughness.
                     output.diffuse_depth.write(i, make_float4(guide.diffuse_factor.xyz(), select(valid, z, 0.f)));
@@ -172,13 +254,54 @@ Shader<void(Param)> ReBLUR::compile_guides(bool prefix_only) noexcept {
 #endif
         };
         auto publish_prefix = [&](const auto &planes) {
+            Uint selected = p.prepared_plane;
+#ifdef VISION_REBLUR_EDSL
+            if constexpr (compact) {
+                $if(parameters.pack.sparse_secondary != 0u) {
+                    // Both composing Unpacks skip this pair. Publish geometry only;
+                    // the depth sentinel masks stale radiance at neighborhood reads.
+                    Uint4 header = restir_gi::unpack_prefix_header(p.prepared_headers.read(i));
+                    $if(header.y == restir_gi::PrefixInvalid && header.z == restir_gi::PrefixInvalid) {
+                        $if(parameters.pack.reuse_invalid_inputs == 0u) {
+                            edsl::clear_pack_geometry(parameters.pack, make_int2(dispatch_idx().xy()));
+                        };
+                        $return();
+                    };
+                };
+            }
+#endif
+            Bool absent = false;
+            // The DI signal owns a history, but follows Build's dominant receiver.
+            // The low bits of header.w survive packing in the second word.
+            $if(selected == StablePlaneCount) {
+                Uint receiver = p.prepared_headers.read(i).y & 3u;
+#ifdef VISION_REBLUR_EDSL
+                if constexpr (compact) {
+                    // A valid primary receiver uses the same normal, depth, motion
+                    // and disocclusion inputs. Only the two radiance images change.
+                    $if(parameters.pack.reuse_primary_guide != 0u && receiver == 0u) {
+                        $if(parameters.pack.paired_direct != 0u) { $return(); };
+                        auto cached = p.output.template soa_view_var<CompactGuide>();
+                        Float4 diffuse_depth = cached.diffuse_depth.read(i);
+                        $if(diffuse_depth.w > 0.f) {
+                            edsl::emit_pack_radiance(parameters.pack, make_int2(dispatch_idx().xy()), diffuse_depth,
+                                cached.specular_roughness.read(i), p.diffuse.read(i), p.specular.read(i));
+                            $return();
+                        };
+                    };
+                }
+#endif
+                absent = receiver == 3u;
+                selected = select(absent, 0u, receiver);
+            };
             auto guide = restir_gi::load_pt_reblur_guide(planes,
                 restir_gi::PrefixHeaders{p.prepared_headers}, p.prepared_motion_y,
-                Uint2{dispatch_idx().xy()}, Uint2{p.size}, Uint{p.prepared_plane}, [&](const Uint &instance) -> Uint {
+                Uint2{dispatch_idx().xy()}, Uint2{p.size}, selected, [&](const Uint &instance) -> Uint {
                     // Only the full diagnostic guide stores material identity.
                     if constexpr (compact) return Uint{0u};
                     else return pipeline()->geometry().data()->instances().read(instance).mat_id;
                 });
+            $if(absent) { guide.identity.w = 0u; };
             publish_guide(guide);
         };
         // Select the fused GI kernel on the host so it contains no material
@@ -386,8 +509,16 @@ CommandBatch ReBLUR::dispatch(RealTimeDenoiseInput &input) noexcept {
         if (restart) filter_->reset();
         previous_raster_ = current_raster_; current_raster_ = camera->host_world_to_raster();
 #ifdef VISION_REBLUR_EDSL
-        if (dispatcher_) update_native_camera(native_camera_, current_raster_, camera->host_c2w(),
-                                           input.resolution, restart, pipeline()->frame_delta_ms());
+        if (dispatcher_) {
+            update_native_camera(native_camera_, current_raster_, camera->host_c2w(),
+                                 input.resolution, restart, pipeline()->frame_delta_ms());
+            const bool jittered = frame_buffer().impl_type() == "normal" &&
+                                  pipeline()->renderer().integrator()->jitter_primary_samples();
+            const auto phase = jittered ? primary_jitter(input.frame_index) : make_float2(0.f);
+            native_camera_.jitter_prev = native_camera_.jitter;
+            native_camera_.jitter = {phase.x, phase.y};
+            if (restart) native_camera_.jitter_prev = native_camera_.jitter;
+        }
 #endif
         frame_ = input.frame_index; fov_ = camera->fov_y();
         camera_revision_ = camera->external_camera_revision();
@@ -407,7 +538,7 @@ CommandBatch ReBLUR::dispatch(RealTimeDenoiseInput &input) noexcept {
     const auto &prefix = input.prepared_reblur_prefix;
     gp.prepared = uint(input.prepared_reblur_guides.size() != 0u);
     if (prefix.size() != 0u) {
-        if (prefix.size() == size_t(gp.size.x) * gp.size.y * input.layer_count * sizeof(ReSTIRGICompactPrefix)) {
+        if (prefix.size() == size_t(gp.size.x) * gp.size.y * StablePlaneCount * sizeof(ReSTIRGICompactPrefix)) {
             gp.prepared = PreparedCompactPrefix;
             gp.compact_prefix = prefix.view_as<ReSTIRGICompactPrefix>().descriptor();
         } else {
@@ -483,13 +614,17 @@ CommandBatch ReBLUR::dispatch(RealTimeDenoiseInput &input) noexcept {
             reblur_option_enabled("REBLUR_COMPOSE_IN_UNPACK") &&
             input.channel_kind == RealTimeDenoiseInput::ChannelKind::DirectIndirect;
         edsl::RestirComposeParam plane;
-        const bool restir = can_compose && gp.prepared >= PreparedPrefix && input.layer_count == StablePlaneCount &&
+        const bool restir = can_compose && gp.prepared >= PreparedPrefix &&
+            (input.layer_count == StablePlaneCount || input.layer_count == StablePlaneCount + 1u) &&
             input.prepared_reblur_bypass.size() == pixels;
         if (restir) {
             plane.bypass = input.prepared_reblur_bypass.descriptor();
             plane.headers = input.prepared_reblur_headers.descriptor();
             plane.output = frame_buffer().rt_buffer().view().descriptor();
             plane.layer = input.layer_index;
+            plane.cache_primary = uint(borrow_guide && input.layer_count == StablePlaneCount + 1u);
+            plane.stacked_lobes = uint(input.lobe_signals.diffuse_radiance_hitdist.size() == pixels * (StablePlaneCount + 1u) &&
+                                        input.lobe_signals.specular_radiance_hitdist.size() == pixels * (StablePlaneCount + 1u));
         }
         if (can_compose && !restir && (input.layer_count == 1u || input.layer_count == StablePlaneCount) &&
             (defer_unpack || input.layer_index + 1u == input.layer_count)) {
@@ -509,8 +644,13 @@ CommandBatch ReBLUR::dispatch(RealTimeDenoiseInput &input) noexcept {
                 compose = &composition;
             }
         }
-        ret << dispatcher_->dispatch(p, native_camera_, input.layer_index, filter_->settings, p.history_valid == 0u,
-                               prepare_and_pack, compose, compose && defer_unpack, restir ? &plane : nullptr);
+        restir_layers_ = prefix.size() ? input.layer_count : 0u;
+        const auto &base = !restir_layers_ ? filter_->settings :
+            input.layer_index == StablePlaneCount ? direct_settings_ : indirect_settings_;
+        const auto settings = frame_settings(base, p, prefix.size() != 0u,
+                                             input.layer_index > 0u && input.layer_index < StablePlaneCount);
+        ret << dispatcher_->dispatch(p, native_camera_, input.layer_index, settings, p.history_valid == 0u,
+                               prepare_and_pack, compose, compose && defer_unpack, restir ? &plane : nullptr, input.layer_count);
         input.composed_lobe_output = (restir || compose) && input.layer_index + 1u == input.layer_count;
     } else
 #endif

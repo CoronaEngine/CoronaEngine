@@ -284,6 +284,14 @@ void mis_test(){
     std::cout<<"PASS mis: Lambert partition, gain, black/clamps, distinct target/legacy luminance and four colored native MIS fixtures\n";
 }
 struct Receiver {
+    struct {
+        Float3 ng{0,0,1},wo{0,0,1};
+        uint id{};
+        uint material_id()const{return id;}
+    } it;
+    bool glass{};
+    bool transmission_receiver()const{return glass;}
+    bool transmission_path()const{return glass;}
     Float3 normal{0,0,1}, diffuse_guide{.2f,.2f,.2f}, specular_guide{};
     struct { float x{}, y{.4f}; } roughness;
     float depth{8.f};
@@ -291,27 +299,71 @@ struct Receiver {
     bool valid{true};
 };
 bool similar(const Receiver &a,const Receiver &b,Float normal_threshold,Float depth_threshold,
-             Float expected_depth,Bool fallback) __SIMILAR__
-void depth_guide_test(){
+             Float expected_depth) __SIMILAR__
+void transmission_test(){
     Receiver a,b;
-    auto accepts=[&](float projected_depth=8.f,bool fallback=false){
-        return similar(a,b,.8f,.1f,projected_depth,fallback);
+    auto accepts=[&](){return similar(a,b,.8f,.1f,8.f);};
+    a.glass=b.glass=true;
+    require(accepts(),"matching glass receivers must reuse");
+    b.it.id++;
+    require(!accepts(),"different glass materials must not share a sample");
+    b.it.id=a.it.id;
+    b.it.wo.z=-1.f;
+    require(!accepts(),"opposite sides of glass must reject reuse");
+    a.it.wo.z=-1.f;
+    require(accepts(),"matching interior glass receivers must reuse");
+    a.glass=b.glass=false;
+    b.it.id++;
+    require(accepts(),"regular materials still match by guides");
+    std::cout<<"PASS transmission reuse gates\n";
+}
+namespace prefix_test {
+using Float4x4=std::array<proposal_test::Float4,3>;
+__TRANSFORM_VECTOR__
+void check(){
+    // Two parallel interfaces. The two refractions cancel in direction,
+    // but leave a lateral offset in the physical endpoint.
+    struct Camera {
+        Float3 origin()const{return{3,0,1};}
+        Float3 direction()const{return{.6f,0,.8f};}
+    } ray;
+    auto camera=&ray;
+    Float3 d=ray.direction(), inside={.4f,0,std::sqrt(.84f)};
+    Float3 point=ray.origin()+d*2.f+inside+d*3.f;
+    Float travelled=6.f;
+    Float4x4 matrix={{{{1,0,0},0},{{0,1,0},0},{{0,0,1},0}}};
+    __VIRTUAL_POINT__
+    require(length(virtual_point-point)>.2f,"test must distinguish the offset exit");
+    near(length(virtual_point-ray.origin()-d*6.f),0.f,1.e-6f,"unfolded hit must project back to the camera ray");
+    matrix[0].wi={0,0,-1};matrix[2].wi={1,0,0};
+    Float3 delta={1,2,3},previous_virtual_point;
+    __PREVIOUS_POINT__
+    near(length(previous_virtual_point-virtual_point-Float3{-3,2,1}),0.f,1.e-6f,"rotate only receiver motion");
+}
+}
+void depth_guide_test(){
+    prefix_test::check();
+    Receiver a,b;
+    auto accepts=[&](float projected_depth=8.f){
+        return similar(a,b,.8f,.1f,projected_depth);
     };
     require(accepts(),"identical receivers must reuse");
     a.depth=2.f;
     require(accepts(8.f)&&!accepts(2.f),"the previous-camera predicted depth must control reprojection");
     b.normal={0,0,-1};
-    require(!accepts()&&accepts(8.f,true),"geometry fallback must bypass the normal and depth gates");
+    require(!accepts(),"reprojection must reject an opposite-facing surface");
+    b.normal=a.normal;
+    require(!accepts(12.f),"an exposed background must reject the previous occluder even on the last attempt");
     b.plane_hash++;
-    require(!accepts(8.f,true),"the same geometry fallback cannot cross a private plane branch");
+    require(!accepts(),"reprojection cannot cross a private plane branch");
     b=a;b.roughness.y=.99f;
-    require(!accepts(2.f,true),"roughness boundary must reject fallback reuse");
+    require(!accepts(2.f),"roughness boundary must reject reuse");
     b=a;b.diffuse_guide=make_float3(.8f);
-    require(!accepts(2.f,true),"diffuse guide boundary must reject fallback reuse");
+    require(!accepts(2.f),"diffuse guide boundary must reject reuse");
     b=a;b.specular_guide=make_float3(.8f);
-    require(!accepts(2.f,true),"specular guide boundary must reject fallback reuse");
+    require(!accepts(2.f),"specular guide boundary must reject reuse");
     b=a;b.valid=false;
-    require(!accepts(2.f,true),"invalid history cannot supply a temporal sample");
+    require(!accepts(2.f),"invalid history cannot supply a temporal sample");
     std::cout<<"PASS ReSTIR GI projected depth, receiver normals, materials and private branch gates\n";
 }
 namespace reuse_pixel_test {
@@ -399,6 +451,49 @@ uint search_budget(uint requested, bool spatial=true) {
     __SPATIAL_BUDGET__
     return count;
 }
+namespace neighbor_test {
+struct Float2 {float x,y;};
+struct Int2 {int x,y;bool operator==(const Int2&)const=default;};
+Float2 operator*(Float2 a,float scale){return {a.x*scale,a.y*scale};}
+Int2 operator+(Int2 a,Int2 b){return {a.x+b.x,a.y+b.y};}
+Int2 operator-(Int2 a,int b){return {a.x-b,a.y-b};}
+Int2 make_int2(int v){return {v,v};}
+Int2 make_int2(Int2 v){return v;}
+Int2 make_int2(Float2 v){return {int(v.x),int(v.y)};}
+Float2 round(Float2 v){return {std::round(v.x),std::round(v.y)};}
+Int2 clamp(Int2 v,Int2 lo,Int2 hi){return {std::clamp(v.x,lo.x,hi.x),std::clamp(v.y,lo.y,hi.y)};}
+void check(){
+    GIParam param;
+    param.s_radius=1.f;
+    Int2 pixel{400,300},resolution{1920,1080};
+    struct Offsets {Float2 read(uint i){return i==0 ? Float2{.85f,-.1f} : Float2{-.85f,.1f};}} neighbors_;
+    Uint start=8191u;
+    Receiver surface;
+    __NEIGHBOR_PIXEL__;
+    auto accepted=[&](){
+        Uint index=pixel.x+pixel.y*resolution.x;
+        int neighbors=0;
+        for(Uint i=0;i<2;++i){
+            __NEIGHBOR_GATE__
+            ++neighbors;
+        }
+        return neighbors;
+    };
+    require(neighbor_pixel(0)==Int2{399,300} && neighbor_pixel(1)==Int2{401,300},
+            "unit-radius disk must reach both adjacent pixels across table wrap");
+    require(accepted()==2,"both distinct neighbors should be used");
+    pixel.x=0;
+    require(accepted()==1,"clamping at the edge must not count the center twice");
+    pixel.x=400;
+    param.s_radius=30.f;
+    require(neighbor_pixel(1).x>410,"opaque surfaces use the configured radius");
+    surface.glass=true;
+    require(neighbor_pixel(1).x==404,"refraction must draw from a local neighborhood");
+    param.s_radius=0.f;
+    require(accepted()==0,"zero radius must not multiply the center reservoir mass");
+    std::cout<<"PASS ReSTIR GI spatial rounding, table wrap and center exclusion\n";
+}
+}
 void history_test(){
     require(history_mass(10,50)==10,"full-rate GI must retain the configured history limit");
     require(history_mass(6,50)==6&&history_mass(18,50)==18,"honor short and long histories");
@@ -422,9 +517,11 @@ int main(int argc,char**argv){
         require(argc==2,"choose analytical fixture");std::string which=argv[1];
         if(which=="proposal")proposal_test::check();
         else if(which=="codec")codec_test();else if(which=="jacobian")jacobian_test();
+        else if(which=="transmission")transmission_test();
         else if(which=="gain")gain_test();else if(which=="mis")mis_test();
         else if(which=="depth")depth_guide_test();else if(which=="history")history_test();
         else if(which=="reuse_pixel")reuse_pixel_test::check();
+        else if(which=="neighbors")neighbor_test::check();
         else if(which=="reuse_streams")reuse_pixel_test::check_streams();
         else require(false,"unknown fixture");return 0;
     }catch(const std::exception&e){std::cerr<<e.what()<<'\n';return 1;}
@@ -442,6 +539,12 @@ def _binary():
     helpers = source[start:end]
     header = HEADER.read_text(encoding='utf-8-sig')
     program = SHIM.replace('__PRODUCTION_HELPERS__', helpers)
+    prefix = SOURCE.with_name('restir_gi_candidate.cpp').read_text(encoding='utf-8-sig')
+    program = program.replace('__TRANSFORM_VECTOR__', ''.join(body(prefix, 'Float3 transform_vector(')))
+    for marker, start in [('__VIRTUAL_POINT__', 'Float3 virtual_point ='),
+                          ('__PREVIOUS_POINT__', 'previous_virtual_point = virtual_point +')]:
+        i = prefix.index(start)
+        program = program.replace(marker, prefix[i:prefix.index(';', i)+1])
     result = HEADER.with_name('restir_gi_candidate.h').read_text(encoding='utf-8-sig')
     program = program.replace('__CANDIDATE_STORAGE__', _struct(result, 'ReSTIRGICandidate'))
     program = program.replace('__CANDIDATE_RESULT__', _struct(result, 'CandidateTraceResult'))
@@ -458,7 +561,10 @@ def _binary():
     temporal = body(source, 'void ReSTIRGI::compile_temporal(')[1]
     program = program.replace('__HISTORY_CLAMP__', temporal[temporal.index('history.M = min('):temporal.index('history.age +=')])
     spatial = body(source, 'void ReSTIRGI::compile_spatial(')[1]
-    program = program.replace('__SPATIAL_BUDGET__', spatial[spatial.index('Uint count ='):spatial.index('auto neighbor_pixel')].replace('$if', 'if'))
+    program = program.replace('__NEIGHBOR_PIXEL__', ''.join(body(spatial, 'auto neighbor_pixel =')).replace('Float2 offset =', spatial[spatial.index('Float radius ='):spatial.index('auto neighbor_pixel')] + 'Float2 offset ='))
+    gate = spatial[spatial.index('Int2 p = neighbor_pixel(i);'):spatial.index('auto neighbor_surface =')]
+    program = program.replace('__NEIGHBOR_GATE__', gate.replace('$if', 'if').replace('$continue', 'continue'))
+    program = program.replace('__SPATIAL_BUDGET__', spatial[spatial.index('Uint count ='):spatial.index('Float radius =')].replace('$if', 'if'))
     dispatch = body(source, 'CommandBatch ReSTIRGI::dispatch_final(')[1]
     end = dispatch.index(';', dispatch.index('previous_jitter_ = param.camera_jitter')) + 1
     program = program.replace('__DISPATCH_HISTORY__', dispatch[dispatch.index('bool history_valid'):end])
@@ -506,6 +612,10 @@ def test_restir_gi_proposal_mass_pdf_and_endpoint():
     _run('proposal')
 
 
+def test_glass_reuse_checks_interface_side_and_material():
+    _run('transmission')
+
+
 def test_restir_gi_final_mis_partition_and_clamp_boundaries():
     _run('mis')
 
@@ -521,13 +631,17 @@ def test_restir_gi_spatial_pixel_permutation_and_padded_workgroups():
     _run('reuse_pixel')
 
 
+def test_restir_gi_spatial_neighbors_exclude_center():
+    _run('neighbors')
+
+
 def test_restir_gi_native_temporal_and_spatial_streams():
     _run('reuse_streams')
 
 
 if __name__ == '__main__':
     try:
-        for fixture in ('codec', 'jacobian', 'proposal', 'gain', 'mis', 'depth', 'history', 'reuse_pixel', 'reuse_streams'):
+        for fixture in ('codec', 'jacobian', 'proposal', 'gain', 'transmission', 'mis', 'depth', 'history', 'neighbors', 'reuse_pixel', 'reuse_streams'):
             _run(fixture)
     except SkipTest as reason:
         print(reason)

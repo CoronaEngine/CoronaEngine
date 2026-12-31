@@ -254,22 +254,52 @@ int main(int argc, char** argv) try {
     auto camera = method(world, "create_camera").get<ObjectRef>();
     settle();
     auto settings = get(camera, "vision").get<VisionSettings>();
-    check(settings.render_mode == "path_tracing", "default render mode");
-    auto overrides = Json::parse(R"({"restir_settings":{"indirect":{"spatial":{"sample_num":4}}},"reblur_settings":{"max_history":63}})");
+    check(settings.render_mode == "restir" && settings.denoiser == "relax" && settings.denoise,
+          "default ReSTIR with RELAX enabled");
+    auto overrides = Json::parse(R"({"accumulation":true,"restir_settings":{"indirect":{"spatial":{"sample_num":4}}},"reblur_settings":{"max_history":63}})");
     method(camera, "apply_vision", {settings, overrides});
-    settings.render_mode = "restir";
+    settings.render_mode = "path_tracing";
     settings.denoiser = "reblur";
     settings.denoise = true;
     check(registry.set(camera, "vision", settings, api).ok(), "change vision mode");
     settle();
     auto vision = get(camera, "vision").get<VisionSettings>();
-    check(vision.render_mode == "restir" && vision.denoiser == "reblur" && vision.denoise, "vision settings");
+    check(vision.render_mode == "path_tracing" && vision.denoiser == "reblur" && vision.denoise, "vision settings");
     const auto restir = Json::parse(Corona::API::get_requested_vision_restir_settings());
     check(restir == overrides["restir_settings"], "preserve GI settings");
     check(Json::parse(Corona::API::get_requested_vision_reblur_settings()) == overrides["reblur_settings"], "REBLUR settings");
+    const auto parameters = [&] { return method(camera, "vision_parameters").get<Json>(); };
+    const auto check_switches = [&](bool sr, bool fg) {
+        const auto state = parameters();
+        check(state["super_resolution"] == sr && state["frame_generation"] == fg &&
+              state["accumulation"] == true && state["restir_settings"] == restir &&
+              state["reblur_settings"] == overrides["reblur_settings"], "independent vision switches");
+    };
+    const auto set_switch = [&](const char* key, bool enabled) {
+        method(camera, "apply_vision", {settings, Json{{key, enabled}}});
+    };
+    check_switches(false, false);
+    set_switch("frame_generation", true);
+    check_switches(false, true);
+    set_switch("super_resolution", true);
+    settle();
+    check_switches(true, true);
+    set_switch("super_resolution", false);
+    check_switches(false, true);
+    set_switch("frame_generation", false);
+    settle();
+    check_switches(false, false);
+    set_switch("super_resolution", true);
+    settle();
+    check_switches(true, false);
+    set_switch("frame_generation", true);
+    check_switches(true, true);
+    check(!registry.invoke(camera, "apply_vision", {settings, Json{{"accumulation", 1}}}, api).ok(),
+          "reject non-boolean vision switches");
     overrides["restir_settings"]["indirect"]["spatial"]["sample_num"] = 0;
     check(!registry.invoke(camera, "apply_vision", {settings, overrides}, api).ok(), "invalid GI settings");
-    method(camera, "apply_vision", {settings, Json{{"reblur_settings", Json::object()}}});
+    method(camera, "apply_vision", {settings, Json{{"reblur_settings", Json::object()}, {"accumulation", false}}});
+    check(parameters()["accumulation"] == false, "pending accumulation change");
     settle();
     check(Json::parse(Corona::API::get_requested_vision_reblur_settings()).empty(), "reset REBLUR");
     check(Json::parse(Corona::API::get_requested_vision_restir_settings()) == restir, "keep GI settings");

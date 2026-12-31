@@ -230,9 +230,9 @@ struct MobFGSR::State {
         root.width = input.width;
         root.height = input.height;
         root.flags = (count > 1 ? 4u : 0u) | (!velocity_valid[current ^ 1] ? 16u : 0u);
-        // Midpoint, depth and luminance thresholds, reconstruction weight.
-        root.a = {0.5f, 0.0028f, 0.13f, 0.81f};
-        root.b = {1.f, 0.34f, 0, 0};
+        // Interpolation midpoint, depth threshold and depth mapping scale.
+        root.a = {0.5f, 0.0028f, 0, 0};
+        root.b = {1.f, 0, 0, 0};
         root.c = {float(output.width), float(output.height), 0, 0};
         return root;
     }
@@ -248,8 +248,9 @@ Buffer MobFGSR::push(Commands& cmds, const Frame& frame, Extent output, bool cut
     checkFrame(frame);
     const auto n = frame.size.pixels();
     const auto pixels = output.pixels();
-    require(frame.size == Extent{(output.width + 1) / 2, (output.height + 1) / 2},
-            "Mob-FGSR expects a half-resolution input");
+    const bool upscale = frame.size != output;
+    require(!upscale || frame.size == Extent{(output.width + 1) / 2, (output.height + 1) / 2},
+            "Mob-FGSR expects native or half-resolution input");
     auto& s = *state_;
     const bool resize = s.input != frame.size || s.output != output;
     if (cut || resize) s.count = 0;
@@ -257,14 +258,15 @@ Buffer MobFGSR::push(Commands& cmds, const Frame& frame, Extent output, bool cut
         s.output = output;
         for (int i = 0; i < 2; ++i) {
             s.frames[i] = {frame.size, allocate(n), allocate(n)};
-            s.sr_frames[i] = allocate(pixels);
+            // At native resolution the saved real color already is the warp endpoint.
+            s.sr_frames[i] = upscale ? allocate(pixels) : s.frames[i].color;
         }
         s.z_buffer = {};
         s.winners = {};
         s.motion = {};
         s.input = frame.size;
     }
-    if (!s.lut) {
+    if (upscale && !s.lut) {
         s.lut = allocate(32 * 32 * 16, 4);
         cmds.push_back(Buffer::upload(sizeof(shader::mobWeights), shader::mobWeights).copyTo(s.lut));
     }
@@ -278,6 +280,7 @@ Buffer MobFGSR::push(Commands& cmds, const Frame& frame, Extent output, bool cut
     // on the same GPU queue, including depth and motion from the same I-frame.
     cmds.push_back(frame.color.copyTo(cur.color, 0, 0, n * 16u));
     cmds.push_back(frame.guides.copyTo(cur.guides, 0, 0, n * 16u));
+    if (!upscale) return cur.color;
     append(cmds, s.sr, s.parameters(), groups(output),
            {{1, prev.guides},
             {2, cur.color},
@@ -314,12 +317,11 @@ void MobFGSR::interpolate(Commands& cmds, const Buffer& output) {
            {{1, prev.guides}, {3, cur.guides}, {4, s.z_buffer}, {5, s.winners}, {6, s.motion, Use::Write}});
     append(cmds, s.warp, root, groups(s.output),
            {{1, prev.guides},
-            {2, cur.color},
             {3, cur.guides},
             {6, s.motion},
             {7, output, Use::Write},
-            {8, s.lut},
-            {9, s.sr_frames[k ^ 1]}});
+            {9, s.sr_frames[k ^ 1]},
+            {10, s.sr_frames[k]}});
 }
 
 }  // namespace vision::papers

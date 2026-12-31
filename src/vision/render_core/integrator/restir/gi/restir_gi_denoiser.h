@@ -1,4 +1,5 @@
 #pragma once
+#include "../screen_field.h"
 #include "render_core/denoiser/ReBLUR/filter.h"
 
 // Typed DSL translation of the StablePlanes helper mathematics.
@@ -10,8 +11,8 @@ static_assert(offsetof(reblur::Guide, normal_roughness) == 32u && offsetof(reblu
 // Host pointers are only dereferenced while building an enabled kernel AST.
 // Disabled storage captures no resource and creates no extra GPU expressions.
 struct NativeReblurStorage {
-    GpuBuffer<float4> *diffuse{}, *specular{};
-    GpuBuffer<float> *motion_y{};
+    restir::ScreenField<float4> *diffuse{}, *specular{};
+    restir::ScreenField<float> *motion_y{};
     uint pixels{};
     [[nodiscard]] bool enabled() const noexcept { return diffuse != nullptr; }
     [[nodiscard]] Uint address(const Uint &pixel, const Uint &plane) const noexcept { return plane * pixels + pixel; }

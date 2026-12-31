@@ -10,6 +10,8 @@ namespace Corona::Systems::Vision {
 
 void sync_vision_camera(::vision::Pipeline& pipeline, const CameraDevice& camera) {
     sync_vision_camera(pipeline, camera, camera.width, camera.height);
+    // Scene setup may use the sensor before the first render submission.
+    pipeline.scene().sensor()->update_device_data();
 }
 
 void sync_vision_camera(::vision::Pipeline& pipeline, const CameraDevice& camera, unsigned width, unsigned height) {
@@ -32,7 +34,8 @@ void sync_vision_camera(::vision::Pipeline& pipeline, const CameraDevice& camera
     // both histories, even when the field of view itself has not changed.
     invalidate |= change.projection ||
         (change.pose && pipeline.frame_buffer()->enable_accumulation());
-    sensor->update_device_data();
+    // Pipeline::upload_data stages the current and previous matrices together
+    // on the render stream before each real frame, including offline subframes.
 
     if ((change.pose || change.projection || invalidate) &&
         std::getenv("CORONA_VISION_CAMERA_LOG") != nullptr) {

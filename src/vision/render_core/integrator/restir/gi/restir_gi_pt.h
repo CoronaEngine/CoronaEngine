@@ -83,6 +83,13 @@ struct PTSurfaceView {
     std::array<Float4, 6> parameters{make_float4(0.f), make_float4(0.f), make_float4(0.f),
                                    make_float4(0.f), make_float4(0.f), make_float4(0.f)};
 
+    [[nodiscard]] Bool transmission_receiver() const noexcept {
+        return pt_transmissive(parameters[4].z, parameters[0].w);
+    }
+    [[nodiscard]] Bool transmission_path() const noexcept {
+        return transmission_receiver() || prefix_has_transmission(plane_hash);
+    }
+
     void load_parameters() const noexcept {
         for (uint i = 0u; i < 6u; ++i) gi_principled::row(i) = parameters[i];
     }

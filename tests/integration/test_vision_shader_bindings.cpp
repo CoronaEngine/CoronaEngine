@@ -18,11 +18,15 @@
 void check_shader_comment_identity();
 
 namespace binding_test {
+struct Record {
+    unsigned id, tag;
+};
 struct WriteParams {
     ocarina::Buffer<unsigned> data;
     unsigned increment;
 };
 }
+OC_STRUCT(binding_test, Record, id, tag) {};
 VISION_GPU_PARAMS(binding_test, WriteParams, data, increment) {};
 
 namespace {
@@ -30,6 +34,60 @@ using namespace ocarina;
 
 void expect(bool condition, const char *message) {
     if (!condition) throw std::runtime_error(message);
+}
+
+constexpr uint2 field_size = make_uint2(1920u, 1080u);
+constexpr auto mixed_layout = [](auto &r) { texture(r.id); buffer(r.tag); };
+
+void check_field2d_allocations(Device &device) {
+    auto &stats = MemoryStats::instance();
+    const auto before = stats.snapshot().size();
+    constexpr size_t pixels = field_size.x * field_size.y;
+    {
+        auto field = device.create_field2d<binding_test::Record>(field_size, mixed_layout, "field", pixels + 1);
+        const auto live = stats.snapshot();
+        expect(live.size() == before + 2 && live[before].kind != live[before + 1].kind,
+               "Vision must track one Field2D buffer and one texture");
+        for (size_t i = before; i < live.size(); ++i) {
+            const auto words = live[i].kind == GpuAllocation::Kind::Buffer ? pixels + 1 : pixels;
+            expect(live[i].name == "field" && live[i].size == words * sizeof(uint), "Field2D name or capacity");
+        }
+    }
+    expect(stats.snapshot().size() == before, "Field2D resources must expire with their owner");
+    std::cout << "PASS: Vision tracks Field2D allocations and lifetime\n";
+}
+
+void check_field2d_cache(Device &device, Stream &stream) {
+    using namespace binding_test;
+    auto first = device.create_field2d<Record>(field_size, mixed_layout);
+    auto second = device.create_field2d<Record>(field_size, Storage::Buffer);
+    auto third = device.create_field2d<Record>(field_size, mixed_layout);
+    auto output = device.create_buffer<uint2>(1);
+    auto prepare = [&](const Field2D<Record> &field, uint id) {
+        Kernel store = [&](Uint value) {
+            RecordVar r;
+            r.id = value;
+            r.tag = value + 1u;
+            field.write(dispatch_idx().xy(), r);
+        };
+        stream << device.compile(store, "field2d_init")(id).dispatch(field_size);
+        Kernel load = [&] {
+            auto r = field.read(make_uint2(field_size.x - 1u, field_size.y - 1u));
+            output.write(0u, make_uint2(r.id, r.tag));
+        };
+        return device.compile(load, "field2d_cache", {.reuse_static_program = true});
+    };
+    auto a = prepare(first, 11u), b = prepare(second, 22u), c = prepare(third, 33u);
+    auto check = [&](auto &shader, uint id) {
+        uint2 result{};
+        stream << shader().dispatch(1u) << output.download(&result) << synchronize() << commit();
+        expect(result.x == id && result.y == id + 1u, "cached Field2D shader used stale bindings");
+    };
+    check(a, 11u);
+    check(b, 22u);
+    check(c, 33u);
+    check(a, 11u);
+    std::cout << "PASS: Field2D layout switching preserves cached shader bindings\n";
 }
 
 #ifdef _WIN32
@@ -573,6 +631,8 @@ int main(int argc, char **argv) {
         if (argc == 2 && std::string_view{argv[1]} == "--comments-only") return 0;
         auto device = Device{};
         auto stream = device.create_stream();
+        check_field2d_allocations(device);
+        check_field2d_cache(device, stream);
         check_compute_early_return(device, stream);
         check_shared_submission(device);
         check_printer_counter(device);

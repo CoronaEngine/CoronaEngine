@@ -159,7 +159,8 @@ def _build(parsed):
             handle = world.create_camera(desc)
             vision = live.camera_vision(camera)
             if vision:
-                overrides = {k: vision.pop(k) for k in ("restir_settings", "reblur_settings") if k in vision}
+                override_keys = ("restir_settings", "reblur_settings", "accumulation", "super_resolution", "frame_generation")
+                overrides = {k: vision.pop(k) for k in override_keys if k in vision}
                 settings = live.sdk_descriptor(sdk, handle.vision, vision)
                 if overrides:
                     handle.apply_vision(settings, overrides)

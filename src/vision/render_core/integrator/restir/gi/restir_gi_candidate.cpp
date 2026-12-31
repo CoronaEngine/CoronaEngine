@@ -64,11 +64,8 @@ using namespace ocarina;
     return multiply3(old, local);
 }
 
-[[nodiscard]] inline Float3 virtual_position(const Float4x4 &matrix, const Float3 &position,
-                                             const Float3 &pivot) noexcept {
-    Float3 delta = position - pivot;
-    return make_float3(dot(matrix[0].xyz(), delta), dot(matrix[1].xyz(), delta),
-        dot(matrix[2].xyz(), delta)) + pivot;
+[[nodiscard]] inline Float3 transform_vector(const Float4x4 &matrix, const Float3 &v) noexcept {
+    return make_float3(dot(matrix[0].xyz(), v), dot(matrix[1].xyz(), v), dot(matrix[2].xyz(), v));
 }
 
 [[nodiscard]] inline Uint4 pack_hit(const TriangleHitVar &hit) noexcept {
@@ -128,13 +125,13 @@ void PrefixStorage::enqueue(const Uint &plane, const ReSTIRGIPrefixPlaneVar &nod
     p.direction_vertex = make_float4(node.direction_vertex.xyz(), cast<float>(control));
     p.throughput_flags = node.throughput_flags;
     p.controls = as<uint4>(Float4{node.virtual_position});
-    compact_planes.write(plane * pixel_count + dispatch_id(), p);
+    field2d_view(compact_planes).write_at(plane * pixel_count + dispatch_id(), p);
 }
 
 ReSTIRGIPrefixPlaneVar PrefixStorage::dequeue(const Uint &plane) const noexcept {
     if (!compact) return read(plane);
     Uint address = plane * pixel_count + dispatch_id();
-    auto p = compact_planes.read(address);
+    auto p = field2d_view(compact_planes).read_at(address);
     Uint control = cast<uint>(p.direction_vertex.w);
     ReSTIRGIPrefixPlaneVar node;
     node.hit_words = p.hit_words;
@@ -154,6 +151,7 @@ Float4 build_pt_prefix(const PrefixStorage &storage, ReSTIRGI &env, const Uint &
     const auto &swl = env.sampled_wavelengths();
     auto &lights = Toolkit::renderer().light_sampler();
     Bool first_reflection_covered_by_di = false;
+    Bool transmissive = false;
     RayVar camera = Toolkit::frame_buffer().rays().read(dispatch_id())->to_ray();
     Float near_depth = camera->t_min() * dot(camera->direction(), Toolkit::scene().sensor()->device_forward());
     camera->update_origin(camera->origin() + camera->direction() * camera->t_min());
@@ -238,6 +236,9 @@ Float4 build_pt_prefix(const PrefixStorage &storage, ReSTIRGI &env, const Uint &
                         // moves behind glass, the camera's ideal reflection
                         // belongs to the deterministic prefix.
                         $if(depth == 1u) {
+                            $if(gi_principled::captured(it.material_id())) {
+                                transmissive = pt_transmissive(gi_principled::value(18u), gi_principled::value(3u));
+                            };
                             first_reflection_covered_by_di = !BxDFFlag::is_specular(bsdf.flag()) &&
                                 (di_active == 0u || has_remainder);
                         };
@@ -301,15 +302,13 @@ Float4 build_pt_prefix(const PrefixStorage &storage, ReSTIRGI &env, const Uint &
             node.direction_vertex = make_float4(ray->direction(), cast<float>(depth));
             node.throughput_flags = make_float4(beta, select(consumed, 1.f, 0.f));
             node.interiors_branch = make_uint4(as<uint>(eta_scale), cast<uint>(ideal_path), branch, 0u);
-            Float first = as<float>(header.w & 0xfffffffcu);
-            Float3 pivot = camera->origin() + camera->direction() * first;
-            Float3 virtual_point = virtual_position(matrix, point, pivot);
-            // The prefix transform is only available here. Reproject the same
-            // barycentric point through it, including receivers behind glass.
+            // Unfold each segment along the camera ray. The composed rotation
+            // transforms vectors, but later bends must not rotate earlier segments.
+            Float3 virtual_point = camera->origin() + camera->direction() * travelled;
             Float3 previous_virtual_point = virtual_point;
             $if(hit->is_hit() && gbuffer.motion_history_valid != 0u) {
-                Float3 previous = Toolkit::frame_buffer().previous_surface_position(gbuffer, hit);
-                previous_virtual_point = virtual_position(matrix, previous, pivot);
+                Float3 delta = Toolkit::frame_buffer().previous_surface_position(gbuffer, hit) - point;
+                previous_virtual_point = virtual_point + transform_vector(matrix, delta);
             };
             Float view_depth = near_depth + dot(camera->direction() * travelled, Toolkit::scene().sensor()->device_forward());
             node.virtual_position = make_float4(virtual_point, view_depth);
@@ -329,8 +328,7 @@ Float4 build_pt_prefix(const PrefixStorage &storage, ReSTIRGI &env, const Uint &
                 $if(gi_prefix_guide_eligible(hit->is_hit(), consumed, plane)) {
                     reblur::GuideVar guide;
                     auto &sensor = Toolkit::scene().sensor();
-                    Float3 n = normalize(make_float3(dot(matrix[0].xyz(), shading_normal),
-                        dot(matrix[1].xyz(), shading_normal), dot(matrix[2].xyz(), shading_normal)));
+                    Float3 n = normalize(transform_vector(matrix, shading_normal));
                     Float current_z = sensor->linear_depth(virtual_point), previous_z = sensor->prev_linear_depth(previous_virtual_point);
                     Float2 motion = sensor->raster_coord(virtual_point).xy() - sensor->prev_raster_coord(previous_virtual_point).xy();
                     guide.position = make_float4(virtual_point, view_depth);
@@ -353,7 +351,7 @@ Float4 build_pt_prefix(const PrefixStorage &storage, ReSTIRGI &env, const Uint &
     };
     header.w = (header.w & 0xfffffffcu) | dominant_plane;
     pt_prefix_aux_store_controls(aux, dominant_plane, first_reflection_covered_by_di);
-    storage.headers.write(dispatch_id(), header);
+    storage.headers.write(dispatch_id(), header, transmissive);
     return make_float4(zero_if_nan_inf(stable), 0.f);
 }
 

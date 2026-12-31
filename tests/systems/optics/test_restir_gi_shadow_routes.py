@@ -195,8 +195,10 @@ int main() {
 def test_gi_primary_nee_preserves_draws_without_light_lookup():
     source = (ROOT / 'src/vision/base/integral/integrator.cpp').read_text(encoding='utf-8-sig')
     gate = source.index('const bool skip_blocked_eval =')
-    start = source.index('if (!cost_skip_nee && reflection_only_direct')
+    start = source.index('const bool shared_gi_nee =')
     end = source.index('comment("sample bsdf")', start)
+    late = source.index('if (defer_shadow) {', end)
+    resolve = source.index('SampledSpectrum resolve_direct_light(')
     program = r"""
 #include <iostream>
 #include <stdexcept>
@@ -208,13 +210,42 @@ struct Sampler {
     void next_1d() { calls += '1'; }
     void next_2d() { calls += '2'; }
 };
-void run(bool gi, unsigned bounces, bool use_media, bool cost_skip_nee, bool signals) {
+struct Spectrum {
+    float value;
+    Spectrum(float v=0):value(v){}
+    Spectrum(int,float v):value(v){}
+    Spectrum& operator*=(float s){value*=s;return *this;}
+    bool is_zero() const { return value == 0; }
+    Spectrum zero() const { return {0}; }
+};
+Spectrum *spectrum() { static Spectrum s{}; return &s; }
+using SampledSpectrum=Spectrum;
+using Bool=bool;
+using Float=float;
+struct SampledWavelengths{int dimension()const{return 1;}};
+struct LightSample{
+    float p_light=0;
+    struct {float L=1.f,pdf=1.f;} eval;
+    bool valid()const{return eval.pdf>0.f;}
+};
+struct ScatterEval{float f=1.f;float pdf()const{return 1.f;}bool valid()const{return true;}};
+enum class MISMode { ELight, EBSDF, EBoth };
+constexpr int D=0;
+namespace vision {template<int>float MIS_weight(float a,float b){return a/(a+b);}}
+float select(bool c,float a,float b){return c?a:b;}
+__RESOLVE__
+void run(bool gi, unsigned bounces, bool use_media, bool cost_skip_nee, bool signals, bool lit, bool blocked) {
     struct Capture { bool on_signal; } capture{signals};
     struct { bool restir_direct_split, Ld, restir_shadow_connections; Capture *path_capture; }
         hc{gi,true,gi,gi ? &capture : nullptr};
     bool reflection_only_direct=gi, occluded=false;
     struct { float pos=0, ng=1; } it;
-    struct { float p_light=0; } light_sample;
+    LightSample light_sample;
+    light_sample.eval.L=lit ? 1.f : 0.f;
+    SampledWavelengths swl;
+    ScatterEval scatter;
+    auto deferred_eval=&scatter;
+    auto mis_mode_=MISMode::ELight;
     __GATE__
     if (skip_blocked_eval!=(gi && !use_media && !signals))
         throw std::runtime_error("wrong visibility optimization mode");
@@ -222,30 +253,45 @@ void run(bool gi, unsigned bounces, bool use_media, bool cost_skip_nee, bool sig
     auto sampler=&draws;
     unsigned samples=0, shadows=0;
     auto sample_light=[&] { ++samples; sampler->next_1d(); sampler->next_2d(); };
-    auto trace_shadow=[&] { ++shadows; };
+    auto trace_shadow=[&] { ++shadows; occluded=blocked; };
     __ROUTE__
     bool skip=gi && bounces==0 && !use_media && !cost_skip_nee;
+    bool late=gi && signals && !use_media && !cost_skip_nee;
+    if (late && shadows) throw std::runtime_error("traced before signal evaluation");
+    Spectrum Ld{lit && !occluded && !cost_skip_nee ? 1.f : 0.f};
+    __LATE__
+    if (Ld.value != float(lit && !skip && !blocked && !cost_skip_nee))
+        throw std::runtime_error("visibility changed the direct term");
     if (skip && signals && light_sample.p_light==it.pos)
         throw std::runtime_error("zero light direction at the origin");
-    if (draws.calls!="12" || samples!=!skip || shadows!=(!skip && !cost_skip_nee) || occluded!=skip)
+    if (draws.calls!="12" || samples!=!skip || shadows!=(!skip && !cost_skip_nee && (!late || lit)))
         throw std::runtime_error("unexpected light draw, lookup or visibility query");
 }
 int main(){
+    for(float pdf:{-2.f,0.f,2.f}){
+        LightSample ls;ls.eval.pdf=pdf;
+        auto L=resolve_direct_light(ls,ScatterEval{},false,SampledWavelengths{},true);
+        if(L.value!=(pdf<0.f ? .5f : pdf==0.f ? 0.f : 1.f/3.f))
+            throw std::runtime_error("incorrect delta, invalid or MIS light weight");
+    }
     for (bool gi:{true,false}) for (bool media:{true,false})
         for (bool diagnostic:{true,false}) for (unsigned bounce:{0u,1u,2u})
-            for (bool signals:{true,false}) run(gi,bounce,media,diagnostic,signals);
+            for (bool signals:{true,false}) for (bool lit:{true,false}) for (bool blocked:{true,false})
+                run(gi,bounce,media,diagnostic,signals,lit,blocked);
     std::cout<<"PASS primary GI light sampling dimensions and secondary visibility\n";
 }
 """
     compile_run(program.replace('__GATE__', source[gate:source.index(';',gate)+1])
-                .replace('__ROUTE__', source[start:end]), 'gi-primary-nee')
+                .replace('__RESOLVE__', source[resolve:balanced(source, resolve)])
+                .replace('__ROUTE__', source[start:end])
+                .replace('__LATE__', source[late:balanced(source, late)]), 'gi-primary-nee')
 
 
 def test_blocked_gi_light_still_samples_continuation():
     source = (ROOT / 'src/vision/base/integral/integrator.cpp').read_text(encoding='utf-8-sig')
     guard = source.index('Bool gi_evaluate_direct_light(')
     start = source.index('auto scatter_eval = [&]')
-    end = source.index('Bool is_delta_light', start)
+    end = source.index('return resolve_direct_light(', start)
     program = r"""
 #include <cmath>
 #include <iostream>

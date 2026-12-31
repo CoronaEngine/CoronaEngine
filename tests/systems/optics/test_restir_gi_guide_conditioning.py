@@ -218,7 +218,7 @@ int main(){
             auto terminal=planes.read(address);
             condition_native_reblur_guide(planes,headers,guide,terminal.direction_vertex.xyz(),
                 uint(terminal.direction_vertex.w),headers.read(i)[plane],
-                Uint2{x,y},Uint2{width,height},plane);
+                Uint2{x,y},Uint2{width,height},plane,false);
             guides.write(address,guide);
         }
     '''
@@ -252,6 +252,7 @@ def test_pt_guide_loader_gates_stale_planes_and_reads_valid_miss_neighbors():
     shim = r'''
 #include <array>
 #include <cmath>
+using std::max;
 using Int=int;
 #define $else else
 struct Uint2 {uint x{},y{};};
@@ -339,10 +340,26 @@ template<class T>struct CheckedBuffer {
                 planes.reads=0u;motion_y.reads=0u;material_calls=0u;
                 actual=load_pt_reblur_guide(planes,headers,motion_y,Uint2{1u,1u},
                     Uint2{width,height},plane,material);
-                equal(&actual,&guide,sizeof(actual),"first-vertex or consumed-primary Guide80 changed");
+                auto expected=guide;
+                if(plane==0u)expected.normal_roughness.w=.21f;
+                equal(&actual,&expected,sizeof(actual),"residual filter changed another guide field or plane");
                 equal(&node,&immutable,sizeof(node),"loader mutated immutable terminal source");
                 equal(motion_y.values.data(),immutable_motion_y.data(),sizeof(immutable_motion_y),"loader mutated motionY sidecar");
                 require(planes.reads==1u&&motion_y.reads==1u&&material_calls==1u,"first vertex read neighbors or skipped material/motionY");
+                for(bool consumed:{false,true}){
+                    for(float roughness:{.02f,.08f,.75f}){
+                        guide.normal_roughness.w=roughness;
+                        pt_prefix_store_controls(node,1u,consumed,true);
+                        pt_prefix_store_guide(node,guide);
+                        const auto source=node;
+                        actual=load_pt_reblur_guide(planes,headers,motion_y,Uint2{1u,1u},
+                            Uint2{width,height},plane,material);
+                        expected=guide;
+                        if(plane==0u)expected.normal_roughness.w=std::max(roughness,consumed ? .21f : .08f);
+                        equal(&actual,&expected,sizeof(actual),"unexpected primary or secondary filter footprint");
+                        equal(&node,&source,sizeof(node),"filter floor leaked into transport roughness");
+                    }
+                }
                 ++loader_cases;
                 planes.forbidden[address]=true;
                 motion_y.forbidden[address]=true;
@@ -380,6 +397,31 @@ template<class T>struct CheckedBuffer {
             equal(headers.values.data(),before_headers.data(),sizeof(before_headers),"loader mutated current headers");
             equal(motion_y.values.data(),before_motion_y.data(),sizeof(before_motion_y),"loader mutated motionY sidecar neighbors");
             ++loader_cases;
+            for(uint depth:{PrefixVertexLimit-1u,PrefixVertexLimit}){
+                for(bool ideal:{false,true}){
+                    for(float roughness:{0.f,.1f}){
+                        auto& node=planes.values[address];
+                        pt_prefix_store_controls(node,depth,false,ideal);
+                        guide.normal_roughness.w=roughness;
+                        pt_prefix_store_guide(node,guide);
+                        actual=load_pt_reblur_guide(planes,headers,motion_y,Uint2{1u,1u},
+                            Uint2{width,height},plane,material);
+                        float expected=(depth==PrefixVertexLimit&&ideal&&roughness==0.f) ? .12f : roughness;
+                        require(actual.normal_roughness.w==expected,"incorrect suffix filter footprint");
+                        Bool sparse = expected != .12f;
+                        planes.reads=0u;
+                        const auto relax=load_pt_reblur_guide(planes,headers,motion_y,Uint2{1u,1u},
+                            Uint2{width,height},plane,material,&sparse);
+                        require(sparse==(expected==.12f),"RELAX must filter only a truncated ideal suffix");
+                        // One ray is (1,0,7) against (0,0,1). The other three coincide.
+                        require(std::abs(relax.normal_roughness.w-(expected+.2507627f))<.00001f && planes.reads==5u,
+                                "RELAX lost terminal divergence or the ideal suffix footprint");
+                        require(relax.identity.w==0xc0000003u && relax.identity.z==19u,
+                                "RELAX divergence overwrote motion or branch identity");
+                        require(node.direction_vertex.w==roughness,"suffix filtering changed the terminal");
+                    }
+                }
+            }
             headers.values[center].y=PrefixInvalid;
             planes.forbidden[address]=true;motion_y.forbidden[address]=true;
             planes.reads=0u;motion_y.reads=0u;material_calls=0u;

@@ -119,6 +119,7 @@ void register_scene_objects(Reflection::Registration& batch) {
                  &CameraEntry::vision, &CameraEntry::set_vision>()
         .property<&CameraEntry::position, &CameraEntry::set_position>().meta("editor", false)
         .property<&CameraEntry::fov, &CameraEntry::set_fov>().meta("editor", false).meta("unit", "degrees")
+        .reflect<&CameraEntry::vision_parameters>().meta("editor", false)
         .reflect<&CameraEntry::apply_vision>().meta("editor", false).param("settings").param("overrides")
         .members<&CameraEntry::activate, &CameraEntry::destroy>();
 

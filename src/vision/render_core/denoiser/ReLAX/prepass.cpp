@@ -4,9 +4,12 @@
 namespace vision::relax {
 void Filter::compile_prepass(Device &device) {
     Kernel reconstruct = [](Var<FilterParam> p) {
+        ocarina::configure_block(16u, 8u);
         Uint idx = dispatch_id(); Int2 pos = make_int2(dispatch_idx().xy());
-        auto center = load_guide(p, idx);
-        Float4 d = p.src_diffuse.read(idx), s = p.src_specular.read(idx);
+        skip_empty_group(p);
+        $if(empty_plane(p, idx)) { $return(); };
+        auto center = load_geometry(p, idx);
+        Float4 d = field2d_view(p.src_diffuse).read_at(idx), s = field2d_view(p.src_specular).read_at(idx);
         $if(valid_guide(center)) {
             Float wd = select(d.w != 0.f, 1000.f, 0.f), ws = select(s.w != 0.f, 1000.f, 0.f);
             Float hd = d.w * wd, hs = s.w * ws;
@@ -17,12 +20,12 @@ void Filter::compile_prepass(Device &device) {
                 $for(Int x = -2; x < 3; ++x) {
                     $if((x != 0 || y != 0) && abs(x) <= radius && abs(y) <= radius && inside(pos + make_int2(x, y), p.size)) {
                         Uint tap = pixel_index(pos + make_int2(x, y), p.size);
-                        auto g = load_guide(p, tap);
+                        auto g = load_geometry(p, tap);
                         $if(valid_guide(g)) {
                             Float angle = denoiser::normal_distance(dot(center.normal_roughness.xyz(), g.normal_roughness.xyz()));
                             Float depth = abs(g.position.w - center.position.w) / max(g.position.w, center.position.w);
                             Float w = exp(-.66f * .25f * cast<float>(x * x + y * y)) * linear_step(.03f, 0.f, depth);
-                            Float4 td = p.src_diffuse.read(tap), ts = p.src_specular.read(tap);
+                            Float4 td = field2d_view(p.src_diffuse).read_at(tap), ts = field2d_view(p.src_specular).read_at(tap);
                             Float dw = w * exponential_weight(angle * npd) * cast<float>(td.w != 0.f);
                             Float sw = w * exponential_weight(angle * nps) * cast<float>(ts.w != 0.f);
                             hd += td.w * dw; wd += dw; hs += ts.w * sw; ws += sw;
@@ -32,15 +35,18 @@ void Filter::compile_prepass(Device &device) {
             };
             d.w = hd / max(wd, 1e-6f); s.w = hs / max(ws, 1e-6f);
         };
-        p.dst_diffuse.write(idx, d); p.dst_specular.write(idx, s);
+        field2d_view(p.dst_diffuse).write_at(idx, d); field2d_view(p.dst_specular).write_at(idx, s);
     };
     reconstruct_ = device.compile(reconstruct, "RELAX-HitDistanceReconstruction");
 
     Kernel prepass = [](Var<FilterParam> p) {
+        ocarina::configure_block(16u, 8u);
         Uint idx = dispatch_id(); Int2 pos = make_int2(dispatch_idx().xy());
-        auto center = load_guide(p, idx);
+        skip_empty_group(p);
+        $if(empty_plane(p, idx)) { $return(); };
+        auto center = load_geometry(p, idx);
         $if(!valid_guide(center)) {
-            p.prepass_diffuse.write(idx, make_float4(0.f)); p.prepass_specular.write(idx, make_float4(0.f));
+            field2d_view(p.prepass_diffuse).write_at(idx, make_float4(0.f)); field2d_view(p.prepass_specular).write_at(idx, make_float4(0.f));
             $return();
         };
         Float3 n = center.normal_roughness.xyz();
@@ -56,7 +62,7 @@ void Filter::compile_prepass(Device &device) {
         for (uint lobe = 0u; lobe < 2u; ++lobe) {
             const bool spec = lobe != 0u;
             const auto &source = spec ? p.src_specular : p.src_diffuse;
-            Float4 color = source.read(idx);
+            Float4 color = field2d_view(source).read_at(idx);
             Float requested = spec ? p.settings.specular_prepass : p.settings.diffuse_prepass;
             Float r = spec ? roughness : Float(1.f);
             Float no_d = spec ? abs(dot(n, dominant.xyz())) : Float(1.f);
@@ -82,12 +88,12 @@ void Filter::compile_prepass(Device &device) {
                                                  p.rotator.z * offset.x + p.rotator.w * offset.y);
                     Int2 sample_pos = make_int2(floor(make_float2(pos) + .5f + rotated * radius));
                     $if(inside(sample_pos, p.size)) {
-                        Uint tap = pixel_index(sample_pos, p.size); auto g = load_guide(p, tap);
+                        Uint tap = pixel_index(sample_pos, p.size); auto g = load_geometry(p, tap);
                         $if(spatial_compatible(center, g)) {
                             Float angle = denoiser::normal_distance(dot(n, g.normal_roughness.xyz()));
                             Float w = plane_weight(center, g, p.settings.depth_threshold) * nonexp_weight(angle * normal_param);
                             if (spec) w *= nonexp_weight((g.normal_roughness.w - r) / rough_norm);
-                            Float4 sample = source.read(tap);
+                            Float4 sample = field2d_view(source).read_at(tap);
                             w *= lerp(exponential_weight((sample.w - color.w) / hit_norm), min_hit_weight, 1.f);
                             w *= exp(-.66f * poisson[k][2] * poisson[k][2]);
                             if (spec) {
@@ -106,7 +112,7 @@ void Filter::compile_prepass(Device &device) {
                 } else { sum /= weight_sum; }
             };
             auto &output = spec ? p.prepass_specular : p.prepass_diffuse;
-            output.write(idx, clamp(sum, 0.f, 65504.f));
+            field2d_view(output).write_at(idx, clamp(sum, 0.f, 65504.f));
         }
     };
     prepass_ = device.compile(prepass, "RELAX-PrePass");

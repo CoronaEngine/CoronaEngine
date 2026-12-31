@@ -102,6 +102,7 @@ class FakeScene:
         camera = SimpleNamespace(id=handle, pose=desc["pose"], view=desc.get("view", {}),
                                  projection=desc.get("projection", {}), vision={}, activate=activate)
         def apply_vision(settings, overrides):
+            camera.vision_overrides = overrides
             camera.vision = settings | overrides
         camera.apply_vision = apply_vision
         self.cameras.append(camera)
@@ -204,11 +205,13 @@ def test_a_failed_build_leaves_no_scene_behind(engine, project, monkeypatch):
 
 def test_renderer_overrides_survive_camera_creation(engine, project):
     parsed = project_service._parse(project)
-    settings = {"denoise": False, "restir_settings": {"enabled": True},
-                "reblur_settings": {"blur_radius": 0}}
+    overrides = {"restir_settings": {"enabled": True}, "reblur_settings": {"blur_radius": 0},
+                 "accumulation": True, "super_resolution": False, "frame_generation": True}
+    settings = {"denoise": False, **overrides}
     parsed["scene"]["cameras"][0]["vision"] = settings
     built = project_service._build(parsed)
     assert built["world"].cameras[0].vision == settings
+    assert built["world"].cameras[0].vision_overrides == overrides
 
 
 def test_camera_failure_rolls_back_scene_and_actors(engine, project, monkeypatch):

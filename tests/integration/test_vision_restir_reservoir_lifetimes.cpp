@@ -273,9 +273,30 @@ void check_radiance_storage(vision::Pipeline& pipeline, const char *kind) {
 
 } // namespace
 
+void check_restir_field_capture(ocarina::Device &device) {
+    using namespace ocarina;
+    constexpr auto size = make_uint2(1920u, 1080u);
+    const size_t pixels = size_t(size.x) * size.y;
+    vision::restir::ScreenField<float4> lobes = device.create_field2d<float4>(
+        size, Storage::Buffer, "ReSTIR field capture test", 3u * pixels);
+    // Repeated writes from Fill must reuse the read descriptor, even across planes.
+    Kernel update = [&] {
+        Uint i = dispatch_id();
+        auto value = lobes.read(i);
+        lobes.write(i + uint(pixels), value);
+        lobes.write(i + uint(2u * pixels), value);
+    };
+    require(update.function()->captured_resources().size() == 1u,
+            "ReSTIR field writes must reuse a single captured buffer");
+    auto plane = lobes.view(pixels, pixels);
+    require(plane.offset() == pixels && plane.size() == pixels && lobes.size() == 3u * pixels,
+            "ReSTIR lobe field must preserve plane offsets and capacity");
+}
+
 void check_restir_reservoir_lifetimes(vision::Pipeline& pipeline) {
     pipeline.activate_global_context();
     vision::Global::SceneGpuContextScope scope{pipeline.geometry().bindless_array(), pipeline.device()};
+    check_restir_field_capture(pipeline.device());
     half_motion_storage_checks::run(pipeline);
     check_radiance_storage<vision::DIRadiance>(pipeline, "DI");
     check_radiance_storage<vision::ReSTIRGI>(pipeline, "GI");

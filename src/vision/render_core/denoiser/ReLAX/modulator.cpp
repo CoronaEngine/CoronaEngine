@@ -8,10 +8,10 @@ void Filter::compile_modulation(Device &device) {
         auto g = load_guide(p, i);
         Float4 d = make_float4(0.f), s = make_float4(0.f);
         $if(g.identity.w != 0u && g.position.w > 0.f) {
-            d = pack_signal(p.raw_diffuse.read(i), g.diffuse_factor.xyz());
-            s = pack_signal(p.raw_specular.read(i), g.specular_factor.xyz());
+            d = pack_signal(field2d_view(p.raw_diffuse).read_at(i), g.diffuse_factor.xyz());
+            s = pack_signal(field2d_view(p.raw_specular).read_at(i), g.specular_factor.xyz());
         };
-        p.dst_diffuse.write(i, d); p.dst_specular.write(i, s);
+        field2d_view(p.dst_diffuse).write_at(i, d); field2d_view(p.dst_specular).write_at(i, s);
     };
     pack_ = device.compile(pack, "RELAX-Pack");
 }

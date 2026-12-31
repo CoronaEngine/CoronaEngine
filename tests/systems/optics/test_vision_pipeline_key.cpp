@@ -8,16 +8,16 @@ int main() {
     std::unordered_map<VisionPipelineKey, int, VisionPipelineKeyHash> runtimes;
     const VisionPipelineKey pt{CameraVisionRenderMode::PathTracing};
     const VisionPipelineKey restir{CameraVisionRenderMode::ReSTIR};
-    runtimes[pt] = 1;
+    runtimes[restir] = 1;
     runtimes[VisionPipelineKey{}] = 2;
-    runtimes[restir] = 3;
-    if (runtimes.size() != 2 || runtimes[pt] != 2 || runtimes[restir] != 3)
+    runtimes[pt] = 3;
+    if (runtimes.size() != 2 || runtimes[pt] != 3 || runtimes[restir] != 2)
         throw std::runtime_error("Modes need independent runtimes with stable identity");
     const VisionPipelineKey media_pt{CameraVisionRenderMode::PathTracing, true, {}, 1};
     const VisionPipelineKey edited_media_pt{CameraVisionRenderMode::PathTracing, true, {}, 2};
     runtimes[media_pt] = 4;
     runtimes[edited_media_pt] = 5;
-    if (runtimes.size() != 4 || runtimes[pt] != 2 || runtimes[media_pt] != 4)
+    if (runtimes.size() != 4 || runtimes[pt] != 3 || runtimes[media_pt] != 4)
         throw std::runtime_error("Media policy and source revision need independent runtimes");
     const auto mode = CameraVisionRenderMode::PathTracing;
     if (!vision_media_enabled(mode, true, false, true) ||

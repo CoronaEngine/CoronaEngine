@@ -1,6 +1,7 @@
 #pragma once
 
 #include "resources.h"
+#include "dsl/types/field2d.h"
 #include "core/runtime/dynamic_module.h"
 #include <tuple>
 
@@ -81,6 +82,12 @@ public:
     }
     [[nodiscard]] Stream create_stream() const { return {}; }
     [[nodiscard]] GpuBindlessArray create_bindless_array() const { return {}; }
+
+    template<class T, class Codec = FieldCodec<T>, class Layout>
+    [[nodiscard]] Field2D<T, Codec> create_field2d(uint2 size, Layout &&layout, const string &name = {},
+                                                size_t buffer_capacity = 0) const {
+        return Field2D<T, Codec>::create(*this, size, std::forward<Layout>(layout), name, buffer_capacity);
+    }
 
     template<class T>
     [[nodiscard]] GpuBuffer<T> create_buffer(size_t count, const string &name = {}) const {

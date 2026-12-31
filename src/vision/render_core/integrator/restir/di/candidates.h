@@ -71,6 +71,7 @@ inline void presample_light(const Context &ctx, const Uint2 &position, TSampler 
     if (light_count + bsdf_count == 0u) return reservoir;
     Float2 winner_uv = make_float2(0.f);
     TriangleSample winner_light;
+    const Bool base_only = diffuse_proposal(ctx, surface, bsdf);
     const bool use_proxy = ctx.precompute_light_points;
     // The reservoir represents a continuous area-light sample, so a material
     // with a discrete lobe uses only the light proposal.
@@ -99,7 +100,7 @@ inline void presample_light(const Context &ctx, const Uint2 &position, TSampler 
             } else {
                 const auto eval = bsdf.evaluate(
                     wo, light.direction, sampled_pdf ? MaterialEvalMode::F : MaterialEvalMode::All);
-                target = target_weight(eval, light);
+                target = target_weight(eval, light, base_only, dot(bsdf.shading_frame().normal(), light.direction));
                 if (sampled_pdf) {
                     bsdf_probability = *sampled_pdf;
                 } else {
@@ -208,7 +209,7 @@ inline void presample_light(const Context &ctx, const Uint2 &position, TSampler 
         // Keep the RIS weight normalized by the target that selected this sample.
         // Reuse consumes the exact target with that weight and its ordinary MIS.
         $if(valid_reservoir(reservoir)) {
-            reservoir.target = reflection_target_weight(bsdf, wo, winner_light);
+            reservoir.target = reflection_target_weight(bsdf, wo, winner_light, base_only);
         };
     }
     // Reuse receives one finalized estimate. Null draws still occupy their mixture slots.

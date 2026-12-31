@@ -20,12 +20,15 @@ private:
     uint previous_camera_jitter_{InvalidUI32};
 
 public:
+    [[nodiscard]] bool valid(uint frame, uint camera_jitter) const noexcept {
+        return frame != 0u && previous_camera_jitter_ == camera_jitter;
+    }
     [[nodiscard]] bool begin_frame(uint frame, uint camera_jitter) noexcept {
         // A mode switch changes the sample lattice, even when a caller uses a
         // live setter without explicitly invalidating the whole integrator.
-        bool valid = frame != 0u && previous_camera_jitter_ == camera_jitter;
+        const bool reuse = valid(frame, camera_jitter);
         previous_camera_jitter_ = camera_jitter;
-        return valid;
+        return reuse;
     }
 };
 

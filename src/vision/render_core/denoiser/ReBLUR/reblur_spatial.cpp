@@ -64,7 +64,8 @@ constexpr std::array<float3, 8> spatial_taps{{
     {-.3535533905932738f, -.3535533905932738f, .5f}
 }};
 
-void spatial_filter(Var<Dispatch> &p, uint stage, bool temporal_stabilization, uint prepass_probe = 0u) {
+void spatial_filter(Var<Dispatch> &p, uint stage, bool temporal_stabilization,
+                    bool uniform_material, uint prepass_probe = 0u, bool sparse = false) {
     auto &c = p.constants;
     Int2 pixel = spatial_pixel(c, stage != 1u);
     TileImage tiles{p.inputs.t0};
@@ -88,6 +89,8 @@ void spatial_filter(Var<Dispatch> &p, uint stage, bool temporal_stabilization, u
     Float3 Vv = GetViewVector(c, Xv, true);
     Float NoV = abs(dot(Nv, Vv));
     Float frustum_size = GetFrustumSize(c.gMinRectDimMulUnproject, c.gOrthoMode, z);
+    // The plane-distance transform depends on the surface, not the signal lobe.
+    Float2 geometry_parameters = GetGeometryWeightParams(c.gPlaneDistSensitivity, frustum_size, Xv, Nv, 1.f);
     Float4 rotator = stage == 0u ? Float4{c.gRotatorPre} :
                      stage == 1u ? Float4{c.gRotator} : Float4{c.gRotatorPost};
     Float2 data1 = make_float2(0.f);
@@ -157,7 +160,6 @@ void spatial_filter(Var<Dispatch> &p, uint stage, bool temporal_stabilization, u
             radius *= radius_scale;
             radius = max(radius, c.gMinBlurRadius * smc);
 
-            Float2 geometry_parameters = GetGeometryWeightParams(c.gPlaneDistSensitivity, frustum_size, Xv, Nv, alpha);
             Float normal_parameter = GetNormalWeightParam(alpha, c.gLobeAngleFraction, signal_roughness) / fraction_scale;
             Float2 roughness_parameters = make_float2(0.f);
             if (specular) roughness_parameters = GetRoughnessWeightParams(roughness, saturate(c.gRoughnessFraction * fraction_scale));
@@ -218,11 +220,10 @@ void spatial_filter(Var<Dispatch> &p, uint stage, bool temporal_stabilization, u
             Float4 sum = value;
             Float weight_sum = 1.f;
             Uint rng = denoiser::filter_seed(make_uint2(pixel), c.gFrameIndex);
-            for (uint sample = 0u; sample < spatial_taps.size(); ++sample) {
+            auto tap_uv = [&](uint sample) {
                 Float3 offset = make_float3(spatial_taps[sample]);
                 Float2 uv = make_float2(0.f);
-                if (stage == 0u) uv = ocarina::fma(make_float2(pixel) + .5f, c.gRectSizeInv, rotate_offset(scaled_rotator, offset.xy()));
-                else if (!specular) uv = ocarina::fma(make_float2(pixel) + .5f, c.gRectSizeInv, rotate_offset(scaled_rotator, offset.xy()));
+                if (stage == 0u || !specular) uv = ocarina::fma(make_float2(pixel) + .5f, c.gRectSizeInv, rotate_offset(scaled_rotator, offset.xy()));
                 else {
                     Float2 rotated = rotate_offset(rotator, offset.xy());
                     Float3 point = Xv + T * rotated.x + B * rotated.y;
@@ -239,37 +240,71 @@ void spatial_filter(Var<Dispatch> &p, uint stage, bool temporal_stabilization, u
                 } else {
                     uv = (floor(uv * c.gRectSize) + .5f) * c.gRectSizeInv;
                 }
+                return uv;
+            };
+            auto accumulate = [&](const Float2 &uv, uint first, uint count, bool centered) {
                 Float2 uv_scaled = viewport_uv(c, uv);
-                Float sample_z = UnpackViewZ(c, view_z.sample(uv_scaled, false));
-                Float sample_material = 0.f;
-                Float4 sample_normal = REBLUR_FrontEnd_UnpackNormalAndRoughness(normals.sample(uv_scaled, false), sample_material);
+                Float sample_z = centered ? z : UnpackViewZ(c, view_z.sample(uv_scaled, false));
+                Float sample_material = material;
+                Float4 sample_normal = centered ? normal : REBLUR_FrontEnd_UnpackNormalAndRoughness(normals.sample(uv_scaled, false), sample_material);
                 Float angle = denoiser::normal_distance(dot(N, sample_normal.xyz()));
-                Float3 sample_Xv = ReconstructViewPosition(uv, c.gFrustum, sample_z, c.gOrthoMode);
-                Float w = in_screen_weight(uv);
+                Float3 sample_Xv = centered ? Xv : ReconstructViewPosition(uv, c.gFrustum, sample_z, c.gOrthoMode);
+                Float w = centered ? Float{1.f} : in_screen_weight(uv);
                 w *= ComputeWeight(dot(Nv, sample_Xv), geometry_parameters.x, geometry_parameters.y);
-                Float min_material = specular ? Float{c.gSpecMinMaterial} : Float{c.gDiffMinMaterial};
-                w *= (max(material, min_material) == max(sample_material, min_material)).cast<float>();
+                if (!uniform_material) {
+                    Float min_material = specular ? Float{c.gSpecMinMaterial} : Float{c.gDiffMinMaterial};
+                    w *= (max(material, min_material) == max(sample_material, min_material)).cast<float>();
+                }
                 w *= ComputeWeight(angle, normal_parameter, 0.f);
                 if (specular) w *= ComputeWeight(sample_normal.w, roughness_parameters.x, roughness_parameters.y);
-                Float4 neighbor = denanify(w, signal.sample(uv_scaled, false));
+                Float4 neighbor = denanify(w, centered ? value : signal.sample(uv_scaled, false));
+                // HistoryFix skips missing secondary pixels in this shared pair.
+                if (sparse && !centered)
+                    neighbor = select(sample_z > c.gDenoisingRange, make_float4(0.f), neighbor);
 
                 if (stage == 0u && specular) {
                     Float hs = neighbor.w * _REBLUR_GetHitDistanceNormalization(sample_z, c.gHitDistParams, sample_normal.w);
                     Float distance = length(sample_Xv - Xv) + 1e-6f;
                     Float geometry_weight = w * saturate(hs / distance);
-                    $if(lcg(rng) < geometry_weight) { tracking_distance = min(tracking_distance, hs); };
+                    // Advance the tracking sampler once per original tap.
+                    for (uint j = 0u; j < count; ++j) {
+                        $if(lcg(rng) < geometry_weight) { tracking_distance = min(tracking_distance, hs); };
+                    }
                     w *= c.gUsePrepassNotOnlyForSpecularMotionEstimation;
                     Float t = hs / ocarina::fma(value.w, hit_scale, distance);
                     w *= Lerp(saturate(t), 1.f, saturate((roughness - .5f) * 2.f));
                 }
                 w *= Lerp(min_hit_weight, 1.f, ComputeExponentialWeight(neighbor.w, hit_parameters.x, hit_parameters.y));
-                Float gaussian = exp(-.66f * offset.z * offset.z);
-                // DXC contracts the Gaussian contribution into the scalar
-                // normalization sum, while the signal uses the rounded weight.
-                weight_sum = ocarina::fma(w, gaussian, weight_sum);
-                w *= gaussian;
-                sum += neighbor * w;
+                for (uint j = 0u; j < count; ++j) {
+                    Float tap_radius = spatial_taps[first + j].z;
+                    Float gaussian = exp(-.66f * tap_radius * tap_radius);
+                    // DXC contracts the Gaussian contribution into the scalar
+                    // normalization sum, while the signal uses the rounded weight.
+                    weight_sum = ocarina::fma(w, gaussian, weight_sum);
+                    sum += neighbor * (w * gaussian);
+                }
+            };
+            // Check all eight prepass taps, but only the tighter inner ring in
+            // Blur/PostBlur where checking the outer ring costs more than it saves.
+            const uint first = stage == 0u ? 0u : 4u;
+            const uint count = spatial_taps.size() - first;
+            for (uint j = 0u; j < first; ++j)
+                accumulate(tap_uv(j), j, 1u, false);
+
+            // Reuse only after projection and snapping. Keep each contribution
+            // in order even when the entire group samples the center texel.
+            std::array<Float2, spatial_taps.size()> coords;
+            Bool centered = true;
+            for (uint j = 0u; j < count; ++j) {
+                coords[j] = tap_uv(first + j);
+                centered = centered && all(coords[j] == pixel_uv);
             }
+            $if(centered) {
+                accumulate(pixel_uv, first, count, true);
+            } $else {
+                for (uint j = 0u; j < count; ++j)
+                    accumulate(coords[j], first + j, 1u, false);
+            };
             // Math::PositiveRcp.
             value = sum * PositiveRcp(weight_sum);
             if (stage == 0u && specular)
@@ -298,12 +333,14 @@ PassShader compile_classify(Device &device) {
         Uint2 pixel = tile * 16u + local * make_uint2(2u, 4u);
         ViewZImage view_z{p.inputs.t0};
         Uint sum = 0u;
-        for (uint x = 0u; x < 2u; ++x) {
-            for (uint y = 0u; y < 4u; ++y) {
-                Float z = UnpackViewZ(c, view_z.read(make_int2(pixel + make_uint2(x, y))));
-                sum += (z > c.gDenoisingRange).cast<uint>();
-            }
+        // A partial tile must stay active even with clamped gathers
+        // because the original out-of-bounds depth reads returned zero.
+        for (uint y = 1u; y < 4u; y += 2u) {
+            Float2 uv = (make_float2(pixel) + make_float2(1.f, float(y))) * c.gResourceSizeInv;
+            Float4 z = abs(view_z.gather<0u>(uv) * c.gViewZScale);
+            sum += all(z > make_float4(c.gDenoisingRange)).cast<uint>() * 4u;
         }
+        $if(any(make_int2(tile * 16u + 15u) > c.gRectSizeMinusOne)) { sum = 0u; };
         SharedArray<uint, 32> sums;
         sums.write(local_index, sum);
         synchronize_block();
@@ -337,22 +374,40 @@ PassShader compile_reconstruction(Device &device, bool is_5x5) {
         SharedArray<float4, 240> cached_normals;
         SharedArray<float3, 240> cached_hit_view_z;
         // Each 8x16 CTA lies inside a single 16x16 classification tile.
-        // Every lane participates, including lanes outside a partial rect.
-        $if(is_sky == 0.f) {
-            $for(Uint entry = local_index; entry < shared_width * shared_height; entry += 128u) {
-                Int2 q = origin + make_int2(entry % shared_width, entry / shared_width) - radius;
-                q = clamp(q, make_int2(0), c.gRectSizeMinusOne);
-                Float sample_z = UnpackViewZ(c, view_z.read_in_bounds(q));
-                Float4 sample_normal = REBLUR_FrontEnd_UnpackNormalAndRoughness(normals.read_in_bounds(q));
-                Float2 hit = make_float2(diffuse.read_in_bounds(q).w, specular.read_in_bounds(q).w);
-                cached_normals.write(entry, sample_normal);
-                cached_hit_view_z.write(entry, make_float3(hit, sample_z));
-            };
+        // The tile exit is uniform. In active tiles even out-of-rect lanes reach the barrier.
+        $if(is_sky != 0.f) { $return(); };
+        auto cache = [&](Uint entry, Int2 q, Float4 diff, Float4 spec) {
+            Float sample_z = UnpackViewZ(c, view_z.read_in_bounds(q));
+            Float4 sample_normal = REBLUR_FrontEnd_UnpackNormalAndRoughness(normals.read_in_bounds(q));
+            Float2 hit = make_float2(diff.w, spec.w);
+            cached_normals.write(entry, sample_normal);
+            // Sparse secondary Pack leaves the input pair untouched for missing branches.
+            hit = select(p.sparse_secondary != 0u && sample_z > c.gDenoisingRange, make_float2(0.f), hit);
+            cached_hit_view_z.write(entry, make_float3(hit, sample_z));
         };
-        synchronize_block();
-        $if(is_sky != 0.f || any(pixel > c.gRectSizeMinusOne)) { $return(); };
+        // Keep each lane's center signal for output. Only the halo needs extra reads.
+        Int2 center_pixel = min(pixel, c.gRectSizeMinusOne);
+        Float4 d = diffuse.read_in_bounds(center_pixel), s = specular.read_in_bounds(center_pixel);
         Uint2 shared_center = local + static_cast<uint>(radius);
         Uint center_index = shared_center.y * shared_width + shared_center.x;
+        cache(center_index, center_pixel, d, s);
+        // Top and bottom rows first, then the left and right strips without corners.
+        const uint caps = 2u * radius * shared_width;
+        $if(local_index < shared_width * shared_height - 128u) {
+            Uint2 halo;
+            $if(local_index < caps) {
+                Uint y = local_index / shared_width;
+                halo = make_uint2(local_index % shared_width, y + select(y >= uint(radius), Uint{16u}, Uint{0u}));
+            } $else {
+                Uint side = local_index - caps;
+                Uint x = side % (2u * radius);
+                halo = make_uint2(x + select(x >= uint(radius), Uint{8u}, Uint{0u}), side / (2u * radius) + uint(radius));
+            };
+            Int2 q = clamp(origin + make_int2(halo) - radius, make_int2(0), c.gRectSizeMinusOne);
+            cache(halo.y * shared_width + halo.x, q, diffuse.read_in_bounds(q), specular.read_in_bounds(q));
+        };
+        synchronize_block();
+        $if(any(pixel > c.gRectSizeMinusOne)) { $return(); };
         Float3 center_hit_view_z = cached_hit_view_z.read(center_index);
         Float z = center_hit_view_z.z;
         $if(z > c.gDenoisingRange) { $return(); };
@@ -368,7 +423,6 @@ PassShader compile_reconstruction(Device &device, bool is_5x5) {
         Float diffuse_normal_parameter = GetNormalWeightParam(1.f, 1.f);
         Float specular_normal_parameter = GetNormalWeightParam(1.f, 1.f, roughness);
 
-        Float4 d = diffuse.read_in_bounds(pixel), s = specular.read_in_bounds(pixel);
         Float2 center = center_hit_view_z.xy();
         Float2 weights = make_float2((center.x != 0.f).cast<float>(), (center.y != 0.f).cast<float>()) * 1000.f;
         center *= weights;
@@ -421,21 +475,31 @@ PassShader compile_reconstruction(Device &device, bool is_5x5) {
     return device.compile(kernel, is_5x5 ? "REBLUR-EDSL-HitDistReconstruction5x5" : "REBLUR-EDSL-HitDistReconstruction3x3");
 }
 
-PassShader compile_prepass(Device &device) {
+PassShader compile_prepass(Device &device, bool uniform_material) {
     const char *probe = std::getenv("REBLUR_EDSL_PREPASS_PROBE");
     const uint prepass_probe = probe && (probe[0] >= '1' && probe[0] <= '4') && probe[1] == '\0'
         ? uint(probe[0] - '0') : 0u;
-    Kernel kernel = [prepass_probe](Var<Dispatch> p) {
+    Kernel kernel = [uniform_material, prepass_probe](Var<Dispatch> p) {
         configure_block(8u, 16u);
-        spatial_filter(p, 0u, true, prepass_probe);
+        spatial_filter(p, 0u, true, uniform_material, prepass_probe);
     };
     return device.compile(kernel, "REBLUR-EDSL-PrePass", uniform_pass_options);
 }
 
-PassShader compile_blur(Device &device, bool post, bool temporal_stabilization) {
-    Kernel kernel = [post, temporal_stabilization](Var<Dispatch> p) {
+PassShader compile_blur(Device &device, bool post, bool temporal_stabilization, bool uniform_material) {
+    Kernel kernel = [post, temporal_stabilization, uniform_material](Var<Dispatch> p) {
         configure_block(8u, 16u);
-        spatial_filter(p, post ? 2u : 1u, temporal_stabilization);
+        if (post) {
+            spatial_filter(p, 2u, temporal_stabilization, uniform_material);
+        } else {
+            // Only sparse planes can contain stale HistoryFix signals. Select once
+            // per dispatch so dense layers need no validity mask on any blur tap.
+            $if(p.sparse_secondary != 0u) {
+                spatial_filter(p, 1u, temporal_stabilization, uniform_material, 0u, true);
+            } $else {
+                spatial_filter(p, 1u, temporal_stabilization, uniform_material);
+            };
+        }
     };
     const char *name = post ? (temporal_stabilization ? "REBLUR-EDSL-PostBlur" : "REBLUR-EDSL-PostBlurNoTS")
                             : "REBLUR-EDSL-Blur";

@@ -20,6 +20,8 @@ namespace vision {
 class ReSTIRDI final : private Toolkit {
     static constexpr uint has_history_bit = 1u;
     static constexpr uint same_geometry_bit = 2u;
+    static constexpr uint jitter_bit = 4u;
+    ReservoirHistory sample_history_;
     uint2 extent_{};
     FrameBuffer *frame_buffer_{};
     uint light_count_{};
@@ -34,12 +36,12 @@ class ReSTIRDI final : private Toolkit {
     ReSTIRGI *shared_gi_{};
     bool publish_gi_proposal_{};
     bool lobe_signals_{};
-    GpuBuffer<float4> denoiser_diffuse_, denoiser_specular_, denoiser_bypass_;
-    // Non-owning typed descriptors captured by the compiled shaders.
-    GpuBuffer<uint4> surfaces0_;
-    GpuBuffer<uint2> surface_normals_;
-    GpuBuffer<uint4> previous_hits_, previous_views_;
-    GpuBuffer<restir_di::Reservoir> reservoirs_;
+    restir::ScreenField<float4> denoiser_diffuse_, denoiser_specular_, denoiser_bypass_;
+    // Position history may straddle the shared DI/GI reservoir region.
+    restir::ScreenField<uint4> surfaces0_;
+    restir::ScreenField<uint2> surface_normals_;
+    restir::ScreenField<uint4> previous_hits_, previous_views_;
+    restir::ScreenField<restir_di::Reservoir> reservoirs_;
     GpuBuffer<uint2> ris_;
     GpuBuffer<float4> ris_points_;
     GpuBuffer<float2> neighbors_;
@@ -145,10 +147,10 @@ class ReSTIRDI final : private Toolkit {
     }
 
     void bind_screen_buffers(const DISettings &settings) {
-        const auto bind = [&]<typename T>(GpuBuffer<T> &view, const char *name, uint block_size, uint slices) {
+        const auto bind = [&]<typename T>(restir::ScreenField<T> &view, const char *name, uint block_size, uint slices) {
             const auto storage = frame_buffer_->prepare_screen_storage(
                 name, make_uint2(block_size), size_t(block_size) * block_size * slices * sizeof(T));
-            view = GpuBuffer<T>{storage.template view_as<T>()};
+            view = Field2D<T>::from_buffer(extent_, storage.template view_as<T>());
         };
         if (shared_gi_ && shared_gi_->di_region_size()) {
             const size_t pixels = size_t(extent_.x) * extent_.y;
@@ -156,15 +158,18 @@ class ReSTIRDI final : private Toolkit {
             const size_t positions = shared_gi_->di_position_count();
             // The two position arrays surround the original contiguous DI
             // reservoir slices. Omit any trailing alignment from the view.
-            surfaces0_ = storage.view(0u, storage.size() - positions + pixels);
-            reservoirs_ = storage.view(positions, storage.size() - 2u * positions).view_as<restir_di::Reservoir>();
+            surfaces0_ = Field2D<uint4>::from_buffer(extent_, storage.view(0u, storage.size() - positions + pixels));
+            reservoirs_ = Field2D<restir_di::Reservoir>::from_buffer(extent_,
+                storage.view(positions, storage.size() - 2u * positions).view_as<restir_di::Reservoir>());
         } else if (!std::getenv("VISION_EVAL_DEBUG_DIR")) {
             // A denoiser switch must not leave standalone buffers in the
             // persistent screen-storage map when shared GI resumes.
             const size_t pixels = size_t(extent_.x) * extent_.y;
             const size_t tiled = restir_di::reservoir_slice_size(extent_);
-            surfaces0_ = device().create_buffer<uint4>(2u * pixels, "ReSTIR DI surface position and depth");
-            reservoirs_ = device().create_buffer<restir_di::Reservoir>(restir_di::reservoir_slice_count * tiled, "ReSTIR DI packed reservoir");
+            surfaces0_ = device().create_field2d<uint4>(extent_, Storage::Buffer,
+                "ReSTIR DI surface position and depth", 2u * pixels);
+            reservoirs_ = device().create_field2d<restir_di::Reservoir>(extent_, Storage::Buffer,
+                "ReSTIR DI packed reservoir", restir_di::reservoir_slice_count * tiled);
         } else {
             // The debug readback expects both named screen buffers.
             bind(surfaces0_, "ReSTIR DI surface position and depth", 1u, 2u);
@@ -282,7 +287,7 @@ class ReSTIRDI final : private Toolkit {
                                      reservoirs_, neighbors_, light_primitives_, light_geometry_,
                                      probabilities_, light_bases_, ris_, light_alias_, ris_points_,
                                      !shared_gi_ && environment_index_ != InvalidUI32,
-                                     has_two_sided_emitters_};
+                                     has_two_sided_emitters_, !directional_light_count_ && environment_index_ == InvalidUI32};
         };
         Kernel presample = [&](Uint frame) {
             sampler->load_data();
@@ -324,7 +329,7 @@ class ReSTIRDI final : private Toolkit {
                     // RIS and later passes must use the same SNORM16 normals,
                     // including the geometric normal used to offset the ray.
                     const restir_di::Surface surface{position_depth.xyz(), restir_di::unpack_normal(normals.x),
-                                                     restir_di::unpack_normal(normals.y), position_depth.w};
+                                                     restir_di::unpack_normal(normals.y), position_depth.w, receiver.plane_hash};
                     $if(restir_di::valid_surface(surface)) {
                         reservoir = restir_di::sample_initial(ctx, pixel, surface, bsdf, it.wo, sampler,
                                                               publish_gi_proposal_ ? addressof(gi_proposal) : nullptr,
@@ -338,13 +343,16 @@ class ReSTIRDI final : private Toolkit {
             restir_di::store_reservoir(ctx, pixel, slice, reservoir);
             if (publish_gi_proposal_) fb.hit_bsdfs().write(index, gi_proposal);
         };
-        candidates.function()->set_block_dim(32u, 1u);
+        // Neighboring pixels draw from the same light tile. Keep a warp
+        // local to that tile without changing pixel seeds or reservoir slots.
+        candidates.function()->set_block_dim(8u, 4u);
         candidates_ = device().compile(candidates, "ReSTIR DI initial candidates", {.reuse_static_program = true});
         candidates_.prewarm_compute();
 
         const bool use_temporal = settings.temporal_enabled();
         const bool use_spatial = settings.spatial_enabled();
-        OC_INFO_FORMAT("ReSTIR DI reuse settings: temporal={}, spatial={}", use_temporal, use_spatial);
+        OC_INFO_FORMAT("ReSTIR DI reuse settings: temporal={}, spatial={}, history_limit={}, spatial_radius={}",
+                       use_temporal, use_spatial, settings.history_limit(), settings.spatial_radius());
         Kernel reuse = [&](Uint frame, Uint3 slices, Uint history) {
             Function::current()->require_ray_query_compute_workgroups();
             sampler->load_data();
@@ -368,7 +376,8 @@ class ReSTIRDI final : private Toolkit {
                 };
                 const auto swl = spec->sample_wavelength(sampler);
                 reservoir = restir_di::reuse_direct(ctx, pixel, surface, candidate, canonical, slices.y, swl, bias_mode, sampler,
-                                                     use_temporal, use_spatial, (history & same_geometry_bit) != 0u);
+                                                     use_temporal, use_spatial, settings.spatial_radius(), settings.history_limit(),
+                                                     (history & same_geometry_bit) != 0u, (history & jitter_bit) != 0u);
             };
             restir_di::store_reservoir(ctx, pixel, slices.z, reservoir);
         };
@@ -415,7 +424,8 @@ class ReSTIRDI final : private Toolkit {
                     previous_views_.write(i, receiver.view_words(), false);
                 }
                 {
-                    const auto surface = restir_di::load_surface(ctx, make_int2(pixel), false);
+                    auto surface = restir_di::load_surface(ctx, make_int2(pixel), false);
+                    surface.plane_hash = receiver.plane_hash;
                     const auto reservoir = restir_di::load_reservoir(ctx, pixel, slice);
                     $if(restir_di::valid_surface(surface) && restir_di::valid_reservoir(reservoir)) {
                         const auto sample = restir_di::sample_light(ctx, reservoir.light_index, surface, reservoir->uv());
@@ -443,6 +453,10 @@ class ReSTIRDI final : private Toolkit {
                                             diffuse = split.diffuse;
                                             specular = split.specular;
                                             hit_distance = max(sample.distance, 1e-5f);
+                                        } else if (ctx.split_glossy) {
+                                            $if(restir_di::diffuse_proposal(ctx, surface, bsdf)) {
+                                                specular = contribution * bsdf.specular_fraction_rgb(it.wo, sample.direction);
+                                            };
                                         }
                                     };
                                 });
@@ -451,8 +465,58 @@ class ReSTIRDI final : private Toolkit {
                     };
                 };
             };
+            Float reflection_distance = hit_distance;
+            // A narrow glossy peak and a diffuse base compete for the one reservoir
+            // sample. Estimate just that peak with its own visible-normal draw.
+            if (ctx.split_glossy) {
+                // The native prefix already carries the primary roughness. Reject
+                // broad lobes before reconstructing their material a second time.
+                const Bool possible = shared_shading() ? receiver.primary_roughness <= restir_di::split_roughness : Bool{true};
+                $if(possible && receiver.hit->is_hit() && restir_di::primary_receiver(ctx, receiver.plane_hash)) {
+                    auto it = receiver.interaction();
+                    Float3 wi = make_float3(0.f), weight = make_float3(0.f);
+                    Bool separate = false;
+                    sampler->temporary([&](Sampler *rng) {
+                        constexpr uint reflection_dimension = 1025u;
+                        rng->set_seed(pixel, frame, reflection_dimension);
+                        materials.dispatch(it.material_id(), [&](const Material *material) {
+                            auto bsdf = material->create_evaluator(it, swl);
+                            restir_di::with_narrow_glossy(bsdf, [&](const WeightedLobe &glossy) {
+                                const auto &sf = MaterialRegistry::instance().individual_ns()
+                                    ? glossy->shading_frame() : bsdf.shading_frame();
+                                auto wo = sf.to_local(it.wo);
+                                auto draw = glossy->sample_local(wo, BxDFFlag::All, sampler, TransportMode::Radiance);
+                                wi = sf.to_world(draw.wi);
+                                separate = true;
+                                $if(draw.valid() && same_hemisphere(it.wo, wi, it.ng)) {
+                                    weight = draw.eval.f.vec3() * (glossy.weight() * abs_cos_theta(draw.wi) / draw.eval.pdf());
+                                };
+                            });
+                        });
+                    });
+                    // Replace the original specular term even on a miss. This
+                    // estimate must also run when the RIS reservoir is empty.
+                    $if(separate) {
+                        value -= specular;
+                        specular = make_float3(0.f);
+                        reflection_distance = 0.f;
+                        $if(any(weight > make_float3(0.f))) {
+                            auto surface = restir_di::load_surface(ctx, make_int2(pixel), false);
+                            auto origin = Interaction::custom_offset_ray_origin(surface.position, surface.geometric_normal, wi);
+                            auto light = restir_di::trace_light(ctx, origin, wi, restir_di::ray_epsilon, restir_di::environment_ray_distance);
+                            $if(light.x != InvalidUI32) {
+                                auto sample = restir_di::sample_light(ctx, light.x, surface, make_float2(as<float>(light.z), as<float>(light.w)));
+                                // sample_light returns L / p_light. This ray used the BSDF pdf.
+                                specular = weight * (sample.radiance * sample.pdf);
+                                reflection_distance = sample.distance;
+                                value += specular;
+                            };
+                        };
+                    };
+                };
+            }
             radiance.write_radiance(i, make_float4(value, 1.f));
-            return ReSTIRGI::DirectSignals{make_float4(diffuse, hit_distance), make_float4(specular, hit_distance),
+            return ReSTIRGI::DirectSignals{make_float4(diffuse, hit_distance), make_float4(specular, reflection_distance),
                                           make_float4(bypass, 0.f)};
         };
         if (shared_shading()) {
@@ -549,12 +613,14 @@ public:
         return batch;
     }
 
-    [[nodiscard]] CommandBatch dispatch(uint frame) {
+    [[nodiscard]] CommandBatch dispatch(uint frame, bool jittered) {
         // Reuse only reads the current pixel's candidate. Neighbors use the history slot.
         const uint current = restir_di::final_reservoir_slice(frame);
         const uint3 slices = make_uint3(current, current ^ 1u, current);
-        const bool has_history = previous_frame_ != InvalidUI32 && frame > 0u && previous_frame_ + 1u == frame;
+        const bool same_lattice = sample_history_.begin_frame(frame, uint(jittered));
+        const bool has_history = same_lattice && previous_frame_ != InvalidUI32 && previous_frame_ + 1u == frame;
         uint history = has_history ? has_history_bit : 0u;
+        if (jittered) history |= jitter_bit;
         if (mode_ == "pairwise") {
             const auto resource = geometry().gpu_resource();
             const uint64_t revision = resource->visibility_revision();

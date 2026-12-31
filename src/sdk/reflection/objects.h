@@ -113,6 +113,7 @@ struct CameraEntry {
     View view() const { return camera.view(); }
     Projection projection() const { return camera.projection(); }
     VisionSettings vision() const { return camera.vision(); }
+    Reflection::Data vision_parameters() const;
     bool active() const;
     void set_pose(const Pose&);
     void set_view(const View&);

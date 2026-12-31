@@ -1,6 +1,9 @@
 #include "relax_test_fixture.h"
+#include "render_core/denoiser/ReLAX/utils.h"
 #include <iostream>
 #include <limits>
+
+static void check_packed_layers(relax_test::Fixture &shared);
 
 void check_relax_layers(ocarina::Device &device, ocarina::Stream &stream) {
     using namespace relax_test;
@@ -50,7 +53,197 @@ void check_relax_layers(ocarina::Device &device, ocarina::Stream &stream) {
     stream << f.output_d.download(f.got_d.data()) << synchronize() << commit();
     expect(remaining.empty() && passes == 10u && std::abs(f.got_d[0].x - 4.f) < 1e-4f,
            "synchronized profiling must execute the identical RELAX pass graph");
+    // Exercise a partial 8x4 tile, an occupied miss and an absent branch.
+    // The shared path stores motion in the factor w components. The old
+    // motion column instead holds tile occupancy, which is nonzero here.
+    Fixture shared(device, stream, make_uint2(13u, 7u));
+    shared.filter.prepare(device, shared.size, 3u, true);
+    shared.filter.settings.atrous_iterations = 2u;
+    shared.filter.settings.diffuse_prepass = shared.filter.settings.specular_prepass = 0.f;
+    shared.param.shared_planes = shared.param.compose = 1u;
+    shared.param.base_radiance = shared.output_s.descriptor();
+    shared.param.composite = shared.output_d.descriptor();
+    for (auto &g : shared.guides) {
+        g.diffuse_factor.w = g.specular_factor.w = 0.f;
+        g.motion = make_float2(1.f, 0.f);
+    }
+    std::vector<float4> base(shared.n, make_float4(2.f));
+    stream << shared.output_s.upload(base.data()) << shared.output_d.upload(base.data()) << commit();
+    shared.guides[0].position = make_float4(0.f);
+    shared.guides[1].position = make_float4(1.f, 0.f, 0.f, 0.f);
+    shared.run(0u, 1u);
+    expect(shared.got_d.front().x == 2.f && std::abs(shared.got_d[1].x - 3.2f) < 1e-4f &&
+           std::abs(shared.got_d.back().x - 3.2f) < 1e-4f, "shared RELAX must compose sky and filtered lobes exactly once");
+    const auto previous = shared.guides;
+    for (auto &g : shared.guides) {
+        g.position = make_float4(0.f);
+        g.motion = make_float2(0.f); // Empty occupancy map, including the partial tile.
+    }
+    shared.run(1u, 1u);
+    shared.guides = previous;
+    for (auto &d : shared.d) d.x = 4.f;
+    shared.filter.settings.anti_firefly = 1u;
+    shared.run(2u, 1u);
+    expect(std::abs(shared.got_d.back().x - 7.f) < 1e-3f,
+           "an empty shared plane must invalidate its old packed history");
+
+    // An unrotated split footprint reaches 2 * 1.5 pixels on this row.
+    // A moving split residual may gather its peer, but not an unrelated surface.
+    shared.filter.settings.history_fix_frames = 0.f;
+    shared.filter.settings.anti_firefly = 0u;
+    shared.filter.settings.antilag_reset = 0.f;
+    constexpr uint center = 3u * 13u + 5u, peer = center + 3u;
+    for (auto &g : shared.guides) g.position = make_float4(0.f);
+    for (uint i : {center, peer}) {
+        shared.guides[i] = previous[i];
+        shared.guides[i].diffuse_factor.w = 2.f;
+        shared.guides[i].identity.w |= vision::relax::SplitResidual;
+    }
+    shared.d[center].x = 0.f;
+    shared.d[peer].x = 8.f;
+    shared.run(0u);
+    expect(std::abs(shared.got_d[center].x - 7.f) < 1e-3f, "split residual must average compatible samples");
+    shared.guides[peer].identity.x++;
+    shared.run(0u);
+    expect(std::abs(shared.got_d[center].x - 3.f) < 1e-3f, "split residual must reject a different instance");
+
+    // At the prefix limit the 3x3 footprint reaches one pixel. Inspect
+    // the clamped slow signal before spatial mixing with its adjacent peer.
+    auto slow_center = [&] {
+        shared.run(0u);
+        stream << shared.filter.packed_diffuse().download(shared.got_d.data()) << synchronize() << commit();
+        return shared.got_d[center].x;
+    };
+    shared.guides[peer].position = make_float4(0.f);
+    shared.guides[center].identity.w = 1u | vision::relax::TruncatedSuffix;
+    shared.guides[center + 1u] = shared.guides[center];
+    shared.d[center + 1u].x = 8.f;
+    expect(std::abs(slow_center() - 4.f) < 1e-3f, "truncated suffix must gather a compatible peer");
+    shared.guides[center + 1u].identity.w = 1u | vision::relax::SplitResidual;
+    expect(std::abs(slow_center() - 0.f) < 1e-3f, "primary and truncated residuals must stay separate");
+
+    shared.guides = previous;
+    check_packed_layers(shared);
     std::cout << "PASS: RELAX layer isolation, slot exchange, disappearance and frame invalidation\n";
+}
+
+void check_relax_spatial(ocarina::Device &device, ocarina::Stream &stream) {
+    using namespace relax_test;
+    Fixture shared(device, stream, make_uint2(1920u, 1080u));
+    shared.param.shared_planes = 1u;
+    shared.filter.prepare(device, shared.size, 3u, true);
+    check_packed_layers(shared);
+
+    // Check the wire format independently of the filtering result. In particular
+    // -0 has a nonzero bit pattern, unlike the +0 sentinel for an occupied miss.
+    Kernel check = [](BufferVar<uint4> result) {
+        $if(dispatch_id() != 0u) { $return(); };
+        using Codec = FieldCodec<vision::relax::Spatial>;
+        vision::relax::SpatialVar input;
+        input.normal_roughness = make_float4(0.f, 0.f, -1.f, 1.f);
+        input.depth = as<float>(Uint{0x80000000u});
+        Uint2 bits = Codec::encode(input);
+        auto sample = Codec::decode(bits);
+        auto sky = Codec::decode(make_uint2(1u, 0u));
+        auto empty = Codec::decode(make_uint2(0u));
+        result.write(0u, make_uint4(bits.x, as<uint>(sample.depth), as<uint>(sample.normal_roughness.w),
+                                    cast<uint>(sample->has_depth() && sky->missing() &&
+                                               all(Codec::encode(sky) == make_uint2(1u, 0u)) &&
+                                               all(Codec::encode(empty) == make_uint2(0u)))));
+    };
+    auto verify = device.compile(check, "RELAX-test-spatial-codec");
+    auto output = device.create_buffer<uint4>(1u, "RELAX spatial codec bits");
+    uint4 bits{};
+    stream << verify(output.descriptor()).dispatch(shared.size) << output.download(&bits) << synchronize() << commit();
+    expect(bits.x == (512u | (512u << 10u) | (1023u << 20u)) && bits.y == 0x80000000u &&
+           bits.z == std::bit_cast<uint>(1.f) && bits.w == 1u, "spatial codec must preserve the packed guide format");
+}
+
+static void check_packed_layers(relax_test::Fixture &shared) {
+    using namespace relax_test;
+    auto &device = shared.device;
+    auto &stream = shared.stream;
+    const auto &previous = shared.guides;
+    shared.filter.settings.atrous_iterations = 2u;
+    shared.filter.settings.diffuse_prepass = shared.filter.settings.specular_prepass = 0.f;
+    shared.filter.settings.anti_firefly = 0u;
+    shared.filter.settings.history_fix_frames = shared.filter.settings.antilag_reset = 0.f;
+    const size_t before = shared.filter.allocated_bytes();
+    shared.filter.prepare(device, shared.size, 3u, true, true);
+    const size_t packed_geometry = sizeof(float4) + sizeof(uint) + sizeof(uint2);
+    const size_t saved = 4u * shared.n * (sizeof(float4) + sizeof(vision::relax::GeometryHistory) - packed_geometry);
+    expect(shared.filter.allocated_bytes() + saved == before, "compact scratch and spatial memory");
+    expect(shared.filter.spatial_storage().pixel_storage() == PixelStorage::UINT2, "integer spatial format");
+    shared.filter.reset();
+    shared.filter.settings.antilag_acceleration = 0.f;
+    shared.filter.settings.diffuse_fast_history = shared.filter.settings.diffuse_history;
+    shared.param.compose = 0u;
+    Kernel pack = [](BufferVar<float4> geometry, BufferVar<float4> identity, Texture2DVar spatial) {
+        Uint i = dispatch_id(), n = dispatch_dim().x * dispatch_dim().y;
+        Uint4 id = as<uint4>(geometry.read(n + i));
+        Float4 nr = geometry.read(i);
+        Uint4 a = vision::relax::write_spatial(spatial, id, make_float4(nr.xyz(), 1.f), nr.w);
+        identity.write(i, select(geometry.read(i).w > 0.f, as<float4>(a), make_float4(0.f)));
+    };
+    auto encode = device.compile(pack, "RELAX-test-compact-geometry");
+    std::vector<float4> geometry(2u * shared.n);
+    // Diffuse = (1, 2, 3), specular = (4, 5, 6), motion = (0, 0).
+    std::vector<uint> factors(4u * shared.n);
+    for (uint i = 0; i < shared.n; ++i) {
+        factors[i] = 0x40003c00u;
+        factors[shared.n + i] = 0x44004200u;
+        factors[2u * shared.n + i] = 0x46004500u;
+    }
+    std::vector<half4> signal(shared.n);
+    uint branch = 3u;
+    auto run_packed = [&](uint frame, uint layer, float value, bool present = true) {
+        for (uint i = 0; i < shared.n; ++i) {
+            geometry[i] = previous[i].normal_roughness;
+            geometry[i].w = present ? previous[i].position.w : 0.f;
+            auto id = previous[i].identity;
+            id.z = branch;
+            geometry[shared.n + i] = std::bit_cast<float4>(id);
+            shared.guide_columns[5u * shared.n + i] = make_float4(present ? 1.f : 0.f);
+            signal[i] = make_half4(value, value, value, 1.f);
+        }
+        auto guide = shared.filter.guide_storage();
+        stream << guide.view(0u, geometry.size()).upload(geometry.data())
+               << encode(guide, shared.filter.geometry_storage(), shared.filter.spatial_storage()).dispatch(shared.size)
+               << guide.upload(shared.guide_columns.data())
+               << guide.view(3u * shared.n, shared.n).view_as<uint>().upload(factors.data())
+               << shared.filter.prepass_diffuse().view_as<half4>().view(0u, shared.n).upload(signal.data())
+               << shared.filter.prepass_specular().view_as<half4>().view(0u, shared.n).upload(signal.data());
+        shared.param.frame = frame;
+        stream << shared.filter.dispatch(shared.param, layer)
+               << shared.output_d.download(shared.got_d.data()) << shared.output_s.download(shared.got_s.data())
+               << synchronize() << commit();
+        return shared.got_d.back().x;
+    };
+    expect(std::abs(run_packed(0u, 0u, 1.f) - 1.f) < .002f, "packed partial tile lost its last pixel");
+    for (uint c = 0u; c < 3u; ++c) {
+        expect(std::abs(shared.got_d.back()[c] - float(c + 1)) < .002f &&
+               std::abs(shared.got_s.back()[c] - float(c + 4)) < .002f, "compact RGB factors must survive remodulation");
+    }
+    run_packed(0u, 1u, 8.f);
+    expect(std::abs(run_packed(1u, 0u, 3.f) - 2.f) < .002f, "packed layers must preserve independent history");
+    branch |= 256u;
+    expect(std::abs(run_packed(2u, 0u, 9.f) - 9.f) < .002f, "compact history must compare all nine branch bits");
+    run_packed(3u, 0u, 0.f, false);
+    expect(std::abs(run_packed(4u, 0u, 5.f) - 5.f) < .002f, "missing geometry must reject old packed history");
+
+    shared.filter.settings.atrous_iterations = 5u;
+    shared.filter.settings.anti_firefly = 1u;
+    shared.filter.reset();
+    expect(std::abs(run_packed(0u, 0u, 7.f) - 7.f) < .002f, "five steps must preserve the final partial tile");
+    expect(std::abs(run_packed(1u, 0u, 3.f) - 5.f) < .002f, "anti-firefly must publish independent slow history");
+
+    shared.filter.settings.diffuse_prepass = 1.f;
+    shared.filter.prepare(device, shared.size, 3u, true, true);
+    expect(!shared.filter.compact() && shared.filter.allocated_bytes() == before,
+           "enabling prepass must restore independent scratch");
+    shared.filter.settings.diffuse_prepass = 0.f;
+    shared.filter.prepare(device, shared.size, 3u, true, true);
+    expect(std::abs(run_packed(2u, 0u, 9.f) - 9.f) < .002f, "storage changes must discard incompatible history");
 }
 
 void check_relax_atrous(ocarina::Device &device, ocarina::Stream &stream) {

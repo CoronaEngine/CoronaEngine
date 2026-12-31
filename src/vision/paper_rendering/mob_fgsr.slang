@@ -35,7 +35,8 @@ float4 projectedMotions(uint index, bool linear) {
     float2 m0 = m1;
     if (!linear && !flag(NO_PRIOR_MOTION) && inside(prev)) {
         float4 g0 = previousGuide(nearest(prev));
-        if (abs(depth(g)-depth(g0)) <= pc.a.y) m0 = g0.xy;
+        // Do not extrapolate the old velocity across a stop or reversal.
+        if (abs(depth(g)-depth(g0)) <= pc.a.y && dot(m1,g0.xy)>0.0) m0 = g0.xy;
     }
     float t = pc.a.x;
     // Fig. 3 at t = 0.5. m0 must follow the surface to p0.
@@ -111,37 +112,51 @@ void refineMotion(uint3 id : SV_DispatchThreadID) {
     write4(pc.tex1.z,i,motion);
 }
 
-float3 resample(uint slot, float2 pos, uint2 size) {
+float4 cubicWeights(float t) {
+    float u = 1.0-t;
+    // A stronger negative lobe near integer positions amplifies alternating
+    // columns or rows on repeated subpixel warps. Limit it near both ends.
+    float slope = 0.5+0.29*smoothstep(0.1,0.45,min(t,u));
+    float a = -slope*t*u*u;
+    float b = -slope*u*t*t;
+    return float4(a,u-2.0*a+b,t+a-2.0*b,b);
+}
+
+float3 resample(uint slot, float2 pos, uint2 size, bool centered) {
     int2 base = int2(floor(pos));
     float2 d = frac(pos);
     uint2 offset = uint2(floor(d*31.0+0.5));
     uint lut = pixel(offset,32)*16;
+    float4 wx = cubicWeights(d.x), wy = cubicWeights(d.y);
     float3 color = 0;
+    float3 lo = float3(1e30), hi = float3(-1e30);
     float peak = 0;
     [unroll] for (uint j=0; j<4; ++j) {
-        float4 weights = asfloat(heap[pc.tex2.x].Load4((lut+4*j)*4));
+        float4 weights = centered ? asfloat(heap[pc.tex2.x].Load4((lut+4*j)*4)) : wx*wy[j];
         [unroll] for (uint i=0; i<4; ++i) {
             int2 o = int2(i,j)-1;
             float3 tap = read4(slot,clampedIndex(base+o,size)).xyz;
             peak = max(peak, tap.y);
             color += tap*weights[i];
+            if (all(o>=0) && all(o<=1)) {
+                lo = min(lo,tap);
+                hi = max(hi,tap);
+            }
         }
     }
+    // Bound signed cubic lobes to the four texels bracketing the sample.
+    if (!centered) return clamp(color,lo,hi);
     // Keep signed lobes of the learned filter off the HDR solar disk. Without
     // this guard a tap with radiance ~1e4 produces a black ring after clamping.
     if (peak > 64.0) return bilinear(slot,pos,size).xyz;
     return max(color,0.0);
 }
 
-// Eq. 1 chooses the exposed background at a depth discontinuity.
-// Blend brightness changes and resolve midpoint ties with the earlier I-frame.
-float3 selectPixel(float3 c0, float3 c1, float d0, float d1, bool in0, bool in1) {
-    if (!in0) return c1;
-    if (!in1) return c0;
-    if (d0-d1 > pc.a.y) return c0;
-    if (d1-d0 > pc.a.y) return c1;
-    if (abs(luma(c0)-luma(c1)) <= pc.a.z) return c0;
-    return lerp(c0,c1,pc.a.x);
+// Warp both SR endpoints with the same phase response.
+float3 warpEndpoint(uint slot, float2 pos, uint2 size) {
+    float2 t = frac(pos);
+    float2 q = floor(pos)+lerp(t,smoothstep(0.0,1.0,t),0.55);
+    return bilinear(slot,q,size).xyz;
 }
 
 [numthreads(8,8,1)]
@@ -152,10 +167,23 @@ void reconstruct(uint3 id : SV_DispatchThreadID) {
     float4 motion = read4(pc.tex1.z,nearest(p));
     float2 p0 = p-motion.xy, p1 = p-motion.zw;
     float4 g0 = previousGuide(nearest(p0)), g1 = currentGuide(nearest(p1));
-    // Midpoint ISR combines the previous SR image and the current source image.
-    float3 c0 = resample(pc.tex2.y,toHR(p0),size);
-    float3 c1 = resample(pc.tex0.z,p1-jitter(g1),inputSize());
-    float3 result = selectPixel(c0,c1,depth(g0),depth(g1),inside(p0),inside(p1));
+    // Both SR endpoints are ready. Mixing different resolutions here
+    // would change the appearance of edges on alternating frames.
+    float3 c0 = warpEndpoint(pc.tex2.y,toHR(p0),size);
+    float3 c1 = warpEndpoint(pc.tex2.z,toHR(p1),size);
+    float d0 = depth(g0), d1 = depth(g1);
+    float a = pc.a.x;
+    if (!inside(p0)) a = 1.0;
+    else if (!inside(p1)) a = 0.0;
+    else {
+        // Ease into the exposed background choice at depth discontinuities.
+        float w = smoothstep(pc.a.y,2.0*pc.a.y,abs(d0-d1));
+        a = lerp(a,d0>d1 ? 0.0 : 1.0,w);
+    }
+    // Limit the influence of HDR highlights without changing constant colors.
+    float w0 = (1.0-a)/(1.0+max(0.0,luma(c0)));
+    float w1 = a/(1.0+max(0.0,luma(c1)));
+    float3 result = (w0*c0+w1*c1)/(w0+w1);
     write4(pc.tex1.w,pixel(id.xy,size.x),float4(result,1));
 }
 
@@ -166,6 +194,10 @@ void superResolve(uint3 id : SV_DispatchThreadID) {
     float2 p = toLR(id.xy);
     float4 g = currentGuide(nearest(p));
     float2 prev = p-g.xy;
+    // Centered primary rays have no subpixel phase to accumulate.
+    bool centered = g.z == 0.0;
+    // The primary-ray phase is coherent over the entire frame.
+    float2 offset = jitter(g);
     float3 lo = float3(1e30), hi = float3(-1e30), weighted = 0;
     float total = 0;
     int2 center = int2(floor(p+0.5));
@@ -176,24 +208,46 @@ void superResolve(uint3 id : SV_DispatchThreadID) {
         float3 sampleColor = read4(pc.tex0.z,k).xyz;
         lo = min(lo,sampleColor);
         hi = max(hi,sampleColor);
-        float dist = length(float2(q)+jitter(currentGuide(k))-p);
-        if (dist<=1.0) {
-            float w = 1.0-pc.a.w*dist;
-            weighted += w*sampleColor;
-            total += w;
-        }
+        float2 t = saturate(1.0-abs(float2(q)+offset-p));
+        if (centered) t = lerp(t,smoothstep(0.0,1.0,t),0.48);
+        float w = t.x*t.y / (1.0+1.25*max(luma(sampleColor),0.0));
+        weighted += w*sampleColor;
+        total += w;
     }
     // Normalize the current sample to preserve constant radiance under jitter.
     float3 current = total>0 ? weighted/total : read4(pc.tex0.z,nearest(p)).xyz;
     float3 result = current;
     if (flag(HAS_HISTORY) && inside(prev)) {
         float d0 = depth(previousGuide(nearest(prev)));
-        if (abs(depth(g)-d0) <= pc.a.y) {
-            float3 history = resample(pc.tex2.y,toHR(prev),size);
-            // Keep a low-contrast silhouette from persisting on the sky even
-            // if its residual brightness drops below the change threshold.
-            if (g.w <= 0 || abs(luma(history)-luma(current)) > pc.a.z) history = clamp(history,lo,hi);
-            result = lerp(history,current,pc.b.y);
+        bool sameDepth = abs(depth(g)-d0) <= pc.a.y;
+        if (sameDepth || !centered) {
+            float speed = length(g.xy);
+            float3 history = !centered && speed < 0.001
+                ? read4(pc.tex2.y,pixel(id.xy,size.x)).xyz
+                : resample(pc.tex2.y,toHR(prev),size,centered);
+            float alpha;
+            if (centered) {
+                // Restrict stale history even when both surfaces occur in the
+                // local box. Increase the current weight as screen motion grows.
+                float3 radius = 0.6*(hi-lo)+0.02;
+                history = clamp(history,max(lo,current-radius),min(hi,current+radius));
+                alpha = lerp(0.18,0.26,saturate(speed*0.8));
+            } else {
+                // One of the four phases hits this output pixel directly.
+                // Reduce the contribution of interpolated samples at rest.
+                float2 delta = float2(center)+offset-p;
+                float confidence = saturate(1.0-4.0*dot(delta,delta));
+                float motion = saturate(speed*0.8);
+                alpha = lerp(lerp(0.001,0.10,confidence),0.115,motion);
+                alpha *= lerp(1.0,lerp(0.92,1.24,confidence),motion);
+                // Phase changes alone can switch the nearest surface at a silhouette.
+                if (!sameDepth) alpha = lerp(alpha,0.18,motion);
+                history = clamp(history,lo-0.02,hi+0.02);
+                float wh = (1.0-alpha)/(1.0+max(0.0,luma(history)));
+                float wc = alpha/(1.0+max(0.0,luma(current)));
+                alpha = wc/(wc+wh);
+            }
+            result = lerp(history,current,alpha);
         }
     }
     write4(pc.tex2.z,pixel(id.xy,size.x),float4(result,1));

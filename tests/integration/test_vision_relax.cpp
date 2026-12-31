@@ -6,6 +6,7 @@
 #include <cmath>
 #include <filesystem>
 #include <iostream>
+void check_relax_spatial(ocarina::Device &, ocarina::Stream &);
 void check_relax_layers(ocarina::Device &, ocarina::Stream &);
 #include <limits>
 #include <stdexcept>
@@ -107,17 +108,18 @@ void check_helpers(Device &device, Stream &stream) {
     expect_near(actual_distances[5].z, 10.f, "a black valid endpoint must survive an invalid/disabled peer");
     const float nan = std::numeric_limits<float>::quiet_NaN();
     const float inf = std::numeric_limits<float>::infinity();
-    std::array<float4, 8> signals{
+    std::array<float4, 9> signals{
         make_float4(1.f, 2.f, 3.f, 7.f), make_float4(0.f, 0.f, 0.f, 7.f),
         make_float4(-1.f, 2.f, 3.f, -7.f), make_float4(nan, 2.f, 3.f, 7.f),
         make_float4(1.f, 2.f, 3.f, inf), make_float4(70000.f),
-        make_float4(inf, 2.f, 3.f, 7.f), make_float4(2.f, 6.f, 12.f, 7.f)};
+        make_float4(inf, 2.f, 3.f, 7.f), make_float4(2.f, 6.f, 12.f, 7.f),
+        make_float4(-1.f, 65504.f, 0x1p-24f, -.5f)};
     std::array<float4, 64> ramp{};
     for (uint y = 0; y < 8; ++y) for (uint x = 0; x < 8; ++x)
         ramp[y * 8 + x] = make_float4(float(x + y * 10));
     auto input = device.create_buffer<float4>(signals.size(), "RELAX helper input");
     auto pixels = device.create_buffer<float4>(ramp.size(), "RELAX sampling fixture");
-    auto output = device.create_buffer<float4>(12, "RELAX helper output");
+    auto output = device.create_buffer<float4>(14, "RELAX helper output");
     Kernel kernel = [](BufferVar<float4> in, BufferVar<float4> image, BufferVar<float4> out) {
         for (uint i = 0; i < 8u; ++i)
             out.write(i, vision::relax::pack_signal(in.read(i), make_float3(1.f)));
@@ -125,9 +127,12 @@ void check_helpers(Device &device, Stream &stream) {
         out.write(9u, make_float4(vision::relax::motion_to_uv(make_float2(2.f, -1.f), make_uint2(100u, 50u)), 0.f, 0.f));
         out.write(10u, vision::relax::sample_linear(image, make_float2(3.25f, 3.75f), make_uint2(8u)));
         out.write(11u, vision::relax::sample_bicubic(image, make_float2(3.25f, 3.75f), make_uint2(8u)));
+        Uint2 packed = vision::relax::encode_fp16(in.read(8u));
+        out.write(12u, make_float4(as<float2>(packed), 0.f, 0.f));
+        out.write(13u, vision::relax::decode_fp16(packed));
     };
     auto shader = device.compile(kernel, "RELAX-ReferenceHelpers");
-    std::array<float4, 12> actual{};
+    std::array<float4, 14> actual{};
     stream << input.upload(signals.data()) << pixels.upload(ramp.data())
            << shader(input, pixels, output).dispatch(1u) << output.download(actual.data())
            << synchronize() << commit();
@@ -147,6 +152,12 @@ void check_helpers(Device &device, Stream &stream) {
     // Independently sum the 12 Catmull-Rom taps: 34.979736328125 / .9912109375.
     // Omitting four corners gives the small bias specified by ReLAX's kernel.
     expect_near(actual[11].x, 35.2899014778f, "ReLAX 12-tap bicubic footprint");
+    // Check the actual RGBA16F layout as well as the round trip. Motion is signed.
+    if (std::bit_cast<uint>(actual[12].x) != 0x7bffbc00u || std::bit_cast<uint>(actual[12].y) != 0xb8000001u)
+        throw std::runtime_error("ReLAX compact history must preserve RGBA16F channel order");
+    for (uint c = 0; c < 4; ++c)
+        if (actual[13][c] != signals[8][c])
+            throw std::runtime_error("ReLAX compact history must preserve finite FP16 endpoints and subnormals");
     std::cout << "PASS: RELAX RGB, world hit distance, demodulation, motion and sampling\n";
 }
 }
@@ -163,6 +174,7 @@ int main(int argc, char **argv) {
         else if (group == "temporal") check_relax_temporal(device, stream);
         else if (group == "history") check_relax_history(device, stream);
         else if (group == "atrous") check_relax_atrous(device, stream);
+        else if (group == "spatial") check_relax_spatial(device, stream);
         else if (group == "layers") check_relax_layers(device, stream);
         else throw std::runtime_error("Unknown RELAX test group");
         return 0;

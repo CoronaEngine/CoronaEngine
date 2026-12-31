@@ -97,7 +97,7 @@ class OpticsSystem : public Kernel::SystemBase, private WindowObserver {
     struct RenderView {
         EntityId scene_handle{};
         EntityId camera_handle{};
-        CameraVisionRenderMode vision_mode{CameraVisionRenderMode::PathTracing};
+        CameraVisionRenderMode vision_mode{kDefaultVisionRenderMode};
         bool participating_media{false};
     };
     struct LockedRenderView {
@@ -132,6 +132,7 @@ class OpticsSystem : public Kernel::SystemBase, private WindowObserver {
     VisionPipelineRuntime& get_or_create_runtime(const VisionPipelineKey& key);
     VisionPipelineRuntime& active_vision_runtime();
     struct VisionCameraFeedback {
+        std::optional<VisionFrameInfo> frame;
         std::optional<nlohmann::json> restir_effective, restir_applied;
         std::optional<nlohmann::json> pt_effective, reblur_effective, relax_effective;
         std::optional<nlohmann::json> reblur_contexts;
@@ -180,7 +181,7 @@ class OpticsSystem : public Kernel::SystemBase, private WindowObserver {
     bool sync_engine_vision_lighting(VisionPipelineRuntime& runtime, const EnvironmentDevice& environment);
 
     Corona::CameraVisionRenderMode current_vision_render_mode_{
-        Corona::CameraVisionRenderMode::PathTracing};
+        Corona::kDefaultVisionRenderMode};
     std::size_t last_vision_mode_conflict_signature_{0};
     std::optional<VisionPipelineKey> active_vision_runtime_key_;
     // Declared before the dependents so they are also destroyed first during

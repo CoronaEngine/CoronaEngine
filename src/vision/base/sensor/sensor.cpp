@@ -151,9 +151,13 @@ float3 Sensor::raster_coord(float3 pos) const noexcept {
     return ret;
 }
 
-void Sensor::update_device_data() noexcept {
+void Sensor::update_data() noexcept {
     c2w_ = camera_to_world();
     Photosensory::update_data();
+}
+
+void Sensor::update_device_data() noexcept {
+    update_data();
     upload_immediately();
 }
 

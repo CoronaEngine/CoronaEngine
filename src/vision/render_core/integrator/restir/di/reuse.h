@@ -1,6 +1,7 @@
 #pragma once
 
 #include "brdf.h"
+#include "base/sensor/primary_jitter.h"
 #include "reservoir.h"
 
 namespace vision::restir_di {
@@ -36,11 +37,15 @@ struct ReceiverTargets {
     return same_shadow_receiver(receiver, history) && all(hit == previous_hit) && all(view == previous_view);
 }
 
-[[nodiscard]] inline ReservoirVar read_history(const Context &ctx, const Int2 &pixel, const Uint &slice,
-                                            const Float &history_limit) {
-    ReservoirVar reservoir = load_reservoir(ctx, cast<uint2>(pixel), slice);
-    reservoir.count = min(reservoir.count, history_limit);
-    return reservoir;
+// Narrow glossy lobes move across the light faster than the underlying
+// surface. Limit the confidence of both previous-frame proposals together.
+[[nodiscard]] inline Float glossy_history_limit(Float limit, Float roughness, Bool low_diffuse) {
+    Float blend = saturate((roughness - .04f) / .08f);
+    // On glossy conductors a single retained light can dominate the whole
+    // signal. Restore full confidence gradually as the lobe broadens.
+    Float wide = saturate((roughness - .32f) / .18f);
+    Float cap = select(low_diffuse, min(limit, 2.f + (limit - 2.f) * wide), limit);
+    return min(cap, 1.f + (cap - 1.f) * blend);
 }
 
 [[nodiscard]] inline TriangleSample sample_history(const Context &ctx, const HistoryInput &history,
@@ -52,10 +57,10 @@ struct ReceiverTargets {
     return sample;
 }
 
-[[nodiscard]] inline Float target_at(const TriangleSample &sample, const MaterialEvaluator &bsdf, const Float3 &wo) {
+[[nodiscard]] inline Float target_at(const TriangleSample &sample, const MaterialEvaluator &bsdf, const Float3 &wo, const Bool &base_only) {
     Float target = 0.f;
     $if(sample.pdf > 0.f) {
-        target = reflection_target_weight(bsdf, wo, sample);
+        target = reflection_target_weight(bsdf, wo, sample, base_only);
     };
     return target;
 }
@@ -72,7 +77,7 @@ struct ReceiverTargets {
             const auto evaluate = [&](const Interaction &it) {
                 Toolkit::scene().materials().dispatch(it.material_id(), [&](const Material *material) {
                     const auto bsdf = material->create_evaluator(it, swl);
-                    target = reflection_target_weight(bsdf, it.wo, sample);
+                    target = reflection_target_weight(bsdf, it.wo, sample, diffuse_proposal(ctx, history.surface, bsdf));
                 });
             };
             if (ctx.shared_gi) {
@@ -201,9 +206,10 @@ inline void stream_pair(const Context &ctx, ReservoirVar &output, Float &canonic
 [[nodiscard]] inline ReservoirVar reuse_direct(const Context &ctx, const Uint2 &pixel, const Surface &receiver,
                                             const ReservoirVar &current, const ResolvedLight &canonical, const Uint &history_slice,
                                             const SampledWavelengths &swl, uint bias_mode, TSampler &sampler,
-                                            bool use_temporal, bool use_spatial, const Bool &same_geometry) {
+                                            bool use_temporal, bool use_spatial, float spatial_radius, uint history_multiplier,
+                                            const Bool &same_geometry, const Bool &jittered) {
     ReservoirVar output = current;
-    if (!use_temporal && !use_spatial) return output;
+    if ((!use_temporal && !use_spatial) || history_multiplier == 0u) return output;
     $if(ctx.has_history) {
         sampler->set_seed(pixel, ctx.frame, Dimension::ReSTIRDI_reuse);
         const Uint index = pixel_index(pixel, ctx.extent);
@@ -212,11 +218,11 @@ inline void stream_pair(const Context &ctx, ReservoirVar &output, Float &canonic
         Surface expected = receiver;
         expected.depth += motion_vector.z;
         expected.plane_hash = endpoint.plane_hash;
-        const Float2 jitter = sampler->next_2d();
-        const Float2 projected = cast<float2>(pixel) + motion_vector.xy() + jitter - 0.5f;
+        const Float2 dither = sampler->next_2d() - 0.5f;
+        const Float2 projected = cast<float2>(pixel) + motion_vector.xy() +
+                                 reservoir_jitter_delta(ctx.frame, jittered) + dither;
         // Match the original reprojection: round half-integers to even.
         const Int2 reprojected = cast<int2>(ocarina::round(projected));
-        const Float history_limit = 20.f * current.count;
         HistoryInput temporal, spatial;
         Int2 temporal_pixel = make_int2(-1);
 
@@ -232,7 +238,7 @@ inline void stream_pair(const Context &ctx, ReservoirVar &output, Float &canonic
                 if (use_temporal) {
                     temporal.surface = previous;
                     temporal.pixel_index = pixel_index(make_uint2(previous_pixel), ctx.extent);
-                    temporal.reservoir = read_history(ctx, previous_pixel, history_slice, history_limit);
+                    temporal.reservoir = load_reservoir(ctx, make_uint2(previous_pixel), history_slice);
                 }
                 temporal_pixel = previous_pixel;
                 $break;
@@ -242,26 +248,28 @@ inline void stream_pair(const Context &ctx, ReservoirVar &output, Float &canonic
         // One spatial neighbor from the previous frame keeps reads and writes in separate slices.
         if (use_spatial) {
             const Uint neighbor_index = cast<uint>(sampler->next_1d() * float(neighbor_count));
-            const Int2 spatial_pixel = reprojected + cast<int2>(30.f * ctx.neighbors.read(neighbor_index, false));
+            const Int2 spatial_pixel = reprojected + cast<int2>(spatial_radius * ctx.neighbors.read(neighbor_index, false));
             $if(any(spatial_pixel != temporal_pixel)) {
                 const Surface neighbor = load_surface(ctx, spatial_pixel, true);
                 $if(reuse_similar(expected, neighbor)) {
                     spatial.surface = neighbor;
                     spatial.pixel_index = pixel_index(make_uint2(spatial_pixel), ctx.extent);
-                    spatial.reservoir = read_history(ctx, spatial_pixel, history_slice, history_limit);
+                    spatial.reservoir = load_reservoir(ctx, make_uint2(spatial_pixel), history_slice);
                 };
             };
         }
 
         ReceiverTargets targets;
+        Bool base_only = false;
         const auto temporal_sample = sample_history(ctx, temporal, receiver);
         const auto spatial_sample = sample_history(ctx, spatial, receiver);
         $if(temporal_sample.pdf > 0.f || spatial_sample.pdf > 0.f) {
             auto it = endpoint.interaction();
             Toolkit::scene().materials().dispatch(it.material_id(), [&](const Material *material) {
                 const auto bsdf = material->create_evaluator(it, swl);
-                targets.temporal = target_at(temporal_sample, bsdf, it.wo);
-                targets.spatial = target_at(spatial_sample, bsdf, it.wo);
+                base_only = diffuse_proposal(ctx, expected, bsdf);
+                targets.temporal = target_at(temporal_sample, bsdf, it.wo, base_only);
+                targets.spatial = target_at(spatial_sample, bsdf, it.wo, base_only);
                 if (ctx.shared_gi && use_temporal && bias_mode == 2u) {
                     // Both directions of pairwise MIS use the same BSDF on an unchanged
                     // stable plane. Re-evaluate the retained UV16 light, not the RIS UV.
@@ -271,11 +279,18 @@ inline void stream_pair(const Context &ctx, ReservoirVar &output, Float &canonic
                             ctx.previous_views.read(temporal.pixel_index, false))) {
                         const auto sample = evaluate_light_point(ctx, current.light_index, canonical.emission,
                                                                  canonical.point, receiver);
-                        targets.current_at_temporal = target_at(sample, bsdf, it.wo);
+                        targets.current_at_temporal = target_at(sample, bsdf, it.wo, base_only);
                     };
                 }
             });
         };
+
+        // Independent narrow reflections do not reduce the confidence of the diffuse estimate.
+        const Float limit = static_cast<float>(history_multiplier);
+        const Float cap = select(base_only, limit, glossy_history_limit(limit, endpoint.primary_roughness,
+                                                                       endpoint.low_diffuse)) * current.count;
+        temporal.reservoir.count = min(temporal.reservoir.count, cap);
+        spatial.reservoir.count = min(spatial.reservoir.count, cap);
 
         if (bias_mode == 2u) {
             // Pairwise cached self targets already exclude invisible samples. Cross targets must use the same support.

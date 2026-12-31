@@ -48,6 +48,21 @@ constexpr uint PrefixDominantBit = 1u << 8u;
 constexpr uint PrefixVertexLimit = 5u;
 static_assert(PrefixVertexLimit <= 5u, "Widen the stable branch encoding for deeper prefixes");
 
+// The root contributes one even bit. Transmission appends 01, reflection
+// appends 10. A second even bit therefore identifies a refracted path.
+[[nodiscard]] inline Bool prefix_has_transmission(const Uint &branch) noexcept {
+    Uint bits = branch & 0x155u;
+    return (bits & (bits - 1u)) != 0u;
+}
+
+// A fully rough mixed surface can use ordinary diffuse reuse.
+[[nodiscard]] inline Bool pt_transmissive(const Float &weight, const Float &roughness) noexcept {
+    return weight > 0.f && (weight >= 1.f || roughness < 1.f);
+}
+
+// Three 9-bit branches leave room for a first-hit transmission flag.
+constexpr uint PrefixTransmissionBit = 1u << 27u;
+
 template<typename Header>
 [[nodiscard]] inline auto pack_prefix_header(const Header &header) noexcept {
     return make_uint2((header.x & 0x1ffu) | ((header.y & 0x1ffu) << 9u) |
@@ -66,15 +81,25 @@ template<typename Packed>
 template<typename Buffer>
 struct PrefixHeaders {
     Buffer packed;
-    [[nodiscard]] Uint4 read(const Uint &index) const noexcept {
-        return unpack_prefix_header(packed.read(index));
+    [[nodiscard]] Uint4 read(const Uint &index, Bool *transmissive = nullptr) const noexcept {
+        auto value = field2d_view(packed).read_at(index);
+        if (transmissive) *transmissive = (value.x & PrefixTransmissionBit) != 0u;
+        return unpack_prefix_header(value);
     }
-    void write(const Uint &index, const Uint4 &header) {
-        packed.write(index, pack_prefix_header(header));
+    void write(const Uint &index, const Uint4 &header, const Bool &transmissive = Bool{false}) {
+        auto value = pack_prefix_header(header);
+        value.x |= ocarina::select(transmissive, PrefixTransmissionBit, 0u);
+        field2d_view(packed).write_at(index, value);
     }
 };
 template<typename Buffer>
 PrefixHeaders(const Buffer &) -> PrefixHeaders<const Buffer &>;
+
+// A continuation appends a lobe to branch 1. A split keeps the root
+// but queues both children. Neither case can use a camera-only visit.
+[[nodiscard]] inline Bool pt_prefix_camera_only(const Uint4 &header) noexcept {
+    return header.x == 1u && header.y == PrefixInvalid && header.z == PrefixInvalid;
+}
 
 inline void pt_prefix_aux_init(ReSTIRGIPrefixAuxVar &aux) noexcept {
     aux.prefix_throughput.set(Float3{make_float3(1.f)});
@@ -173,7 +198,7 @@ template<typename Buffer>
 struct CompactTerminals {
     const Buffer &planes;
     [[nodiscard]] ReSTIRGIPrefixPlaneVar read(const Uint &index) const noexcept {
-        return unpack_terminal(planes.read(index));
+        return unpack_terminal(field2d_view(planes).read_at(index));
     }
 };
 template<typename Buffer>
@@ -188,12 +213,12 @@ struct PrefixStorage {
     Uint pixel_count;
     NativeReblurStorage denoiser;
     [[nodiscard]] ReSTIRGIPrefixPlaneVar read(const Uint &plane, const Uint &pixel = dispatch_id()) const noexcept {
-        if (compact) return unpack_terminal(compact_planes.read(plane * pixel_count + pixel));
-        return planes.read(plane * pixel_count + pixel);
+        if (compact) return unpack_terminal(field2d_view(compact_planes).read_at(plane * pixel_count + pixel));
+        return field2d_view(planes).read_at(plane * pixel_count + pixel);
     }
     void write(const Uint &plane, const ReSTIRGIPrefixPlaneVar &value) const noexcept {
         if (!compact) {
-            planes.write(plane * pixel_count + dispatch_id(), value);
+            field2d_view(planes).write_at(plane * pixel_count + dispatch_id(), value);
             return;
         }
         ReSTIRGICompactPrefixVar p;
@@ -202,7 +227,7 @@ struct PrefixStorage {
         p.direction_vertex = value.direction_vertex;
         p.throughput_flags = value.throughput_flags;
         p.controls = value.interiors_branch;
-        compact_planes.write(plane * pixel_count + dispatch_id(), p);
+        field2d_view(compact_planes).write_at(plane * pixel_count + dispatch_id(), p);
     }
     void enqueue(const Uint &plane, const ReSTIRGIPrefixPlaneVar &node) const noexcept;
     [[nodiscard]] ReSTIRGIPrefixPlaneVar dequeue(const Uint &plane) const noexcept;

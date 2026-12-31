@@ -48,12 +48,14 @@ struct TemporalData {
 
 struct Settings {
     float max_history{50.f}, fast_history{6.f}, history_fix_frames{3.f};
+    float moving_max_history{28.f}, moving_fast_history{2.f};
     float history_fix_stride{14.f};
     float diffuse_prepass{15.f}, specular_prepass{40.f};
     float min_radius{1.f}, max_radius{30.f};
     float lobe_fraction{0.15f}, roughness_fraction{0.15f};
     float plane_sensitivity{0.02f}, min_hit_weight{0.1f};
     float stabilization{63.f / 64.f}, antilag_sigma{4.f}, antilag_sensitivity{3.f};
+    float responsive_roughness{};
     uint anti_firefly{1u};
     HitDistanceReconstructionMode reconstruction{HitDistanceReconstructionMode::AREA_5X5};
 };
@@ -106,7 +108,7 @@ class ReblurFilter {
         ocarina::GpuByteBuffer history;
         uint frame{InvalidUI32};
     };
-    std::array<Layer, 3> layers_;
+    std::array<Layer, 4> layers_;
     ocarina::GpuByteBuffer guide_;
     ocarina::GpuByteBuffer history_;
     std::array<ocarina::GpuBuffer<half4>, 2> diffuse_, specular_;

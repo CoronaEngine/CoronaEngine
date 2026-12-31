@@ -95,9 +95,9 @@ struct Reservoir{Sample sample;float weight{};uint M{1};};
 // This fixture supplies the decoded sample. test_restir_gi_native_math
 // covers the production SDK32 pack/unpack round trip.
 struct PackedReservoir{Reservoir decoded;};
-namespace vision::restir_gi{
-Reservoir unpack(const PackedReservoir &p){return p.decoded;}
-}
+struct ReservoirCodec {
+    static Reservoir decode(const PackedReservoir &p){return p.decoded;}
+};
 struct Interaction{Float3 pos{};};
 struct Evaluation{Float3 diffuse{},specular{};};
 struct Surface{
@@ -227,7 +227,7 @@ def _binary():
     pt = (BASE / 'restir_gi_pt.h').read_text(encoding='utf-8-sig')
     material = (ROOT / 'src/vision/base/scattering/gi_principled_parameters.h').read_text(encoding='utf-8-sig')
     flags = '\n'.join(line for line in material.splitlines() if line.startswith('inline constexpr uint '))
-    start = source.index('Float3 diffuse_result =', source.index('history.write(index, packed_result);'))
+    start = source.index('Float3 diffuse_result =', source.index('void ReSTIRGI::compile_spatial('))
     end = source.index('Float3 prefix =', start)
     helpers = '\n'.join(_function(source, name) for name in ('Float luminance_legacy(', 'Float mis_initial_weight('))
     rough = _function(pt, '[[nodiscard]] Float3 f_roughness_clamp(')

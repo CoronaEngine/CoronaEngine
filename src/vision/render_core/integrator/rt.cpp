@@ -26,7 +26,9 @@ namespace vision {
 struct NativeReblurComposeParam {
     Buffer<float4> bypass, output;
     Buffer<float4> diffuse0, specular0, diffuse1, specular1, diffuse2, specular2;
+    Buffer<float4> direct_diffuse, direct_specular;
     Buffer<uint2> headers;
+    uint split{};
 };
 struct ReSTIRDILobeStageParam {
     Buffer<float4> diffuse, specular, bypass;
@@ -34,7 +36,7 @@ struct ReSTIRDILobeStageParam {
 };
 }
 VISION_GPU_PARAMS(vision, NativeReblurComposeParam, bypass, output, diffuse0, specular0,
-                  diffuse1, specular1, diffuse2, specular2, headers) {};
+                  diffuse1, specular1, diffuse2, specular2, direct_diffuse, direct_specular, headers, split) {};
 VISION_GPU_PARAMS(vision, ReSTIRDILobeStageParam, diffuse, specular, bypass, factor) {};
 
 namespace vision {
@@ -57,7 +59,33 @@ namespace {
         std::getenv("VISION_EVAL_GI_STORAGE_DEBUG");
 }
 
-// Shared ReBLUR resolves the image from its own three planes. Only raw
+// Spatial reuse already filters the shared ReSTIR lobes. Preserve infrequent
+// specular samples in history and reject isolated glass peaks after composition.
+[[nodiscard]] IntegratorDesc restir_denoiser_defaults(IntegratorDesc desc) {
+    auto &filter = desc.denoiser_desc;
+    if (filter.sub_type == "ReLAX" && desc.value("direct")["open"].as_bool(true) &&
+        desc.value("indirect")["open"].as_bool(true)) {
+        auto params = filter.parameter_set();
+        params.set_value_if_null("diffuse_prepass", 0.f);
+        params.set_value_if_null("specular_prepass", 0.f);
+        params.set_value_if_null("depth_threshold", .0017f);
+        params.set_value_if_null("specular_lobe_slack", .2f);
+        params.set_value_if_null("diffuse_history", 72.f);
+        params.set_value_if_null("specular_history", 64.f);
+        params.set_value_if_null("diffuse_fast_history", 8.f);
+        params.set_value_if_null("specular_fast_history", 8.f);
+        params.set_value_if_null("diffuse_phi", 1.2f);
+        params.set_value_if_null("specular_phi", 1.65f);
+        params.set_value_if_null("color_box_sigma", 4.f);
+        params.set_value_if_null("antilag_acceleration", .12f);
+        params.set_value_if_null("antilag_spatial_sigma", 3.f);
+        params.set_value_if_null("antilag_reset", .12f);
+        filter.set_parameter(params);
+    }
+    return desc;
+}
+
+// Shared denoising resolves the image from its own three planes. Only raw
 // readback and the transport diagnostics still need separate DI/GI images.
 [[nodiscard]] bool retain_raw_radiance(bool native_reblur, bool precise_lobes) noexcept {
     return !native_reblur || raw_lobes_requested(precise_lobes) || std::getenv("VISION_GI_EXPORT_COST");
@@ -122,10 +150,10 @@ private:
         if (mode && *mode) return mode;
         return di_settings_->pairwise() ? "pairwise" : "basic";
     }
-    [[nodiscard]] bool native_reblur_requested() const noexcept {
+    [[nodiscard]] bool shared_plane_denoising_requested() const noexcept {
         return indirect_->open() && di_settings_->open() &&
             !denoiser_runtime_disabled() && denoiser_ && denoiser_->enabled() &&
-            denoiser_->impl_type() == "ReBLUR";
+            (denoiser_->impl_type() == "ReBLUR" || denoiser_->impl_type() == "ReLAX");
     }
 
 public:
@@ -141,26 +169,32 @@ public:
         if (di_settings_->max_recursion() != 1u) return "ReSTIR DI requires direct.max_recursion = 1";
         if (spectrum()->impl_type() != "srgb" || frame_buffer().impl_type() != "normal")
             return "ReSTIR DI requires an RGB spectrum and the normal framebuffer";
-        if (jitter_primary_samples()) return "ReSTIR DI requires centered primary samples";
         if (!scene().sensor()->supports_screen_position_reconstruction())
             return "ReSTIR DI requires a perspective camera with zero aperture";
         if (pipeline()->geometry().process_mediums()) return "ReSTIR DI does not support participating media";
         if (indirect_->open() && suffix_depth() == 0u) return "ReSTIR GI requires max_depth above 1";
         if (indirect_->open() && !denoiser_runtime_disabled() && denoiser_ && denoiser_->enabled() &&
-            !native_reblur_requested()) return "Combined ReSTIR DI and GI require ReBLUR with ReSTIR GI, or denoising disabled";
+            !shared_plane_denoising_requested()) return "Combined ReSTIR DI and GI require ReBLUR or ReLAX, or denoising disabled";
         if (!restir_di_needs_compile_ && !restir_di_error_.empty()) return restir_di_error_.c_str();
         return nullptr;
     }
 
     [[nodiscard]] DataWrap reblur_context_settings() const override {
-        if (!native_reblur_requested()) return DataWrap::object();
+        if (!shared_plane_denoising_requested() || denoiser_->impl_type() != "ReBLUR") return DataWrap::object();
+        auto settings = denoiser_->reblur_settings();
+        if (settings.contains("direct")) {
+            auto direct = settings.at("direct");
+            settings.erase("direct");
+            return {{"policy", "split-stable-planes-v1"}, {"direct", direct},
+                    {"planes", {{"count", StablePlaneCount}, {"settings", settings}}}};
+        }
         return {{"policy", "shared-stable-planes-v1"},
-                {"planes", {{"count", StablePlaneCount}, {"settings", denoiser_->reblur_settings()}}}};
+                {"planes", {{"count", StablePlaneCount}, {"settings", settings}}}};
     }
 
     RealTimeIntegrator() = default;
     explicit RealTimeIntegrator(const IntegratorDesc &desc)
-        : IlluminationIntegrator(desc) {
+        : IlluminationIntegrator(restir_denoiser_defaults(desc)) {
         OC_ERROR_IF(max_depth_.hv() == 0u, "ReSTIR max_depth must be at least 1.");
         max_depth_ = max_depth_.hv() - 1u;
     }
@@ -193,13 +227,13 @@ public:
 
     VS_MAKE_PLUGIN_NAME_FUNC
     [[nodiscard]] bool jitter_primary_samples() const noexcept override {
-        // Explicit pixel-center sampling must also apply to accumulating ReBLUR
-        // views. ReSTIR DI rejects jittered receiver positions.
         if (const char *value = std::getenv("VISION_RESTIR_PRIMARY_JITTER"); value && value[0] != '\0')
             return value[0] != '0';
         const bool denoiser_enabled = !denoiser_runtime_disabled() && denoiser_ && denoiser_->enabled();
-        if (denoiser_ && denoiser_->impl_type() == "ReBLUR") {
-            return frame_buffer().enable_accumulation();
+        if (denoiser_ && (denoiser_->impl_type() == "ReBLUR" || denoiser_->impl_type() == "ReLAX")) {
+            // Denoising filters radiance, not silhouette coverage. A native frame
+            // has no reconstruction pass to resolve the four sample positions.
+            return frame_buffer().enable_accumulation() || (super_resolution_ && shared_plane_denoising_requested());
         }
         return frame_buffer().enable_accumulation() || (denoiser_enabled && (!di_settings_ || !di_settings_->open()));
     }
@@ -209,7 +243,7 @@ public:
         const bool denoiser_enabled = !denoiser_runtime_disabled() && denoiser_ && denoiser_->enabled();
         const bool precise_lobes = denoiser_enabled && denoiser_->requires_lobe_signals() && precise_lobes_requested();
         const bool compact = !denoiser_enabled || precise_lobes;
-        const bool native = native_reblur_requested();
+        const bool native = shared_plane_denoising_requested();
         const bool retain_raw = retain_raw_radiance(native, precise_lobes);
         di_radiance_->prepare(compact, retain_raw);
         indirect_->set_native_reblur_enabled(native);
@@ -318,7 +352,7 @@ public:
             };
             compose_denoiser_ = device().compile(compose_lobes, "Denoiser-ComposeReSTIR");
         }
-        if (denoiser_ && denoiser_->impl_type() == "ReBLUR") {
+        if (denoiser_ && (denoiser_->impl_type() == "ReBLUR" || denoiser_->impl_type() == "ReLAX")) {
             Kernel compose_native = [](Var<NativeReblurComposeParam> p) {
                 Uint i = dispatch_id();
                 Float3 radiance = p.bypass.read(i).xyz();
@@ -332,9 +366,12 @@ public:
                 $if(headers.z != restir_gi::PrefixInvalid && headers.z != restir_gi::PrefixQueued) {
                     radiance += p.diffuse2.read(i).xyz() + p.specular2.read(i).xyz();
                 };
+                $if(p.split != 0u) {
+                    radiance += p.direct_diffuse.read(i).xyz() + p.direct_specular.read(i).xyz();
+                };
                 p.output.write(i, make_float4(radiance, 1.f));
             };
-            native_reblur_compose_ = device().compile(compose_native, "REBLUR-ComposeStablePlanes");
+            native_reblur_compose_ = device().compile(compose_native, "ReSTIR-ComposeStablePlanes");
         }
         {
             ocarina::switch_profile::Scope combine_profile{"combine.compile", "compile"};
@@ -381,7 +418,7 @@ public:
         Stream &stream = rp->stream();
         const bool denoiser_enabled = !denoiser_runtime_disabled() && denoiser_ && denoiser_->enabled();
         const bool precise_lobes = denoiser_enabled && denoiser_->requires_lobe_signals() && precise_lobes_requested();
-        const bool native_denoising = native_reblur_requested();
+        const bool native_denoising = shared_plane_denoising_requested();
         const bool compact = !denoiser_enabled || precise_lobes;
         const bool retain_raw = retain_raw_radiance(native_denoising, precise_lobes);
         const bool native_changed = indirect_->native_reblur_enabled() != native_denoising;
@@ -442,7 +479,7 @@ public:
         const bool use_di = di_requested && restir_di_;
         if (prepare_di || use_di != restir_di_was_active_ || frame_index_ == 0u) {
             if (native_denoising)
-                OC_INFO("ReSTIR GI + ReSTIR DI + REBLUR active: shared_planes=3, shared_transport=true");
+                OC_INFO("ReSTIR GI + ReSTIR DI + ", denoiser_->impl_type(), " active: shared_planes=3, shared_transport=true");
             indirect_->invalidate_history();
             denoiser_factors_ = make_float2(-1.f);
         }
@@ -452,6 +489,9 @@ public:
         if (gi_enabled) {
             submit(indirect_->dispatch_build(frame_index_, use_di),
                    &IntegratorStageProfile::restir_gi_ms);
+            // Start primary rays and stable planes while the CPU records DI and GI.
+            // Subsequent work stays ordered on this stream without a host wait.
+            if (native_denoising && use_di) stream << commit();
         }
         if (use_di) submit(restir_di_->dispatch_initial(frame_index_), &IntegratorStageProfile::restir_di_ms);
         if (gi_enabled) {
@@ -459,7 +499,7 @@ public:
                    &IntegratorStageProfile::restir_gi_ms);
         }
         if (use_di) {
-            submit(restir_di_->dispatch(frame_index_), &IntegratorStageProfile::restir_di_ms);
+            submit(restir_di_->dispatch(frame_index_, jitter_primary_samples()), &IntegratorStageProfile::restir_di_ms);
         } else {
             if (di_radiance_->compact_radiance()) {
                 submit(rp->reset_buffer(di_radiance_->raw_radiance().view(), make_uint2(0u), "DI radiance clear"),
@@ -599,19 +639,29 @@ public:
             begin_denoise_timing(stream);
             const bool compose = !raw_lobes_requested(precise_lobes);
             bool composed = false;
-            for (uint layer = 0u; layer < StablePlaneCount; ++layer) {
+            const bool split = indirect_->split_native_reblur();
+            const uint layers = StablePlaneCount + uint(split);
+            for (uint layer = 0u; layer < layers; ++layer) {
                 auto gi = denoise_input(true);
-                gi.use_stable_planes = true; gi.layer_count = StablePlaneCount; gi.layer_index = layer;
+                gi.use_stable_planes = true; gi.layer_count = layers; gi.layer_index = layer;
                 gi.allow_fused_composition = compose;
                 auto d = indirect_->native_reblur_diffuse(layer), sp = indirect_->native_reblur_specular(layer);
                 gi.lobe_signals = {d, sp, d, sp};
+                // In split composition the primary Pack can also read Direct at
+                // layer 3. Keep the output views restricted to the current layer.
+                if (split && compose && !retain_raw && layer == 0u) {
+                    const auto storage = indirect_->native_reblur_storage();
+                    gi.lobe_signals.diffuse_radiance_hitdist = storage.diffuse->view();
+                    gi.lobe_signals.specular_radiance_hitdist = storage.specular->view();
+                }
                 gi.prepared_reblur_prefix = indirect_->native_reblur_prefix();
                 gi.prepared_reblur_bypass = indirect_->native_reblur_bypass();
                 gi.prepared_reblur_headers = indirect_->native_reblur_headers();
                 gi.prepared_reblur_motion_y = indirect_->native_reblur_motion_y();
-                if (!retain_raw) gi.reblur_guide_scratch = indirect_->native_reblur_guide_scratch(frame_index_);
+                if (!retain_raw) gi.reblur_guide_scratch = indirect_->native_reblur_guide_scratch(
+                    frame_index_, split && layer > 0u && layer < StablePlaneCount);
                 static constexpr std::array<std::string_view, StablePlaneCount> names{"Plane0", "Plane1", "Plane2"};
-                submit(denoiser_->dispatch(gi), &IntegratorStageProfile::spatial_angular_ms, names[layer]);
+                submit(denoiser_->dispatch(gi), &IntegratorStageProfile::spatial_angular_ms, layer == StablePlaneCount ? "Direct" : names[layer]);
                 composed = gi.composed_lobe_output;
             }
             if (!composed) {
@@ -625,6 +675,9 @@ public:
                 p.specular1 = indirect_->native_reblur_specular(1u).descriptor();
                 p.diffuse2 = indirect_->native_reblur_diffuse(2u).descriptor();
                 p.specular2 = indirect_->native_reblur_specular(2u).descriptor();
+                p.split = uint(split);
+                p.direct_diffuse = split ? indirect_->native_reblur_diffuse(StablePlaneCount).descriptor() : p.diffuse0;
+                p.direct_specular = split ? indirect_->native_reblur_specular(StablePlaneCount).descriptor() : p.specular0;
                 submit(native_reblur_compose_(p).dispatch(pipeline()->resolution()), &IntegratorStageProfile::combine_ms);
             }
             end_denoise_timing(stream);

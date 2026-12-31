@@ -6,28 +6,144 @@
 namespace vision::relax {
 using namespace ocarina;
 
+inline Float4 catrom_weights(const Float &f) {
+    return make_float4(f * (f * (-.5f * f + 1.f) - .5f),
+                       f * f * (1.5f * f - 2.5f) + 1.f,
+                       f * (f * (-1.5f * f + 2.f) + .5f),
+                       f * f * (.5f * f - .5f));
+}
+
+// Two words store RGBA16F. The scalar storage intrinsics use native
+// binary16 conversions and keep interpolation and moments in FP32.
+inline Uint2 encode_fp16(const Float4 &v) {
+    return make_uint2(f32tof16(v.x) | (f32tof16(v.y) << 16u),
+                      f32tof16(v.z) | (f32tof16(v.w) << 16u));
+}
+
+inline auto decode_fp16(const Uint2 &v) {
+    return make_float4(f16tof32(v.x & 0xffffu), f16tof32(v.x >> 16u),
+                       f16tof32(v.y & 0xffffu), f16tof32(v.y >> 16u));
+}
+
 inline Var<Guide> load_guide(Var<FilterParam> &p, const Uint &index) {
     Uint n = p.size.x * p.size.y;
     Var<Guide> g;
-    g.position = p.guide.read(index);
-    g.depth_position = p.guide.read(n + index);
-    g.normal_roughness = p.guide.read(2u * n + index);
-    g.diffuse_factor = p.guide.read(3u * n + index);
-    g.specular_factor = p.guide.read(4u * n + index);
-    g.motion = p.guide.read(5u * n + index).xy();
-    g.identity = as<uint4>(p.guide.read(6u * n + index));
+    g.position = field2d_view(p.guide).read_at(index);
+    g.depth_position = field2d_view(p.guide).read_at(n + index);
+    g.normal_roughness = field2d_view(p.guide).read_at(2u * n + index);
+    g.diffuse_factor = field2d_view(p.guide).read_at(3u * n + index);
+    g.specular_factor = field2d_view(p.guide).read_at(4u * n + index);
+    g.motion = field2d_view(p.guide).read_at(5u * n + index).xy();
+    g.identity = as<uint4>(field2d_view(p.guide).read_at(6u * n + index));
     return g;
+}
+
+inline Uint4 unpack_identity(const Uint4 &a) {
+    return make_uint4(a.x, a.y, (a.z >> 5u) & 511u, a.z & 0xffff001fu);
+}
+
+inline Float4 previous_normal_rgba(const Uint &bits) {
+    Uint4 v = make_uint4(bits, bits >> 8u, bits >> 16u, bits >> 24u) & 255u;
+    return make_float4(make_float3(v.xyz()) * (2.f / 255.f) - 1.f, cast<float>(v.w) * (1.f / 255.f));
+}
+
+inline Float4 ray_position(Var<FilterParam> &p, const Int2 &pixel, const Float &z) {
+    Float2 uv = (make_float2(pixel) + .5f - .5f * make_float2(p.size)) * p.unproject;
+    Float3 ray = make_float3(uv, 1.f);
+    Float3 dir = make_float3(dot(ray, p.world_to_ray[0].xyz()), dot(ray, p.world_to_ray[1].xyz()),
+                             dot(ray, p.world_to_ray[2].xyz()));
+    return make_float4(p.camera.as_vec3() + dir * z, z);
+}
+
+// Bind the two spatial readers at DSL recording time. Keep the shader
+// parameter layout unchanged, including the noncompact specializations.
+struct FilterView : FilterParamVar {
+    explicit FilterView(FilterParamVar &&args) : FilterParamVar(std::move(args)) {}
+    FilterView(const FilterView &) = delete;
+    SpatialReader spatial{FilterParamVar::spatial, size};
+    SpatialReader prev_spatial{FilterParamVar::prev_spatial, size};
+};
+
+inline Var<Guide> load_geometry(Var<FilterParam> &p, const Uint &index) {
+    Var<Guide> g;
+    g.position = field2d_view(p.positions).read_at(index);
+    Uint4 a = as<uint4>(field2d_view(p.identities).read_at(index));
+    g.normal_roughness = field2d_view(p.normals).read_at(index);
+    g.identity = a;
+    return g;
+}
+
+// Spatial taps never need the anchor, motion or demodulation columns.
+inline Var<Guide> load_geometry(FilterView &p, const Uint &index, bool compact, const Int2 &pixel = make_int2(0)) {
+    if (!compact) return load_geometry(p, index);
+    Var<Guide> g;
+    g.position = ray_position(p, pixel, p.spatial.read(pixel).depth());
+    Uint4 a = as<uint4>(field2d_view(p.identities).read_at(index));
+    g.normal_roughness = p.spatial.read(pixel).normal_roughness();
+    g.identity = unpack_identity(a);
+    return g;
+}
+
+// A-trous needs just the same packed normal and axial depth as reprojection.
+// Dot products between normals are rotation invariant. Only the center
+// normal needs to be in view space for the plane distance test.
+inline Var<Guide> spatial_guide(FilterView &p, const Int2 &pixel) {
+    auto sample = p.spatial.read(pixel);
+    Float z = sample.depth();
+    Float2 xy = (make_float2(pixel) + .5f - .5f * make_float2(p.size)) * p.unproject;
+    Var<Guide> g;
+    g.position = make_float4(make_float3(xy, 1.f) * z, z);
+    g.normal_roughness = sample.normal_roughness();
+    g.identity = make_uint4(1u);
+    return g;
+}
+
+inline Uint occupancy_index(const Uint2 &pixel, const Uint &width) {
+    return (pixel.y / 4u) * ((width + 7u) / 8u) + pixel.x / 8u;
+}
+
+inline void skip_empty_group(Var<FilterParam> &p) {
+    $if(p.shared_planes != 0u) {
+        Uint group = occupancy_index(dispatch_idx().xy(), p.size.x);
+        $if(field2d_view(p.guide).read_at(5u * p.size.x * p.size.y + group).x == 0.f) { $return(); };
+    };
+}
+
+// The shared producer publishes zero depth for every empty guide. Other
+// columns and scratch signals may still contain the preceding plane.
+inline Bool empty_plane(Var<FilterParam> &p, const Uint &index) {
+    return p.shared_planes != 0u && field2d_view(p.positions).read_at(index).w == 0.f;
 }
 
 template<typename B>
 inline void store_guide(B &buffer, const Uint &n, const Uint &index, const Var<Guide> &g) {
-    buffer.write(index, g.position);
-    buffer.write(n + index, g.depth_position);
-    buffer.write(2u * n + index, g.normal_roughness);
-    buffer.write(3u * n + index, g.diffuse_factor);
-    buffer.write(4u * n + index, g.specular_factor);
-    buffer.write(5u * n + index, make_float4(g.motion, 0.f, 0.f));
-    buffer.write(6u * n + index, as<float4>(g.identity));
+    field2d_view(buffer).write_at(index, g.position);
+    field2d_view(buffer).write_at(n + index, g.depth_position);
+    field2d_view(buffer).write_at(2u * n + index, g.normal_roughness);
+    field2d_view(buffer).write_at(3u * n + index, g.diffuse_factor);
+    field2d_view(buffer).write_at(4u * n + index, g.specular_factor);
+    field2d_view(buffer).write_at(5u * n + index, make_float4(g.motion, 0.f, 0.f));
+    field2d_view(buffer).write_at(6u * n + index, as<float4>(g.identity));
+}
+
+inline Float4 decode_history_meta(const Uint &bits) {
+    return make_float4(cast<float>(bits & 255u), cast<float>((bits >> 8u) & 255u) * (1.f / 255.f),
+                       f16tof32(bits >> 16u), 0.f);
+}
+inline Float4 compact_history_meta(Var<FilterParam> &p, const Uint &index) {
+    return decode_history_meta(field2d_view(p.compact_meta).read_at(index));
+}
+inline Float4 history_meta(Var<FilterParam> &p, const Uint &index) {
+    Float4 meta;
+    $if(p.shared_planes != 0u) { meta = field2d_view(p.guide).read_at(p.size.x * p.size.y + index); }
+    $else { meta = field2d_view(p.history).read_at(index).meta; };
+    return meta;
+}
+
+template<typename Full, typename Half>
+inline void write_signal(bool compact, Full &full, Half &half, const Uint &idx, const Float4 &value) {
+    if (compact) field2d_view(half).write_at(idx, encode_fp16(clamp(value, 0.f, 65504.f)));
+    else field2d_view(full).write_at(idx, value);
 }
 
 inline Float luminance(const Float3 &c) { return dot(c, make_float3(.2126f, .7152f, .0722f)); }
@@ -44,7 +160,9 @@ inline Float legacy_lobe_tan(const Float &r, const Float &volume) {
     return denoiser::cone_slope_squared(r, volume);
 }
 inline Float4 dominant_direction(const Float3 &n, const Float3 &v, const Float &roughness) {
-    Float f = denoiser::reflection_weight(abs(dot(n, v)), roughness);
+    // GGX G2 dominant direction used for virtual reprojection.
+    Float a = .298475f * log(39.4115f - 39.0029f * roughness);
+    Float f = saturate(lerp(pow(saturate(1.f - abs(dot(n, v))), 10.8649f), a, 1.f));
     Float3 reflection = vision::reflect(v, n);
     return make_float4(safe_normalize(lerp(f, n, reflection)), f);
 }
@@ -115,8 +233,8 @@ inline Float4 sample_linear(const B &buffer, const Float2 &pos, const Uint2 &siz
     Float2 origin = floor(pos - .5f);
     Float2 f = pos - .5f - origin;
     Int2 p = make_int2(origin);
-    Float4 a = lerp(f.x, buffer.read(pixel_index(p, size)), buffer.read(pixel_index(p + make_int2(1, 0), size)));
-    Float4 b = lerp(f.x, buffer.read(pixel_index(p + make_int2(0, 1), size)), buffer.read(pixel_index(p + make_int2(1, 1), size)));
+    Float4 a = lerp(f.x, field2d_view(buffer).read_at(pixel_index(p, size)), field2d_view(buffer).read_at(pixel_index(p + make_int2(1, 0), size)));
+    Float4 b = lerp(f.x, field2d_view(buffer).read_at(pixel_index(p + make_int2(0, 1), size)), field2d_view(buffer).read_at(pixel_index(p + make_int2(1, 1), size)));
     return lerp(f.y, a, b);
 }
 

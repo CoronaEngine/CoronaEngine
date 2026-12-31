@@ -103,9 +103,9 @@ void mat4_identity(mat4* matrix) {
 void vision_settings_default(vision_settings* settings) {
     if (settings == nullptr) return;
     *settings = vision_settings{};
-    settings->render_mode = "path_tracing";
-    settings->denoiser = "scene";
-    settings->denoise = 0;
+    settings->render_mode = "restir";
+    settings->denoiser = "relax";
+    settings->denoise = 1;
 }
 
 void sound_desc_default(sound_desc* desc, size_t size) {

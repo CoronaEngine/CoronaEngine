@@ -8,6 +8,7 @@
 #include "base/illumination/lightsampler.h"
 #include "base/integral/restir_shadow.h"
 #include "../gi/restir_gi.h"
+#include "../screen_field.h"
 #include "math/warp.h"
 #include <cmath>
 #include <stdexcept>
@@ -128,12 +129,12 @@ struct Context {
     Bool has_history;
     uint light_count;
     uint environment_index;
-    const GpuBuffer<uint4> &surfaces0;
-    const GpuBuffer<uint2> &surface_normals;
+    const restir::ScreenField<uint4> &surfaces0;
+    const restir::ScreenField<uint2> &surface_normals;
     const ReSTIRGI *shared_gi;
-    const GpuBuffer<uint4> &previous_hits;
-    const GpuBuffer<uint4> &previous_views;
-    GpuBuffer<Reservoir> &reservoirs;
+    const restir::ScreenField<uint4> &previous_hits;
+    const restir::ScreenField<uint4> &previous_views;
+    restir::ScreenField<Reservoir> &reservoirs;
     const GpuBuffer<float2> &neighbors;
     const GpuBuffer<uint4> &light_primitives;
     const GpuBuffer<LightTriangleGeometry> &light_geometry;
@@ -144,6 +145,7 @@ struct Context {
     GpuBuffer<float4> &ris_points;
     bool precompute_light_points;
     bool has_two_sided_emitters;
+    bool split_glossy;
 };
 
 struct Surface {
@@ -160,6 +162,8 @@ struct Receiver {
     TriangleHitVar hit;
     Float3 wo{make_float3(0.f)};
     Float depth{-1.f};
+    Float primary_roughness{1.f};
+    Bool low_diffuse{false};
     Uint plane_hash{0u};
 
     void set_hit(const Uint4 &words) {
@@ -197,6 +201,13 @@ struct Receiver {
             receiver.wo = normalize(-node.direction_vertex.xyz());
             receiver.depth = node.virtual_position.w;
             receiver.plane_hash = (plane << 24u) | header[plane];
+            // Only the native denoiser prefix stores roughness in this lane.
+            if (storage.denoiser.enabled()) {
+                const Bool primary = plane == 0u && restir_gi::pt_prefix_depth(node) == 1u;
+                receiver.primary_roughness = select(primary, Float{node.direction_vertex.w}, 1.f);
+                // Build floors the diffuse demodulation factor at 0.04.
+                receiver.low_diffuse = primary && all(node.throughput_flags.xyz() <= make_float3(.04f));
+            }
         };
     } else {
         auto &fb = Toolkit::frame_buffer();
