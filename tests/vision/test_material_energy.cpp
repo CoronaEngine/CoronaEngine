@@ -10,6 +10,7 @@
 #include "base/color/spectrum.h"
 #include "base/sampler.h"
 #include "math/util.h"
+#include "render_core/material/principled_profile.h"
 #include <array>
 #include <cmath>
 #include <iostream>
@@ -18,6 +19,23 @@ using namespace vision;
 using namespace ocarina;
 
 namespace {
+
+// Pruning must retain nonzero layers, dynamic inputs and the diffuse back
+// face of a one-sided metal. These checks use the same classifier as the GPU encoder.
+using material_graph::Profile;
+using material_graph::profile_for;
+static_assert(profile_for(true, false, 0.f, 0.f, 0.f, 0.f) == Profile::Opaque);
+static_assert(profile_for(true, true, 1.f, 0.f, 0.f, 0.f) == Profile::Metal);
+static_assert(profile_for(true, false, 1.f, 0.f, 0.f, 0.f) == Profile::Layered);
+static_assert(profile_for(true, true, .99999f, 0.f, 0.f, 0.f) == Profile::Layered);
+static_assert(profile_for(true, true, 1.f, 0.f, .1f, 0.f) == Profile::Layered);
+static_assert(profile_for(true, false, 0.f, 1.f, 0.f, 0.f) == Profile::Glass);
+static_assert(profile_for(true, false, 0.f, .99999f, 0.f, 0.f) == Profile::Translucent);
+static_assert(profile_for(true, true, 0.f, 0.f, 0.f, .00001f) == Profile::Graph);
+static_assert(profile_for(true, true, .01f, .75f, 0.f, 0.f) == Profile::Graph);
+static_assert(profile_for(true, true, 0.f, .1f, 1.f, 0.f) == Profile::Graph);
+static_assert(profile_for(false, true, 0.f, 0.f, 0.f, 0.f) == Profile::Graph);
+static_assert(profile_for(false, true, 1.f, 0.f, 0.f, 0.f) == Profile::Graph);
 
 constexpr float kLooseEps = 8e-2f;
 constexpr uint kSampleCount = 8192u;

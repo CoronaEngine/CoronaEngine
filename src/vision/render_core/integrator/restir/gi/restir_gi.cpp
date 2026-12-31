@@ -1196,7 +1196,7 @@ void ReSTIRGI::compile_initial_samples(const AreaLightPoint &area_point) noexcep
     bool mapped_normals = false;
     scene().materials().for_each_instance([&](const SP<Material> &material) {
         const auto *slot = material->input_slot("normal");
-        mapped_normals |= slot && slot->valid();
+        mapped_normals |= material_program(material.get()) || (slot && slot->valid());
     });
     OC_INFO_FORMAT("GI endpoint normal diagnostic: mode={}, material_normal={}, native_grazing_adjust={}",
                    endpoint_normal_mode, endpoint_normal_mode == "shading-facing", endpoint_normal_mode == "shading-facing");
