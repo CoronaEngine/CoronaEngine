@@ -159,7 +159,7 @@ void register_scene_objects(Reflection::Registration& batch) {
         .reflect<&SceneEntry::actor_by_id>().param("id")
         .reflect<&SceneEntry::actor_by_guid>().param("guid")
         .reflect<&SceneEntry::create_camera>().param("desc", make_desc<CameraDesc>())
-        .reflect<&SceneEntry::destroy>();
+        .reflect<&SceneEntry::destroy>().meta("blueprint", false);
     batch.function("engine.scenes", &scenes);
     batch.function("engine.create_scene", &create_scene).param("name", "");
     batch.function("scene.get", &get_scene).param("scene");

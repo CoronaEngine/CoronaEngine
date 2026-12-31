@@ -1,10 +1,4 @@
-"""Blueprint documents live in the project: one graph file and one generated module.
-
-The page posts the graph and the Python it generated over the editor signal channel;
-this module validates both, writes them beside the project and reports the result. It
-never generates code and never touches actors — the generated module carries its own
-``__line_map__`` for the game runtime.
-"""
+"""Serve the node catalog, compile submitted graphs and persist project blueprints."""
 from __future__ import annotations
 
 import hashlib
@@ -15,6 +9,7 @@ from pathlib import Path
 
 import editor_operations as operations
 import editor_transactions as transactions
+import blueprint_catalog
 import blueprint_codegen
 import project_service
 import signals
@@ -295,6 +290,8 @@ def render_document(scene, payload):
     }
 
 
+signals.register("blueprint.catalog", lambda _: blueprint_catalog.describe_catalog(
+    blueprint_catalog.current_catalog()))
 signals.register("blueprint.list", lambda payload: list_documents(payload.get("scene")))
 signals.register("blueprint.get", lambda payload: get_document(payload.get("scene"), payload.get("id")))
 signals.register("blueprint.render", lambda payload: render_document(payload.get("scene"), payload))

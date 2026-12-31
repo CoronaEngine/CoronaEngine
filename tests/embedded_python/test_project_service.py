@@ -564,7 +564,7 @@ def test_the_registered_signal_names_are_stable():
         "project.close", "project.create", "project.current", "project.import",
         "project.open", "project.recent", "project.save",
         "project.actor_animation_get", "project.actor_animation_set",
-        "blueprint.delete", "blueprint.get", "blueprint.list", "blueprint.render",
+        "blueprint.catalog", "blueprint.delete", "blueprint.get", "blueprint.list", "blueprint.render",
         "editor.scene_commit", "editor.scene_history", "editor.lease", "editor.commit", "editor.undo", "editor.redo",
         "editor.session", "editor.record", "editor.recent", "blueprint.save", "ui.load", "ui.render", "ui.save",
     }

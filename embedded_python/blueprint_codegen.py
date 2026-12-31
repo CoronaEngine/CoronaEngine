@@ -2,33 +2,18 @@
 
 The generator lives next to the runtime it targets: the editor sends a graph and never
 generated source, so the canvas cannot drift from the `ctx` API the game runtime exposes.
-The node catalog is a JSON mirror of the editor's canvas catalog; the parity test
-``tests/embedded_python/test_blueprint_node_parity.py`` keeps the two in step.
+The editor and compiler use the same reflected catalog.
 """
 from __future__ import annotations
 
 import json
 import math
-from pathlib import Path
+
+import blueprint_catalog
 
 INDENT = "    "
-EVENT_KINDS = ("start", "tick", "key_down", "key_up", "interact",
-               "message", "mouse_down", "mouse_up", "animation_end", "asset_ready",
-               "trigger_enter", "trigger_exit")
-EVENT_NODE_KIND = {
-    "on_start": "start",
-    "on_tick": "tick",
-    "on_key_down": "key_down",
-    "on_key_up": "key_up",
-    "on_interact": "interact",
-    "on_message": "message",
-    "on_mouse_down": "mouse_down",
-    "on_mouse_up": "mouse_up",
-    "on_animation_end": "animation_end",
-    "on_asset_ready": "asset_ready",
-    "on_trigger_enter": "trigger_enter",
-    "on_trigger_exit": "trigger_exit",
-}
+EVENT_NODE_KIND = blueprint_catalog.EVENT_NODE_KIND
+EVENT_KINDS = tuple(EVENT_NODE_KIND.values())
 
 _ARITHMETIC = {"ADD": "+", "SUB": "-", "MUL": "*", "DIV": "/", "MOD": "%", "POW": "**"}
 _COMPARISON = {"EQ": "==", "NEQ": "!=", "LT": "<", "LTE": "<=", "GT": ">", "GTE": ">="}
@@ -39,30 +24,6 @@ _ROUND_FUNCTION = {
     "ABS": "abs",
     "SQRT": "math.sqrt",
 }
-
-
-def _load_catalog():
-    path = Path(__file__).with_name("blueprint_nodes.json")
-    entries = json.loads(path.read_text(encoding="utf-8-sig"))
-    return {entry["type"]: entry for entry in entries if isinstance(entry, dict) and "type" in entry}
-
-
-CATALOG = _load_catalog()
-
-
-def node_definition(node_type):
-    return CATALOG.get(node_type)
-
-
-def node_port(node_type, port_id, direction):
-    definition = CATALOG.get(node_type)
-    if definition is None:
-        return None
-    key = "inputs" if direction == "input" else "outputs"
-    for port in definition.get(key) or ():
-        if port.get("id") == port_id:
-            return port
-    return None
 
 
 # ---------------------------------------------------------------------------
@@ -130,20 +91,9 @@ def _literal_for_port(port, value):
     return "None"
 
 
-def _fallback_for_output(node, port_id):
-    port = node_port(node.get("type"), port_id, "output")
-    kind = port.get("type") if port else None
-    if kind == "number":
-        return "0"
-    if kind == "boolean":
-        return "False"
-    if kind == "text":
-        return '""'
-    return "None"
-
-
 class _Generator:
     def __init__(self, graph, variables, blueprint_id, blueprint_name):
+        self.catalog = blueprint_catalog.current_catalog()
         self.graph = graph if isinstance(graph, dict) else {}
         self.variables = [item for item in (variables or ()) if isinstance(item, dict)]
         self._prefix = "_bp_"
@@ -180,9 +130,9 @@ class _Generator:
         reachable = self._reachable_from_events()
         event_count = 0
         for node in self.nodes.values():
-            definition = node_definition(node.get("type"))
+            definition = self.catalog.get(node.get("type"))
             if definition is None:
-                self.diag("warning", f"未知的节点类型「{node.get('type')}」，已忽略", node.get("id"))
+                self.diag("error", f"未知的节点类型「{node.get('type')}」", node.get("id"))
                 continue
             if definition.get("category") == "events":
                 event_count += 1
@@ -208,14 +158,14 @@ class _Generator:
             source = self.nodes.get(edge.get("source"))
             if source is None:
                 continue
-            port = node_port(source.get("type"), edge.get("sourcePort"), "output")
+            port = self.node_port(source.get("type"), edge.get("sourcePort"), "output")
             if port is None or port.get("type") != "exec":
                 continue
             outgoing.setdefault(source["id"], []).append(edge.get("target"))
         seen = set()
         queue = []
         for node in self.nodes.values():
-            definition = node_definition(node.get("type"))
+            definition = self.catalog.get(node.get("type"))
             if definition and definition.get("category") == "events":
                 seen.add(node["id"])
                 queue.append(node["id"])
@@ -231,10 +181,18 @@ class _Generator:
     def _index_edges(self):
         for edge in self.edges:
             source = self.nodes.get(edge.get("source"))
-            if source is None:
+            target = self.nodes.get(edge.get("target"))
+            if source is None or target is None:
+                self.diag("error", "连线引用了不存在的节点")
                 continue
-            port = node_port(source.get("type"), edge.get("sourcePort"), "output")
-            if port is None:
+            port = self.node_port(source.get("type"), edge.get("sourcePort"), "output")
+            dest = self.node_port(target.get("type"), edge.get("targetPort"), "input")
+            if port is None or dest is None:
+                self.diag("error", "连线引用的端口已不存在，请检查节点接口", target["id"])
+                continue
+            kinds = {port["type"], dest["type"]}
+            if len(kinds) > 1 and ("exec" in kinds or "any" not in kinds):
+                self.diag("error", "连线两端的端口类型不匹配", target["id"])
                 continue
             if port.get("type") == "exec":
                 key = f'{edge.get("source")}:{edge.get("sourcePort")}'
@@ -249,9 +207,30 @@ class _Generator:
         edge = self.exec_out.get(f"{node_id}:{port}")
         return edge.get("target") if edge else None
 
+    def node_port(self, node_type, port_id, direction):
+        definition = self.catalog.get(node_type)
+        if definition is None:
+            return None
+        key = "inputs" if direction == "input" else "outputs"
+        for port in definition.get(key) or ():
+            if port.get("id") == port_id:
+                return port
+        return None
+
+    def _fallback_for_output(self, node, port_id):
+        port = self.node_port(node.get("type"), port_id, "output")
+        kind = port.get("type") if port else None
+        if kind == "number":
+            return "0"
+        if kind == "boolean":
+            return "False"
+        if kind == "text":
+            return '""'
+        return "None"
+
     # ---- expressions ---------------------------------------------------
     def input_expr(self, node, port_id, ancestors):
-        port = node_port(node.get("type"), port_id, "input")
+        port = self.node_port(node.get("type"), port_id, "input")
         edge = self.data_edges.get(f'{node.get("id")}:{port_id}')
         fields = node.get("fields") or {}
         if edge is None:
@@ -266,9 +245,9 @@ class _Generator:
         return self.output_expr(source, edge.get("sourcePort"), ancestors)
 
     def output_expr(self, node, port_id, ancestors):
-        definition = node_definition(node.get("type"))
+        definition = self.catalog.get(node.get("type"))
         if definition is None:
-            return _fallback_for_output(node, port_id)
+            return self._fallback_for_output(node, port_id)
         stack = set(ancestors)
         stack.add(node.get("id"))
         fields = node.get("fields") or {}
@@ -277,6 +256,15 @@ class _Generator:
             return self.input_expr(node, port, stack)
 
         node_type = node.get("type")
+        if node_type.startswith("sdk.get."):
+            owner, prop = definition["member"].split(".")
+            if owner == "Scene":
+                return f"ctx.scene.{prop}"
+            lookup = (f'ctx.actor({py_string(fields.get("ACTOR"))})' if owner == "Actor"
+                      else f'ctx.camera({py_number(fields.get("CAMERA_INDEX"))})')
+            fallback = self._fallback_for_output(node, port_id)
+            return (f"({self._prefix}source.{prop} if "
+                    f"({self._prefix}source := {lookup}) is not None else {fallback})")
         if node_type == "number":
             return py_number(fields.get("NUM"), 0)
         if node_type == "arithmetic":
@@ -316,7 +304,7 @@ class _Generator:
             if not isinstance(name, str) or not name:
                 self.report_once(f'var:{node.get("id")}', "error",
                                  f"「{definition.get('label')}」还没有选择变量", node.get("id"))
-                return _fallback_for_output(node, port_id)
+                return self._fallback_for_output(node, port_id)
             return name
         if node_type == "get_position":
             actor = str(fields.get("ACTOR", "0"))
@@ -324,13 +312,13 @@ class _Generator:
                 self.report_once(f'position:{node.get("id")}', "warning",
                                  f"「{definition.get('label')}」还没有选择对象（当前是占位值 0）",
                                  node.get("id"))
-                return _fallback_for_output(node, port_id)
+                return self._fallback_for_output(node, port_id)
             axis = {"Y": "y", "Z": "z"}.get(port_id, "x")
             return (f"({self._prefix}source.position.{axis} if "
                     f"({self._prefix}source := ctx.actor({py_string(actor)})) is not None else 0.0)")
         self.report_once(f'not-a-value:{node.get("id")}', "error",
                          f"「{definition.get('label')}」没有可作为数据输出的值", node.get("id"))
-        return _fallback_for_output(node, port_id)
+        return self._fallback_for_output(node, port_id)
 
     # ---- statements ----------------------------------------------------
     def push(self, text="", node_id=None):
@@ -338,7 +326,7 @@ class _Generator:
 
     def emit_action(self, node, indent):
         pad = INDENT * indent
-        definition = node_definition(node.get("type"))
+        definition = self.catalog.get(node.get("type"))
         if definition is None:
             self.diag("error", f"未知的节点类型「{node.get('type')}」", node.get("id"))
             return
@@ -365,9 +353,30 @@ class _Generator:
         def vector(x, y, z):
             return f"ctx.sdk.vec3({read(x)}, {read(y)}, {read(z)})"
 
-        if node_type in {"move_actor", "set_position", "set_rotation", "set_scale",
-                         "set_visible", "destroy_actor", "play_animation", "pause_animation",
-                         "stop_animation", "set_animation_speed", "set_animation_loop"}:
+        if "call" in definition or node_type.startswith("sdk.set."):
+            owner, member = definition["member"].split(".")
+            target = "ctx.scene"
+            if owner != "Scene":
+                target = self._prefix + owner.lower()
+                lookup = (f"ctx.actor({actor()})" if owner == "Actor"
+                          else f'ctx.camera({py_number(fields.get("CAMERA_INDEX"))})')
+                emit(f"{target} = {lookup}")
+                emit(f"if {target} is not None:")
+                pad += INDENT
+            if "call" in definition:
+                fixed = {f["id"]: f for f in definition.get("fields", [])}
+                args = []
+                for key, keyword in definition["call"]:
+                    if key in fixed:
+                        literal = py_bool if fixed[key]["kind"] == "select" else py_string
+                        value = literal(fields.get(key, fixed[key]["default"]))
+                    else:
+                        value = read(key)
+                    args.append(f"{keyword}={value}" if keyword else value)
+                emit(f"{target}.{member}({', '.join(args)})")
+            else:
+                emit(f'{target}.{member} = {read("value")}')
+        elif node_type in {"move_actor", "set_position", "set_rotation", "set_scale", "set_visible"}:
             emit(f"{self._prefix}actor = ctx.actor({actor()})")
             emit(f"if {self._prefix}actor is not None:")
             pad += "    "
@@ -385,18 +394,6 @@ class _Generator:
                 emit(f"{self._prefix}actor.transform = {self._prefix}transform")
             elif node_type == "set_visible":
                 emit(f'{self._prefix}actor.visible = {py_bool(fields.get("VISIBLE"))}')
-            elif node_type == "destroy_actor":
-                emit(f"{self._prefix}actor.destroy()")
-            elif node_type == "play_animation":
-                emit(f'{self._prefix}actor.play_animation({py_string(fields.get("CLIP", ""))}, {read("BLEND")})')
-            elif node_type == "pause_animation":
-                emit(f'{self._prefix}actor.pause_animation({py_bool(fields.get("PAUSED"))})')
-            elif node_type == "stop_animation":
-                emit(f"{self._prefix}actor.stop_animation()")
-            elif node_type == "set_animation_speed":
-                emit(f'{self._prefix}actor.set_animation_speed({read("SPEED")})')
-            elif node_type == "set_animation_loop":
-                emit(f'{self._prefix}actor.set_animation_loop({py_bool(fields.get("LOOP"))})')
         elif node_type == "create_actor":
             emit(f"{self._prefix}desc = ctx.sdk.actor_desc()")
             emit(f'{self._prefix}desc.name = {py_string(fields.get("MODEL"))}')
@@ -405,10 +402,6 @@ class _Generator:
             emit(f"{self._prefix}desc.geometry = {self._prefix}geometry")
             emit(f"{self._prefix}desc.transform = ctx.sdk.transform(position=" + vector("X", "Y", "Z") + ")")
             emit(f"ctx.scene.create_actor(desc={self._prefix}desc)")
-        elif node_type == "switch_camera":
-            emit(f'{self._prefix}camera = ctx.camera({py_number(fields.get("CAMERA_INDEX"), 0)})')
-            emit(f"if {self._prefix}camera is not None:")
-            emit(f"    {self._prefix}camera.activate()")
         elif node_type == "play_sound":
             source = str(fields.get("SOURCE") or "")
             spatial = source and source != "0"
@@ -431,7 +424,7 @@ class _Generator:
         elif node_type == "set_hud":
             self.push(f'{pad}ctx.set_hud({read("SLOT")}, {read("TEXT")})', node_id)
         elif node_type == "broadcast":
-            self.push(f'{pad}ctx.broadcast({py_string(fields.get("MESSAGE", "ping"))})', node_id)
+            self.push(f'{pad}ctx.broadcast({read("MESSAGE")})', node_id)
         elif node_type == "wait":
             self.push(f'{pad}yield from ctx.wait({read("SECONDS")})', node_id)
         elif node_type == "set_var":
@@ -480,7 +473,7 @@ class _Generator:
             for candidate in self.edges:
                 if candidate.get("source") != current_id:
                     continue
-                port = node_port(current.get("type"), candidate.get("sourcePort"), "output")
+                port = self.node_port(current.get("type"), candidate.get("sourcePort"), "output")
                 if port is not None and port.get("type") == "exec":
                     stack.append(candidate.get("target"))
         return written
@@ -498,7 +491,7 @@ class _Generator:
             node = self.nodes.get(current_id)
             if node is None:
                 break
-            definition = node_definition(node.get("type"))
+            definition = self.catalog.get(node.get("type"))
             if definition is None:
                 self.diag("error", f"未知的节点类型「{node.get('type')}」", node.get("id"))
                 break
@@ -575,7 +568,7 @@ class _Generator:
         emitted_handlers = 0
         for node in event_nodes:
             kind = EVENT_NODE_KIND[node.get("type")]
-            definition = node_definition(node.get("type"))
+            definition = self.catalog.get(node.get("type"))
             counters[kind] += 1
             name = f"{kind}_{counters[kind]}"
             handler_names[kind].append(name)

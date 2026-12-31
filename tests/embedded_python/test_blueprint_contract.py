@@ -14,6 +14,12 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "embedded_python"))
 
 import blueprint_codegen  # noqa: E402
+import blueprint_sdk  # noqa: E402
+
+
+@pytest.fixture(autouse=True)
+def reflected_sdk(monkeypatch):
+    blueprint_sdk.install(monkeypatch)
 
 
 def _node(node_type, node_id, fields=None):

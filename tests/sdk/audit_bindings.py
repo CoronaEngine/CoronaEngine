@@ -49,3 +49,11 @@ def audit(api, js):
         assert api["types"][name].get("fields", {}) == fields, name
     for name, values in js["enums"].items():
         assert sorted(k.lower() for k in api["types"][name]["values"]) == sorted(values), name
+
+    # A change in SDK names or signatures must not silently orphan saved graphs.
+    import blueprint_catalog
+    catalog = blueprint_catalog.build_catalog(ce)
+    missing = {n["type"] for n in blueprint_catalog.SDK_ADAPTERS} - catalog.keys()
+    assert not missing, missing
+    assert "sdk.Actor.set_foot_plant" in catalog
+    assert "sdk.get.Scene.actor_count" in catalog
