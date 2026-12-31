@@ -259,6 +259,8 @@ assert "scene" in result, result
         light({{"sun_intensity", 0}});
         light({{"sun_direction", {1, 0.5, 0}}, {"sky_intensity", 175.5}});
         CHECK(js("get", {{"target", owner}, {"name", "environment"}})["sun_intensity"] == 0);
+        CHECK(!schema["types"]["Scene"]["methods"].contains("snapshot"));
+        CHECK(!schema["structures"].contains("SceneSnapshot"));
         auto ref = js("get", {{"target", owner}, {"name", "actors"}}).at(0);
         auto rows = js("get", {{"target", owner}, {"name", "actors"},
                                {"fields", {"id", "guid", "transform", "asset_state"}}});
@@ -282,10 +284,7 @@ assert "scene" in result, result
         js("set", {{"target", ref}, {"name", "transform"}, {"value", {{"position", {9, 9, 9}}}}});
         auto transform = js("get", {{"target", ref}, {"name", "transform"}});
         CHECK(transform["scale"] == rows.at(0)["transform"]["scale"]);
-        for (int frame = 0; frame < 5; ++frame) {
-            Engine::instance().tick(0.0);
-        }
-
+        // Save immediately, without advancing the engine to publish the edit.
         CHECK(run_python(R"PY(
 dispatch("project.save", {})
 manifest = json.loads((project / "project.json").read_text(encoding="utf-8"))
@@ -293,6 +292,7 @@ scene_path = project / manifest["scenes"][0]["path"]
 state = json.loads(scene_path.read_text(encoding="utf-8"))
 actor = next(actor for actor in state["actors"] if actor["actor_guid"] == "g1")
 assert actor["geometry"]["position"] == [9, 9, 9], actor
+assert state["active_camera_id"] == "main", state["cameras"]
 env = state["environment"]
 assert env["sun_direction"] == [1, 0.5, 0] and env["sun_intensity"] == 0 and env["sky_intensity"] == 175.5, env
 assert env["gravity"] == [0, -3, 0] and env["floor_y"] == -2, env

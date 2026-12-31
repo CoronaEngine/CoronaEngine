@@ -9,6 +9,7 @@
 // every other thread only calls the SDK.
 
 #include <CoronaEngine.h>
+#include <kernel/execution/read_scope.h>
 
 #include <atomic>
 #include <cstdio>
@@ -18,7 +19,7 @@
 
 namespace {
 
-int g_failures = 0;
+std::atomic<int> g_failures{0};
 
 void check(bool condition, const char* what, int line) {
     if (!condition) {
@@ -103,6 +104,7 @@ int main() {
     const auto reader = [&]() {
         std::uint64_t cursor = 0;
         while (!stop_readers.load(std::memory_order_acquire)) {
+            Corona::Kernel::State::ReadScope read;
             const auto actors = scene.actors();
             for (const auto& actor : actors) {
                 if (!actor) continue;
@@ -119,8 +121,12 @@ int main() {
             (void)scene.assets();
             (void)scene.bounds();
             (void)scene.camera_count();
-            (void)scene.cameras();
-            (void)scene.active_camera();
+            const auto cameras = scene.cameras();
+            const auto active = scene.active_camera();
+            const auto selected = active.id().bits;
+            const bool consistent = !selected ||
+                (cameras.size() == 1 && cameras.front().id().bits == selected);
+            if (read.valid()) CHECK(consistent);
             (void)scene.enabled();
             (void)scene.simulation_enabled();
             (void)scene.revision();

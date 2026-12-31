@@ -1,3 +1,4 @@
+#include <concurrency/dispatch.h>
 #include <horizon/core/logging.h>
 #include <diagnostics/thread_phase.h>
 #include <systems/geometry/geometry_system.h>
@@ -190,7 +191,7 @@ void MechanicsSystem::Impl::start_gpu_preparation() {
     if (gpu_preparation_started) return;
     gpu_preparation_started = true;
     struct Jobs {
-        std::vector<std::packaged_task<void()>> tasks;
+        std::vector<std::function<void()>> tasks;
         std::atomic<std::size_t> next{};
     };
     auto jobs = std::make_shared<Jobs>();
@@ -204,12 +205,12 @@ void MechanicsSystem::Impl::start_gpu_preparation() {
     // kernel. 两条取任务的池任务等价于原先的两条预热线程；workers capture
     // only their job queue, never Impl or SystemContext.
     for (unsigned i = 0; i < 2; ++i) {
-        gpu_preparation_tasks.submit(
+        (void)Dispatch::post(gpu_preparation_tasks,
             Corona::Concurrency::TaskClass::Compute, [jobs]() {
                 for (;;) {
                     const auto index = jobs->next.fetch_add(1, std::memory_order_relaxed);
                     if (index >= jobs->tasks.size()) break;
-                    if (jobs->tasks[index].valid()) jobs->tasks[index]();
+                    if (jobs->tasks[index]) jobs->tasks[index]();
                 }
             });
     }
@@ -235,7 +236,7 @@ namespace {
 /// 同一个 mechanics_handle 的连续命令已在入队侧合并成最后一条。
 void apply_pending_mechanics_updates() {
     auto& channel = Corona::MechanicsCommandChannel::instance();
-    auto commands = channel.commands().drain();
+    auto commands = channel.begin_apply();
     if (commands.empty()) {
         return;
     }

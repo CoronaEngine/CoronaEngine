@@ -25,7 +25,6 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
-#include <future>
 #include <limits>
 #include <mutex>
 #include <shared_mutex>
@@ -1123,16 +1122,16 @@ void GeometrySystem::shutdown() {
     CFW_LOG_NOTICE("GeometrySystem: Shutting down...");
 
     std::unique_lock lock(impl_->mtx);
-    std::vector<std::future<std::uint64_t>> load_futures;
-    std::vector<std::future<bool>> unload_futures;
+    std::vector<Dispatch::Reply<std::uint64_t>> load_futures;
+    std::vector<Dispatch::Reply<bool>> unload_futures;
     for (auto& [scene,state] : impl_->scenes) {
         for (auto& [actor,future] : state.loading_tasks) {
-            if (future.valid()) {
+            if (future) {
                 load_futures.push_back(std::move(future));
             }
         }
         for (auto& [actor, future] : state.unloading_tasks) {
-            if (future.valid()) {
+            if (future) {
                 unload_futures.push_back(std::move(future));
             }
         }
@@ -1140,14 +1139,10 @@ void GeometrySystem::shutdown() {
     lock.unlock();
 
     for (auto& f : load_futures) {
-        if ( f.valid() ) {
-            f.wait();
-        }
+        if (f) f->wait();
     }
     for (auto& f : unload_futures) {
-        if ( f.valid() ) {
-            f.wait();
-        }
+        if (f) f->wait();
     }
     lock.lock();
     for (auto& [scene,state] : impl_->scenes) {
@@ -1161,7 +1156,7 @@ void GeometrySystem::shutdown() {
 
     // 等待并清理在途的异步 import 任务，避免 future 析构阻塞或悬挂回调。
     for (auto& [geom_handle, task] : impl_->pending_import_tasks) {
-        if (task.future.valid()) task.future.wait();
+        if (task.future) task.future->wait();
     }
     impl_->pending_import_tasks.clear();
 
@@ -1627,12 +1622,12 @@ void GeometrySystem::process_async_tasks() {
     struct DeferredLoadTask {
         EntityId scene_handle;
         std::uintptr_t actor;
-        std::future<std::uint64_t> future;
+        Dispatch::Reply<std::uint64_t> future;
     };
     struct DeferredUnloadTask {
         EntityId scene_handle;
         std::uintptr_t actor;
-        std::future<bool> future;
+        Dispatch::Reply<bool> future;
     };
 
     std::vector<CompletedLoadTask> completed_loads;
@@ -1644,7 +1639,7 @@ void GeometrySystem::process_async_tasks() {
         for (auto& [scene_handle, scene_state] : impl_->scenes) {
             auto load_it = scene_state.loading_tasks.begin();
             while (load_it != scene_state.loading_tasks.end()) {
-                if (load_it->second.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+                if (load_it->second->ready()) {
                     deferred_loads.push_back({scene_handle, load_it->first, std::move(load_it->second)});
                     load_it = scene_state.loading_tasks.erase(load_it);
                 } else {
@@ -1654,7 +1649,7 @@ void GeometrySystem::process_async_tasks() {
 
             auto unload_it = scene_state.unloading_tasks.begin();
             while (unload_it != scene_state.unloading_tasks.end()) {
-                if (unload_it->second.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+                if (unload_it->second->ready()) {
                     deferred_unloads.push_back({scene_handle, unload_it->first, std::move(unload_it->second)});
                     unload_it = scene_state.unloading_tasks.erase(unload_it);
                 } else {
@@ -1666,10 +1661,10 @@ void GeometrySystem::process_async_tasks() {
 
     // 无锁阶段调用 future.get()，处理结果
     for (auto& task : deferred_loads) {
-        completed_loads.push_back({task.scene_handle, task.actor, task.future.get()});
+        completed_loads.push_back({task.scene_handle, task.actor, task.future->get()});
     }
     for (auto& task : deferred_unloads) {
-        completed_unloads.push_back({task.scene_handle, task.actor, task.future.get()});
+        completed_unloads.push_back({task.scene_handle, task.actor, task.future->get()});
     }
 
     for (const auto& task : completed_loads) {
@@ -1982,7 +1977,7 @@ void GeometrySystem::Impl::pump_lod_disk_writes() {
 
     // Background 类：允许被资源导入等长任务推迟，但与 Realtime/Compute 分道，
     // 不会拖慢几何帧循环。
-    lod_disk_writes.submit(
+    (void)Dispatch::post(lod_disk_writes,
         Corona::Concurrency::TaskClass::Background,
         [this, task = std::move(task)]() mutable {
             const std::string task_key = task.key;
@@ -2701,14 +2696,13 @@ void GeometrySystem::process_pending_geometry_imports() {
     {
         std::vector<Impl::Payload> done_handles;
         for (auto& [geom_handle, task] : impl_->pending_import_tasks) {
-            if (task.future.valid() &&
-                task.future.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+            if (task.future && task.future->ready()) {
                 done_handles.push_back(geom_handle);
             }
         }
         for (auto geom_handle : done_handles) {
             const std::uint64_t task_epoch = impl_->pending_import_tasks[geom_handle].epoch;
-            std::uint64_t rid = impl_->pending_import_tasks[geom_handle].future.get();
+            std::uint64_t rid = impl_->pending_import_tasks[geom_handle].future->get();
             impl_->pending_import_tasks.erase(geom_handle);
 
             // 第 1 步：更新 geometry 状态 / model_id（geom_write 作用域内完成并尽早释放，
@@ -2844,8 +2838,7 @@ void GeometrySystem::process_pending_geometry_builds() {
     // HardwareBuffer/HardwareImage，避免把 GPU 构建时间算进主更新帧。
     std::vector<std::uintptr_t> completed;
     for (const auto& [handle, task] : impl_->pending_geometry_builds) {
-        if (task.future.valid() &&
-            task.future.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+        if (task.build && task.build->ready()) {
             completed.push_back(handle);
         }
     }
@@ -2854,12 +2847,7 @@ void GeometrySystem::process_pending_geometry_builds() {
         if (task_it == impl_->pending_geometry_builds.end()) continue;
         auto task = std::move(task_it->second);
         impl_->pending_geometry_builds.erase(task_it);
-        std::vector<MeshDevice> completed_meshes;
-        try {
-            completed_meshes = task.future.get();
-        } catch (...) {
-            completed_meshes.clear();
-        }
+        auto completed_meshes = task.build->take_result().value.value_or(std::vector<MeshDevice>{});
         if (completed_meshes.empty()) {
             ++impl_->diag_geometry_upload_discarded;
             CFW_LOG_WARNING("[GeometryUpload] batch failed geometry={} model={} first_mesh={}",
@@ -2879,13 +2867,10 @@ void GeometrySystem::process_pending_geometry_builds() {
             const std::size_t batch_count = std::min(
                 Impl::kGeometryUploadMeshesPerBatch, task.mesh_count - first_mesh);
             task.inflight_mesh_count = batch_count;
-            auto promise = std::make_shared<std::promise<std::vector<MeshDevice>>>();
-            task.future = promise->get_future();
             const auto model_id = task.model_id;
             const auto texture_cache = task.texture_cache;
-            impl_->pending_geometry_builds.emplace(handle, std::move(task));
-            impl_->geometry_build_tasks.submit(Corona::Concurrency::TaskClass::Compute, 
-                [model_id, first_mesh, batch_count, texture_cache, promise, &resource_manager]() {
+            task.build = Dispatch::async(impl_->geometry_build_tasks, Corona::Concurrency::TaskClass::Compute,
+                [model_id, first_mesh, batch_count, texture_cache, &resource_manager]() {
                     Corona::Diagnostics::PhaseScope build_phase{"GeometryWorker", "build_batch"};
                     std::vector<MeshDevice> result;
                     try {
@@ -2897,8 +2882,9 @@ void GeometrySystem::process_pending_geometry_builds() {
                                 *scene, first_mesh, batch_count, *texture_cache, model_id);
                         }
                     } catch (...) {}
-                    promise->set_value(std::move(result));
+                    return result;
                 });
+            impl_->pending_geometry_builds.emplace(handle, std::move(task));
             continue;
         }
 
@@ -3034,13 +3020,8 @@ void GeometrySystem::process_pending_geometry_builds() {
         const std::size_t batch_count = std::min(
             Impl::kGeometryUploadMeshesPerBatch, mesh_count);
         auto texture_cache = std::make_shared<SceneGpuTextureCache>();
-        auto promise = std::make_shared<std::promise<std::vector<MeshDevice>>>();
-        impl_->pending_geometry_builds.emplace(
-            item.geom_handle,
-            Impl::PendingGeometryBuild{item.model_id, epoch, 0, mesh_count, batch_count, {},
-                                       texture_cache, promise->get_future()});
-        impl_->geometry_build_tasks.submit(Corona::Concurrency::TaskClass::Compute, 
-            [model_id = item.model_id, batch_count, texture_cache, promise, &resource_manager]() {
+        auto build = Dispatch::async(impl_->geometry_build_tasks, Corona::Concurrency::TaskClass::Compute,
+            [model_id = item.model_id, batch_count, texture_cache, &resource_manager]() {
                 Corona::Diagnostics::PhaseScope build_phase{"GeometryWorker", "build_first_batch"};
                 std::vector<MeshDevice> result;
                 try {
@@ -3054,8 +3035,12 @@ void GeometrySystem::process_pending_geometry_builds() {
                 } catch (...) {
                     result.clear();
                 }
-                promise->set_value(std::move(result));
+                return result;
             });
+        impl_->pending_geometry_builds.emplace(
+            item.geom_handle,
+            Impl::PendingGeometryBuild{item.model_id, epoch, 0, mesh_count, batch_count, {},
+                                       texture_cache, std::move(build)});
         impl_->last_geometry_build_submit_time = now;
         CFW_LOG_NOTICE("[GeometryUpload] queued staged geometry={} model={} meshes={} batch_size={} epoch={}",
                        item.geom_handle, item.model_id, mesh_count,
@@ -3473,12 +3458,8 @@ void GeometrySystem::reconcile_lod_residency() {
                         }
                         auto verts_copy = verts;
                         auto inds_copy  = inds;
-                        auto promise = std::make_shared<std::promise<Impl::LODBuildResult>>();
-                        impl_->pending_lod_builds[lod_key] = Impl::PendingLodBuild{
-                            model_id, epoch, level, promise->get_future()};
-                        impl_->lod_build_tasks.submit(Corona::Concurrency::TaskClass::Compute, 
-                            [verts = std::move(verts_copy), inds = std::move(inds_copy),
-                             promise]() {
+                        auto build = Dispatch::async(impl_->lod_build_tasks, Corona::Concurrency::TaskClass::Compute,
+                            [verts = std::move(verts_copy), inds = std::move(inds_copy)]() {
                                 Impl::LODBuildResult r;
                                 try {
                                     auto buffers = GeometryDetail::make_draw_buffers(verts, inds);
@@ -3488,8 +3469,10 @@ void GeometrySystem::reconcile_lod_residency() {
                                     r.ok = static_cast<bool>(r.vertex_buffer) &&
                                            static_cast<bool>(r.index_buffer);
                                 } catch (...) { r.ok = false; }
-                                promise->set_value(std::move(r));
+                                return r;
                             });
+                        impl_->pending_lod_builds[lod_key] = Impl::PendingLodBuild{
+                            model_id, epoch, level, std::move(build)};
                         ++impl_->diag_lod_build_launches;
                     };
 
@@ -3915,17 +3898,14 @@ void GeometrySystem::reconcile_lod_residency() {
                             already = (pit->second.level == demand
                                        && pit->second.model_id == model_id
                                        && pit->second.residency_epoch == entry_epoch
-                                       && pit->second.future.valid());
+                                       && pit->second.build != nullptr);
                             if (!already) impl_->pending_lod_builds.erase(pit);
                         }
                         if (!already && impl_->pending_lod_builds.size() < Impl::kMaxInflightLodBuilds) {
                             auto verts = lod_data.vertices;
                             auto inds  = lod_data.indices;
-                            auto promise = std::make_shared<std::promise<Impl::LODBuildResult>>();
-                            impl_->pending_lod_builds[lod_key] =
-                                Impl::PendingLodBuild{model_id, entry_epoch, demand, promise->get_future()};
-                            impl_->lod_build_tasks.submit(Corona::Concurrency::TaskClass::Compute, 
-                                [verts = std::move(verts), inds = std::move(inds), promise]() {
+                            auto build = Dispatch::async(impl_->lod_build_tasks, Corona::Concurrency::TaskClass::Compute,
+                                [verts = std::move(verts), inds = std::move(inds)]() {
                                     Impl::LODBuildResult r;
                                     try {
                                         auto buffers = GeometryDetail::make_draw_buffers(verts, inds);
@@ -3935,8 +3915,10 @@ void GeometrySystem::reconcile_lod_residency() {
                                         r.ok = static_cast<bool>(r.vertex_buffer)
                                                && static_cast<bool>(r.index_buffer);
                                     } catch (...) { r.ok = false; }
-                                    promise->set_value(std::move(r));
+                                    return r;
                                 });
+                            impl_->pending_lod_builds[lod_key] =
+                                Impl::PendingLodBuild{model_id, entry_epoch, demand, std::move(build)};
                             ++impl_->diag_lod_build_launches;
                         }
                     }
@@ -3967,7 +3949,7 @@ void GeometrySystem::reconcile_lod_residency() {
                             already = (pit->second.level == 0
                                        && pit->second.model_id == model_id
                                        && pit->second.residency_epoch == entry_epoch
-                                       && pit->second.future.valid());
+                                       && pit->second.build != nullptr);
                         }
                         // LOD0 重建优先：走独立在途额度，不被简化级构建挤掉（与共享实例
                         // 路径的 enqueue_build 同一策略）。
@@ -3977,11 +3959,8 @@ void GeometrySystem::reconcile_lod_residency() {
                             impl_->pending_lod_builds.erase(lod_key);  // 丢弃该 key 上的非 LOD0 在途任务
                             auto verts = mesh.vertices;  // 从 mesh 本体，非 lod_levels
                             auto inds  = mesh.indices;
-                            auto promise = std::make_shared<std::promise<Impl::LODBuildResult>>();
-                            impl_->pending_lod_builds[lod_key] =
-                                Impl::PendingLodBuild{model_id, entry_epoch, 0, promise->get_future()};
-                            impl_->lod_build_tasks.submit(Corona::Concurrency::TaskClass::Compute, 
-                                [verts = std::move(verts), inds = std::move(inds), promise]() {
+                            auto build = Dispatch::async(impl_->lod_build_tasks, Corona::Concurrency::TaskClass::Compute,
+                                [verts = std::move(verts), inds = std::move(inds)]() {
                                     Impl::LODBuildResult r;
                                     try {
                                         auto buffers = GeometryDetail::make_draw_buffers(verts, inds);
@@ -3991,8 +3970,10 @@ void GeometrySystem::reconcile_lod_residency() {
                                         r.ok = static_cast<bool>(r.vertex_buffer)
                                                && static_cast<bool>(r.index_buffer);
                                     } catch (...) { r.ok = false; }
-                                    promise->set_value(std::move(r));
+                                    return r;
                                 });
+                            impl_->pending_lod_builds[lod_key] =
+                                Impl::PendingLodBuild{model_id, entry_epoch, 0, std::move(build)};
                             ++impl_->diag_lod_build_launches;
                             CFW_LOG_NOTICE("[LOD] rebuilding LOD0 from CPU data: geom={} mesh={}", geom_handle, mesh_idx);
                         }
@@ -4285,8 +4266,7 @@ void GeometrySystem::process_pending_lod_builds() {
 
     std::vector<uint64_t> done;
     for (auto& [key, task] : impl_->pending_lod_builds) {
-        if (task.future.valid() &&
-            task.future.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+        if (task.build && task.build->ready()) {
             done.push_back(key);
         }
     }
@@ -4295,7 +4275,7 @@ void GeometrySystem::process_pending_lod_builds() {
         Impl::PendingLodBuild task = std::move(impl_->pending_lod_builds[key]);
         impl_->pending_lod_builds.erase(key);
 
-        Impl::LODBuildResult r = task.future.get();
+        Impl::LODBuildResult r = task.build->take_result().value.value_or(Impl::LODBuildResult{});
         if (!r.ok) { ++impl_->diag_lod_build_discards; continue; }
 
         // 令牌在几何线程构建（worker 只产出缓冲 + 字节数）

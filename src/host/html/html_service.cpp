@@ -14,6 +14,7 @@
 #include <atomic>
 #include <chrono>
 #include <deque>
+#include <concurrency/dispatch.h>
 #include <map>
 #include <mutex>
 #include <utility>
@@ -137,7 +138,7 @@ class CefHtmlService final : public HtmlService {
         if (!free_slots_.empty()) free_slots_.pop_back();
         ViewId id{slot, ++generation_};
         endpoints_.try_emplace(id, id);
-        requests_.push_back({id, std::move(desc)});
+        requests_.post({id, std::move(desc)});
         lock.unlock();
         scheduler_->wake();
         return id;
@@ -152,8 +153,8 @@ class CefHtmlService final : public HtmlService {
         auto endpoint = endpoints_.find(id);
         if (endpoint == endpoints_.end()) return false;
         // Never fold motion/resize across button, focus, leave or other view commands.
-        auto* last = !requests_.empty() && requests_.back().view == id
-                         ? std::get_if<Command>(&requests_.back().payload) : nullptr;
+        auto* tail = requests_.back();
+        auto* last = tail && tail->view == id ? std::get_if<Command>(&tail->payload) : nullptr;
         if (last && can_replace(*last, command)) {
             *last = std::move(command);
         } else {
@@ -168,14 +169,14 @@ class CefHtmlService final : public HtmlService {
                 auto* focus = std::get_if<Focus>(input);
                 if (focus && !focus->focused) {
                     if (queued > release_limit) return true;
-                    requests_.push_back({id, Command{Input{CaptureLost{}}}});
+                    requests_.post({id, Command{Input{CaptureLost{}}}});
                     ++queued;
                 } else if (queued >= release_limit || !releases_input(*input)) {
                     return false;
                 }
             }
             ++queued;
-            requests_.push_back({id, std::move(command)});
+            requests_.post({id, std::move(command)});
         }
         lock.unlock();
         if (input_event) Diagnostics::trace_ui_frame("input", id);
@@ -186,7 +187,7 @@ class CefHtmlService final : public HtmlService {
     bool close_view(ViewId id) override {
         std::unique_lock lock(mutex_);
         if (!retire(id)) return false;
-        requests_.push_back({id, Close{}});
+        requests_.post({id, Close{}});
         lock.unlock();
         scheduler_->wake();
         return true;
@@ -247,7 +248,7 @@ class CefHtmlService final : public HtmlService {
         {
             std::lock_guard lock(mutex_);
             accepting_ = false;
-            for (const auto& [id, endpoint] : endpoints_) requests_.push_back({id, Close{}});
+            for (const auto& [id, endpoint] : endpoints_) requests_.post({id, Close{}});
             endpoints_.clear();
         }
 #if defined(_WIN32)
@@ -307,20 +308,18 @@ class CefHtmlService final : public HtmlService {
                 // accepted generation without starting a browser just to close
                 // it. No producer or previous batch can race this decision.
                 if (drain) {
-                    for (const auto& request : requests_) {
+                    for (const auto& request : requests_.take_all()) {
                         if (std::holds_alternative<ViewDesc>(request.payload))
                             push_event({Event::Kind::Closed, request.view});
                     }
-                    requests_.clear();
                 }
                 return;
             }
             if (drain || requests_.size() <= batch_limit) {
-                batch.swap(requests_);
+                batch = requests_.take_all();
             } else {
                 for (std::size_t i = 0; i < batch_limit; ++i) {
-                    batch.push_back(std::move(requests_.front()));
-                    requests_.pop_front();
+                    batch.push_back(std::move(*requests_.pop()));
                 }
             }
         }
@@ -572,7 +571,7 @@ class CefHtmlService final : public HtmlService {
     std::uint64_t generation_ = 0;
     std::vector<std::uint32_t> free_slots_;
     std::map<ViewId, Endpoint> endpoints_;
-    std::deque<Request> requests_;
+    Corona::Dispatch::Inbox<Request> requests_;
     std::vector<Event> events_;
 };
 }  // namespace

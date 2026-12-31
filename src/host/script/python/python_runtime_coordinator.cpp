@@ -1,5 +1,7 @@
 #include <host/script/python/python_runtime_coordinator.h>
 
+#include <concurrency/dispatch.h>
+
 #include <utility>
 #include <vector>
 
@@ -11,10 +13,7 @@ std::atomic<PythonRuntimeCoordinator*> g_active_coordinator{nullptr};
 
 namespace Detail {
 struct PythonRuntimeTicketState {
-    mutable std::mutex mutex;
-    std::condition_variable cv;
-    bool done = false;
-    PythonRuntimeResponse response;
+    Dispatch::TaskCompletion<PythonRuntimeResponse> completion{0};
     std::shared_ptr<PythonRuntimeCancellation> cancellation;
 };
 }  // namespace Detail
@@ -22,14 +21,7 @@ struct PythonRuntimeTicketState {
 namespace {
 bool finish_ticket(const std::shared_ptr<Detail::PythonRuntimeTicketState>& ticket,
                    PythonRuntimeResponse response) {
-    {
-        std::lock_guard lock(ticket->mutex);
-        if (ticket->done) return false;
-        ticket->done = true;
-        ticket->response = std::move(response);
-    }
-    ticket->cv.notify_all();
-    return true;
+    return ticket->completion.complete(std::move(response));
 }
 }  // namespace
 
@@ -55,18 +47,13 @@ PythonRuntimeResponse PythonRuntimeResponse::runtime_stopping() {
 
 PythonRuntimeResponse PythonRuntimeTicket::wait(std::chrono::milliseconds timeout) const {
     if (!accepted || !state_) return response;
-    std::unique_lock lock(state_->mutex);
-    if (!state_->cv.wait_for(lock, timeout, [&] { return state_->done; })) {
-        return PythonRuntimeResponse::timeout();
-    }
-    return state_->response;
+    if (!state_->completion.wait_for(timeout)) return PythonRuntimeResponse::timeout();
+    return state_->completion.get();
 }
 
 PythonRuntimeResponse PythonRuntimeTicket::wait() const {
     if (!accepted || !state_) return response;
-    std::unique_lock lock(state_->mutex);
-    state_->cv.wait(lock, [&] { return state_->done; });
-    return state_->response;
+    return state_->completion.get();
 }
 
 PythonRuntimeCoordinator::PythonRuntimeCoordinator(std::size_t capacity)
@@ -102,13 +89,13 @@ PythonRuntimeTicket PythonRuntimeCoordinator::submit(PythonRuntimeRequest reques
         result.request_id = request.request_id;
         result.state_ = ticket;
         pending_.emplace(request.request_id, ticket);
-        if (lifecycle_control) {
-            queue_.push_front(std::move(request));
-        } else {
-            queue_.push_back(std::move(request));
+        try {
+            queue_.post(std::move(request), lifecycle_control);
+        } catch (...) {
+            pending_.erase(result.request_id);
+            throw;
         }
     }
-    queue_cv_.notify_one();
     return result;
 }
 
@@ -146,12 +133,11 @@ std::optional<PythonRuntimeRequest> PythonRuntimeCoordinator::wait_pop(
     std::chrono::milliseconds timeout) {
     if (!bind_consumer_thread()) return std::nullopt;
     std::unique_lock lock(mutex_);
-    queue_cv_.wait_for(lock, timeout, [&] {
-        return !queue_.empty() || state_.load(std::memory_order_relaxed) != PythonRuntimeState::Accepting;
+    queue_.wait(lock, timeout, [&] {
+        return state_.load(std::memory_order_relaxed) != PythonRuntimeState::Accepting;
     });
-    while (!queue_.empty()) {
-        auto request = std::move(queue_.front());
-        queue_.pop_front();
+    while (auto item = queue_.pop()) {
+        auto request = std::move(*item);
         auto pending = pending_.find(request.request_id);
         if (pending == pending_.end()) {
             continue;
@@ -172,16 +158,9 @@ std::optional<PythonRuntimeRequest> PythonRuntimeCoordinator::wait_pop(
 }
 
 std::vector<PythonRuntimeRequest> PythonRuntimeCoordinator::drain_pending(std::size_t limit) {
-    std::vector<PythonRuntimeRequest> drained;
-    if (!is_consumer_thread()) return drained;
+    if (!is_consumer_thread()) return {};
     std::lock_guard lock(mutex_);
-    const auto count = queue_.size() < limit ? queue_.size() : limit;
-    drained.reserve(count);
-    for (std::size_t index = 0; index < count; ++index) {
-        drained.push_back(std::move(queue_.front()));
-        queue_.pop_front();
-    }
-    return drained;
+    return queue_.drain(limit);
 }
 
 bool PythonRuntimeCoordinator::complete(std::uint64_t request_id,
@@ -207,6 +186,7 @@ bool PythonRuntimeCoordinator::cancel(std::uint64_t request_id,
         std::lock_guard lock(mutex_);
         const auto it = pending_.find(request_id);
         if (it != pending_.end()) {
+            queue_.discard([&](const auto& request) { return request.request_id == request_id; });
             cancellation = it->second->cancellation;
         }
     }
@@ -232,7 +212,7 @@ void PythonRuntimeCoordinator::transition_and_cancel(PythonRuntimeState next) {
         queue_.clear();
     }
     for (auto& ticket : tickets) finish_ticket(ticket, PythonRuntimeResponse::runtime_stopping());
-    queue_cv_.notify_all();
+    queue_.wake();
 }
 
 void PythonRuntimeCoordinator::begin_quiescing() {

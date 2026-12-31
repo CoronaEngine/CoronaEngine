@@ -686,6 +686,7 @@ struct VisionEngineSceneTest {
         // cache is seeded directly instead of going through SceneMember/rebuild.
         auto run_fixture = [&] {
             OpticsSystem system;
+            system.current_vision_render_mode_ = CameraVisionRenderMode::PathTracing;
             system.vision_device_ = std::make_unique<Device>();
             struct Cleanup {
                 OpticsSystem& system;

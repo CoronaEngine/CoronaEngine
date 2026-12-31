@@ -1,3 +1,4 @@
+#include <concurrency/dispatch.h>
 #include "async_script_calls.h"
 
 #include <concurrency/thread_pool.h>
@@ -7,7 +8,6 @@
 
 #include <algorithm>
 #include <cstdint>
-#include <deque>
 #include <map>
 #include <mutex>
 #include <utility>
@@ -33,7 +33,7 @@ struct Reply {
 constexpr std::size_t max_pending = 64;
 std::mutex mutex;
 std::map<RequestId, Reply> pending;
-std::deque<Request> requests;
+Corona::Dispatch::Inbox<Request> requests;
 RequestId next_id = 0;
 bool running = false;
 bool stopped = false;
@@ -67,12 +67,12 @@ void drain() {
         Request request;
         {
             std::lock_guard lock(mutex);
-            if (requests.empty()) {
+            auto next = requests.pop();
+            if (!next) {
                 running = false;
                 return;
             }
-            request = std::move(requests.front());
-            requests.pop_front();
+            request = std::move(*next);
         }
 
         try {
@@ -130,16 +130,16 @@ void dispatch_async_script_task(std::function<Host::ScriptValue()> task, CefRefP
         return;
     }
     try {
-        requests.push_back({id, std::move(task)});
+        requests.post({id, std::move(task)});
         if (running) return;
-        running = Concurrency::ThreadPool::instance().submit_void(Concurrency::TaskClass::Background, &drain);
+        running = Corona::Dispatch::post(Concurrency::ThreadPool::instance(), Concurrency::TaskClass::Background, &drain);
         if (running) return;
     } catch (...) {
-        if (!requests.empty() && requests.back().id == id) requests.pop_back();
+        requests.discard([id](const auto& item) { return item.id == id; });
         pending.erase(id);
         throw;
     }
-    requests.pop_back();
+    requests.discard([id](const auto& item) { return item.id == id; });
     pending.erase(id);
     lock.unlock();
     promise->RejectPromise("script worker unavailable");
@@ -148,7 +148,7 @@ void dispatch_async_script_task(std::function<Host::ScriptValue()> task, CefRefP
 void release_script_context(CefRefPtr<CefV8Context> context) {
     std::lock_guard lock(mutex);
     std::erase_if(pending, [&](const auto& item) { return item.second.context->IsSame(context); });
-    std::erase_if(requests, [](const auto& request) { return !pending.contains(request.id); });
+    requests.discard([](const auto& request) { return !pending.contains(request.id); });
 }
 
 void stop_async_script_calls() {

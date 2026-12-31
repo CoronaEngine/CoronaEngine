@@ -1,11 +1,14 @@
 #include <CoronaEngine.h>
+#include <scene_events.h>
 #include <core/shared_data_hub.h>
 #include <ecs/structural_commands.h>
+#include <systems/geometry/scene_commands.h>
 
 #include <atomic>
 #include <chrono>
 #include <cstdio>
 #include <thread>
+#include <stdexcept>
 
 namespace {
 
@@ -46,6 +49,120 @@ void observe_bundles() {
         (void)wait_for([] { return !pause_owner; });
         owner_paused = false;
     }
+}
+
+void test_scene_subscriptions(Corona::Sdk::Engine& engine) {
+    using namespace Corona::Sdk;
+    auto created = engine.create_scene();
+    CHECK(static_cast<bool>(created));
+    if (!created) return;
+    Scene scene = std::move(created).value();
+    ActorDesc desc{};
+    corona_actor_desc_default(&desc);
+    auto result = scene.create_actor(desc);
+    CHECK(static_cast<bool>(result));
+    if (!result) {
+        CHECK(engine.destroy_scene(scene) == Status::Ok);
+        return;
+    }
+    auto actor = std::move(result).value();
+    const auto host = std::this_thread::get_id();
+    SceneSubscription first, cancelled, late;
+    int first_calls = 0, later_calls = 0, deliveries = 0;
+    first = subscribe_scene(scene, [&](const SceneChanges&) {
+        ++first_calls;
+        CHECK(std::this_thread::get_id() == host);
+        first.reset();
+        cancelled.reset();
+        late = subscribe_scene(scene, [&](const SceneChanges&) { ++later_calls; });
+        engine.poll_host();
+        CHECK(deliveries == 0);
+    });
+    cancelled = subscribe_scene(scene, [&](const SceneChanges&) { CHECK(false); });
+    auto faulty = subscribe_scene(scene, [](const SceneChanges&) {
+        throw std::runtime_error("listener failure");
+    });
+    auto keep = subscribe_scene(scene, [&](const SceneChanges& delta) {
+        ++deliveries;
+        CHECK(std::this_thread::get_id() == host);
+        CHECK(!delta.events.empty());
+    });
+    Status write = Status::Internal;
+    std::thread producer([&] { write = actor.set_name("from worker"); });
+    producer.join();
+    CHECK(write == Status::Ok && deliveries == 0 && first_calls == 0);
+    engine.tick(0.0);
+    CHECK(first_calls == 1 && deliveries == 1 && later_calls == 0);
+    CHECK(actor.set_name("next") == Status::Ok);
+    engine.poll_host();
+    CHECK(first_calls == 1 && deliveries == 2 && later_calls == 1);
+    keep.reset();
+    late.reset();
+    faulty.reset();
+
+    // A consumer that fell behind must still get the terminal event exactly once.
+    int resets = 0;
+    auto terminal = subscribe_scene(scene, [&](const SceneChanges& batch) {
+        CHECK(batch.reset_required);
+        CHECK(batch.events.size() == 1 && batch.events.front().kind == "SceneReset");
+        ++resets;
+    });
+    for (int i = 0; i < 1025; ++i) CHECK(actor.set_name(std::to_string(i)) == Status::Ok);
+    CHECK(engine.destroy_scene(scene) == Status::Ok);
+    engine.tick(0.0);
+    engine.poll_host();
+    CHECK(resets == 1);
+}
+
+void test_scene_queue_rejection(Corona::Sdk::Engine& engine) {
+    using namespace Corona::Sdk;
+    auto created = engine.create_scene();
+    CHECK(static_cast<bool>(created));
+    if (!created) return;
+    auto scene = std::move(created).value();
+    ActorDesc desc{};
+    corona_actor_desc_default(&desc);
+    desc.guid = "guid-cube";
+    auto result = scene.create_actor(desc);
+    CHECK(static_cast<bool>(result));
+    if (!result) {
+        CHECK(engine.destroy_scene(scene) == Status::Ok);
+        return;
+    }
+    auto actor = std::move(result).value();
+    CameraDesc camera_desc{};
+    corona_camera_desc_default(&camera_desc);
+    auto camera = scene.create_camera(camera_desc);
+    CHECK(static_cast<bool>(camera));
+    engine.tick(0.0);
+
+    // Hold the owner at a boundary so the queue cannot drain during the checks.
+    pause_owner = true;
+    CHECK(wait_for([] { return owner_paused.load(); }));
+    auto& queue = Corona::SceneCommandChannel::instance().commands();
+    std::vector<Corona::SceneCommand> filler(queue.capacity() - queue.size());
+    CHECK(queue.push_batch(filler));
+    const auto revision = scene.revision();
+    const bool simulation = scene.simulation_enabled();
+    CHECK(scene.set_enabled(false) == Status::NotReady);
+    CHECK(scene.set_simulation_enabled(!simulation) == Status::NotReady);
+    if (camera) {
+        CHECK(scene.set_active_camera(camera.value()) == Status::NotReady);
+        CHECK(scene.destroy_camera(camera.value()) == Status::NotReady);
+        CHECK(scene.camera_count() == 1);
+    }
+    CHECK(scene.destroy_actor(actor) == Status::NotReady);
+    CHECK(engine.destroy_scene(scene) == Status::NotReady);
+    CHECK(scene.enabled() && scene.simulation_enabled() == simulation);
+    CHECK(scene.revision() == revision && scene.actor_count() == 1);
+    CHECK(scene.actor_by_guid("guid-cube").id().bits == actor.id().bits);
+    pause_owner = false;
+    CHECK(wait_for([&] { return queue.empty(); }));
+    if (camera) CHECK(scene.destroy_camera(camera.value()) == Status::Ok);
+
+    CHECK(scene.set_enabled(false) == Status::Ok);
+    CHECK(scene.destroy_actor(actor) == Status::Ok);
+    CHECK(engine.destroy_scene(scene) == Status::Ok);
 }
 
 void test_bundle_retirement(Corona::Sdk::Engine& engine) {
@@ -242,6 +359,8 @@ int main() {
     const auto reset = scene.changes_since(delta.sequence);
     CHECK(!reset.events.empty() && reset.events.back().kind == "SceneReset");
     test_bundle_retirement(engine);
+    test_scene_queue_rejection(engine);
+    test_scene_subscriptions(engine);
 
     if (g_failures == 0) std::printf("SdkSceneTests: all checks passed\n");
     Engine::instance().shutdown();

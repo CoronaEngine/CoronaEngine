@@ -112,6 +112,7 @@ class FakeScene:
 class FakeEngine:
     def __init__(self):
         self.calls = []
+        self._reflection = {"read_consistent": self.read_consistent}
         self.scenes = {}
         self.next_id = 1
         self.actors = {}
@@ -139,8 +140,9 @@ class FakeEngine:
     def environment_desc(self):
         return {"sun_direction": [0, 1, 0], "sun_intensity": 200.0, "sky_intensity": 300.0}
 
-    def flush(self):
-        self.calls.append("engine.flush")
+    def read_consistent(self, project):
+        self.calls.append("read")
+        return project()
 
 
 @pytest.fixture(autouse=True)
@@ -232,15 +234,30 @@ def test_save_without_a_project_is_refused(engine):
     assert raised.value.code == "NO_ACTIVE_PROJECT"
 
 
-def test_save_flushes_before_it_reads(engine, project):
+def test_save_reads_properties_without_flushing(engine, project):
     project_service.open_project(str(project))
     engine.calls.clear()
 
     written = project_service.save_project()
 
-    assert engine.calls == ["engine.flush"]
+    assert engine.calls == ["read"]
     assert Path(written["filepath"]).is_file()
     assert "g1" in Path(written["filepath"]).read_text(encoding="utf-8")
+
+
+def test_failed_read_leaves_archive_untouched(engine, project, monkeypatch):
+    def expired(project):
+        raise RuntimeError("camera expired")
+
+    project_service.open_project(str(project))
+    manifest = json.loads((project / "project.json").read_text(encoding="utf-8"))
+    path = project / manifest["scenes"][0]["path"]
+    before = path.read_bytes()
+    monkeypatch.setitem(engine._reflection, "read_consistent", expired)
+    with pytest.raises(BridgeError) as raised:
+        project_service.save_project()
+    assert raised.value.code == "SERVICE_FAILED"
+    assert path.read_bytes() == before
 
 
 def test_close_destroys_the_scene(engine, project):
@@ -547,7 +564,7 @@ def test_the_registered_signal_names_are_stable():
         "project.close", "project.create", "project.current", "project.import",
         "project.open", "project.recent", "project.save",
         "project.actor_animation_get", "project.actor_animation_set",
-        "blueprint.delete", "blueprint.get", "blueprint.list", "blueprint.render",
+        "blueprint.catalog", "blueprint.delete", "blueprint.get", "blueprint.list", "blueprint.render",
         "editor.scene_commit", "editor.scene_history", "editor.lease", "editor.commit", "editor.undo", "editor.redo",
         "editor.session", "editor.record", "editor.recent", "blueprint.save", "ui.load", "ui.render", "ui.save",
     }

@@ -134,13 +134,13 @@ void MechanicsSystem::process_mesh_moves() {
                         if(overlap){obstacles[count]=obstacles[i];obstacle_actors[count++]=obstacle_actors[i];}}
                     obstacles.resize(count);obstacle_actors.resize(count);
                 }
-                auto future=std::make_shared<std::future<GpuCollisionPipeline::MeshMotionResult>>(
-                    impl_->gpu_collision->move_mesh_async(moving,obstacles,delta,state.grounded && !q.jump,turn,position,axis));
+                auto future = impl_->gpu_collision->move_mesh_async(
+                    moving, obstacles, delta, state.grounded && !q.jump, turn, position, axis);
                 auto completion=request.completion;
                 cancel_mesh_move_=[completion]{if(completion)completion({"stopped"});};
                 poll_mesh_move_=[this,future,original,transform_handle,scene_handle,q,next_velocity,
                     obstacle_actors=std::move(obstacle_actors),completion]() {
-                    if(future->wait_for(std::chrono::seconds(0))!=std::future_status::ready)return false;
+                    if (!future->ready()) return false;
                     auto apply=[&]() -> MeshMoveEvent {
                         auto result=future->get();auto& hub=SharedDataHub::instance();                        auto scene=Corona::find_scene(scene_handle);
                         if(!scene || !scene->enabled || std::find(scene->actor_handles.begin(),scene->actor_handles.end(),q.actor)==scene->actor_handles.end())return {"stale_scene"};

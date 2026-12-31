@@ -200,3 +200,111 @@ def test_client_can_reserve_renew_and_finish_on_one_connection(tmp_path, monkeyp
             assert not status["active"]
             assert [row["action"] for row in status["recent"]] == ["edit.begin", "edit.end"]
     asyncio.run(exercise())
+
+
+def test_one_sdk_signature_drives_mcp_and_blueprint():
+    from mcp_server.server import build_server
+
+    class Actor:
+        id = 4
+        visible = SimpleNamespace(__reflection__=dict(kind="property", owner="Actor", type="bool", writable=True))
+
+        def wave(self, clip, blend=0.25):
+            self.received = (clip, blend)
+
+        wave.__reflection__ = dict(kind="method", owner="Actor", parameter_types=("string", "double"),
+                                   return_type="void")
+        wave.__metadata__ = {"mcp_scope": "animation"}
+
+        def private(self): ...
+        private.__reflection__ = dict(kind="method", owner="Actor", parameter_types=(), return_type="void")
+        private.__metadata__ = {"editor": False, "mcp_scope": "animation"}
+
+        def graph_only(self): ...
+        graph_only.__reflection__ = private.__reflection__
+        graph_only.__metadata__ = {"mcp": False, "mcp_scope": "animation"}
+
+        def no_scope(self): ...
+        no_scope.__reflection__ = private.__reflection__
+
+        def agent_only(self): ...
+        agent_only.__reflection__ = private.__reflection__
+        agent_only.__metadata__ = {"blueprint": False, "mcp_scope": "animation"}
+
+    actor = Actor()
+    actor.visible = True
+    world = SimpleNamespace(actor_by_id=lambda key: actor if key == 4 else None)
+    native.install(SimpleNamespace(Actor=Actor, scene=SimpleNamespace(get=lambda scene: world),
+                                   __reflection__={"functions": {}}))
+
+    async def exercise():
+        async with Client(build_server()) as client:
+            listed = await client.list_tools()
+            schemas = {t.name: t.input_schema if hasattr(t, "input_schema") else t.inputSchema for t in listed}
+            assert {"actor_wave", "actor_agent_only", "actor_get_visible", "actor_set_visible"} <= schemas.keys()
+            assert {"actor_private", "actor_no_scope", "actor_graph_only", "camera_create"}.isdisjoint(schemas)
+            assert set(schemas["actor_wave"]["required"]) == {"scene", "actor", "clip"}
+            assert schemas["actor_wave"]["properties"]["blend"]["default"] == 0.25
+            nodes = {n["type"]: n for n in (await client.call_tool("blueprint_catalog", {})).data["nodes"]}
+            assert "sdk.Actor.graph_only" in nodes
+            assert "sdk.Actor.private" not in nodes and "sdk.Actor.agent_only" not in nodes
+            assert nodes["sdk.Actor.wave"]["inputs"][2]["default"] == 0.25
+            args = {"scene": 1, "actor": 4}
+            assert (await client.call_tool("actor_get_visible", args)).data is True
+            await client.call_tool("actor_wave", dict(args, clip="hi"))
+            assert actor.received == ("hi", 0.25)
+        Actor.wave.__metadata__["mcp"] = False
+        async with Client(build_server()) as client:
+            assert "actor_wave" not in {t.name for t in await client.list_tools()}
+
+    asyncio.run(exercise())
+
+
+def test_widget_tools_round_trip_with_lease_and_undo(tmp_path, monkeypatch):
+    import project_service
+    import signals
+    from mcp_server.server import build_server
+
+    monkeypatch.setattr(project_service, "_project", {"root": tmp_path, "scene": 1})
+
+    async def exercise():
+        async with Client(build_server()) as client:
+            async def call(name, **args):
+                return (await client.call_tool(name, args)).data
+
+            schema = await call("ui_get_schema")
+            assert schema == signals.dispatch("ui.load", {})["schema"]
+            assert set(schema["widgets"]) == {"box", "text", "image", "button"}
+            state = await call("ui_load")
+            assert state["document"] is None
+            session = state["session"]
+            claim = await call("edit_begin", session=session, domain="ui", target={"documentId": "ui"})
+            lease = claim["leaseId"]
+            try:
+                auth = dict(session=session, lease_ids=[lease])
+                created = await call("ui_create_widget", **auth, revision=state["revision"],
+                                     widget_type="text", properties={"text": "Score", "bindSlot": "score",
+                                                                     "rect": {"x": 22}})
+                assert created["saved"]
+                assert created["widget"]["rect"] == dict(schema["widgets"]["text"]["defaults"]["rect"], x=22)
+                target = dict(auth, widget_id=created["widget_id"])
+                changed = await call("ui_update_widget", **target, revision=created["revision"],
+                                     changes={"rect": {"y": 15}, "style": {"fontSize": 28}, "bindSlot": None})
+                assert changed["widget"]["rect"]["x"] == 22 and changed["widget"]["rect"]["y"] == 15
+                assert "bindSlot" not in changed["widget"]
+                html = (tmp_path / "ui/index.html").read_text(encoding="utf8")
+                assert "font-size:28px" in html
+                assert "Score" in (await call("ui_render"))["html"]
+                draft = (await call("ui_load"))["document"]
+                draft["screens"][0]["widgets"][0]["text"] = "Draft only"
+                assert "Draft only" in (await call("ui_render", document=draft))["html"]
+                assert (tmp_path / "ui/index.html").read_text(encoding="utf8") == html
+                deleted = await call("ui_delete_widget", **target, revision=changed["revision"])
+                assert not (await call("ui_load"))["document"]["screens"][0]["widgets"]
+                await call("document_undo", **auth, transaction_id=deleted["transactionId"],
+                           history_key=deleted.get("historyKey"))
+                assert (await call("ui_load"))["revision"] == changed["revision"]
+            finally:
+                await call("edit_finish", session=session, lease_id=lease)
+
+    asyncio.run(exercise())

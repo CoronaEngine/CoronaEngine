@@ -15,7 +15,8 @@
 /// 冲突）在入队前用只读锁完成，入队成功即视为接受；应用阶段的失败只记日志，
 /// 因为此时已经无法把失败回传给调用者。
 
-#include <kernel/command/command_buffer.h>
+#include <concurrency/dispatch.h>
+#include <kernel/entity_id.h>
 #include <kernel/core/runtime_context.h>
 #include <resource/types/scene.h>
 #include <kernel/core/runtime_context.h>
@@ -78,8 +79,8 @@ struct GeometryCommandKey {
 class GeometryCommandChannel {
    public:
     /// Fifo：IK 与逐节点编辑的顺序有意义，不能按 key 合并。
-    using Buffer = Kernel::CommandBuffer<GeometryCommand, GeometryCommandKey,
-                                         Kernel::CoalescePolicy::Fifo>;
+    using Buffer = Dispatch::Queue<GeometryCommand, GeometryCommandKey,
+                                         Dispatch::CoalescePolicy::Fifo>;
 
     static GeometryCommandChannel& instance() {
         if (auto* owned = RuntimeContext::find<GeometryCommandChannel>()) return *owned;

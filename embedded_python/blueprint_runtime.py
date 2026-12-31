@@ -40,9 +40,7 @@ def _module_source(path):
     return result["source"]
 
 
-HANDLER_KINDS = ("start", "tick", "key_down", "key_up", "interact",
-                  "message", "mouse_down", "mouse_up", "animation_end", "asset_ready",
-                  "trigger_enter", "trigger_exit")
+HANDLER_KINDS = blueprint_codegen.EVENT_KINDS
 
 
 @dataclass

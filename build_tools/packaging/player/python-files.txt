@@ -18,11 +18,14 @@ archive/
 # The runtime recompiles older blueprint graphs in memory.
 blueprint_runtime.py
 blueprint_codegen.py
-blueprint_nodes.json
+blueprint_catalog.py
+interface_registry.py
 collision.py
 errors.py
 game_controller.py
 game_paths.py
 game_runtime.py
+input_state.py
+input_stream.py
 project_service.py
 signals.py

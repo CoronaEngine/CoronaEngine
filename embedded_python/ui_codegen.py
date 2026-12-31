@@ -12,49 +12,21 @@ import math
 import re
 from string import Template
 
-SCHEMA = "corona.ui/1"
-VISIBLE_WHEN = ("always", "playing", "menu", "finished", "won", "lost")
-ACTIONS = ("none", "menu.close", "save", "load", "restart", "quit")
-WIDGET_TYPES = ("box", "text", "image", "button")
-FONT_WEIGHTS = (400, 600, 700)
-TEXT_ALIGNS = ("left", "center", "right")
-IMAGE_FITS = ("contain", "cover", "fill")
+import ui_catalog as catalog
 
-MAX_SCREENS = 16
-MAX_WIDGETS_PER_SCREEN = 200
-MAX_WIDGETS_TOTAL = 1000
-MAX_NAME = 128
-MAX_TEXT = 2000
-MAX_SLOT = 128
-MAX_DOCUMENT_BYTES = 2 * 1024 * 1024
+SCHEMA = catalog.SCHEMA
+VISIBLE_WHEN = tuple(catalog.VISIBLE_WHEN)
+ACTIONS = tuple(catalog.ACTIONS)
+WIDGET_TYPES = tuple(catalog.WIDGETS)
+MAX_SCREENS = catalog.LIMITS["screens"]
+MAX_WIDGETS_PER_SCREEN = catalog.LIMITS["perScreen"]
+MAX_WIDGETS_TOTAL = catalog.LIMITS["total"]
+MAX_NAME = catalog.LIMITS["name"]
+MAX_DOCUMENT_BYTES = catalog.LIMITS["documentBytes"]
 
-_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
-_COLOR_RE = re.compile(r"^(#[0-9a-fA-F]{3}|#[0-9a-fA-F]{6}|#[0-9a-fA-F]{8}|transparent)$")
-_SRC_RE = re.compile(r"^[A-Za-z0-9._/-]+$")
-_SRC_EXTENSIONS = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".svg"}
-
-_WIDGET_SPEC = {
-    "box": {
-        "required": ("id", "type", "name", "rect", "style"),
-        "optional": (),
-        "style": ("background", "borderColor", "borderWidth", "borderRadius", "opacity"),
-    },
-    "text": {
-        "required": ("id", "type", "name", "rect", "style", "text"),
-        "optional": ("bindSlot",),
-        "style": ("color", "fontSize", "fontWeight", "textAlign"),
-    },
-    "image": {
-        "required": ("id", "type", "name", "rect", "style", "src"),
-        "optional": (),
-        "style": ("fit", "opacity"),
-    },
-    "button": {
-        "required": ("id", "type", "name", "rect", "style", "text", "action"),
-        "optional": (),
-        "style": ("background", "color", "fontSize", "fontWeight", "borderRadius"),
-    },
-}
+_ID_RE = re.compile(catalog.ID)
+_COLOR_RE = re.compile(catalog.COLOR)
+_SRC_RE = re.compile(catalog.IMAGE["pattern"])
 
 
 class DocumentError(ValueError):
@@ -129,43 +101,26 @@ def _check_id(value, path):
 
 def _check_rect(value, path):
     _check_object(value, path)
-    _check_keys(value, ("x", "y", "w", "h"), (), path)
-    for key in ("x", "y"):
-        _check_range(value[key], _join(path, key), -16384, 16384)
-    for key in ("w", "h"):
-        _check_range(value[key], _join(path, key), 0, 8192)
-        if value[key] <= 0:
+    _check_keys(value, catalog.RECT, (), path)
+    for key, bounds in catalog.RECT.items():
+        _check_range(value[key], _join(path, key), *bounds)
+        if key in catalog.POSITIVE_DIMENSIONS and value[key] <= 0:
             _fail(_join(path, key), "must be greater than 0")
 
 
-def _check_style(widget_type, style, path):
+def _check_style(defaults, style, path):
     _check_object(style, path)
-    spec = _WIDGET_SPEC[widget_type]
-    _check_keys(style, spec["style"], (), path)
-    if widget_type == "box":
-        _check_color(style["background"], _join(path, "background"))
-        _check_color(style["borderColor"], _join(path, "borderColor"))
-        _check_range(style["borderWidth"], _join(path, "borderWidth"), 0, 64)
-        _check_range(style["borderRadius"], _join(path, "borderRadius"), 0, 4096)
-        _check_range(style["opacity"], _join(path, "opacity"), 0, 1)
-    elif widget_type == "text":
-        _check_color(style["color"], _join(path, "color"))
-        _check_range(style["fontSize"], _join(path, "fontSize"), 6, 512)
-        if style["fontWeight"] not in FONT_WEIGHTS or isinstance(style["fontWeight"], bool):
-            _fail(_join(path, "fontWeight"), "expected 400, 600, or 700")
-        if style["textAlign"] not in TEXT_ALIGNS:
-            _fail(_join(path, "textAlign"), "expected left, center, or right")
-    elif widget_type == "image":
-        if style["fit"] not in IMAGE_FITS:
-            _fail(_join(path, "fit"), "expected contain, cover, or fill")
-        _check_range(style["opacity"], _join(path, "opacity"), 0, 1)
-    else:
-        _check_color(style["background"], _join(path, "background"))
-        _check_color(style["color"], _join(path, "color"))
-        _check_range(style["fontSize"], _join(path, "fontSize"), 6, 512)
-        if style["fontWeight"] not in FONT_WEIGHTS or isinstance(style["fontWeight"], bool):
-            _fail(_join(path, "fontWeight"), "expected 400, 600, or 700")
-        _check_range(style["borderRadius"], _join(path, "borderRadius"), 0, 4096)
+    _check_keys(style, defaults, (), path)
+    for key in defaults:
+        spec = catalog.STYLES[key]
+        field = _join(path, key)
+        value = style[key]
+        if spec["kind"] == "color":
+            _check_color(value, field)
+        elif spec["kind"] == "number":
+            _check_range(value, field, spec["min"], spec["max"])
+        elif isinstance(value, bool) or value not in spec["options"]:
+            _fail(field, "expected one of " + ", ".join(map(str, spec["options"])))
 
 
 def _check_src(value, path):
@@ -178,12 +133,12 @@ def _check_src(value, path):
     if _SRC_RE.fullmatch(value) is None:
         _fail(path, "contains characters outside [A-Za-z0-9._/-]")
     parts = value.split("/")
-    if len(parts) < 2 or parts[0] not in ("assets", "ui"):
+    if len(parts) < 2 or parts[0] not in catalog.IMAGE["roots"]:
         _fail(path, "must start with assets/ or ui/")
     if any(part in ("", ".", "..") for part in parts):
         _fail(path, "path segments may not be empty, '.', or '..'")
     stem, dot, extension = parts[-1].rpartition(".")
-    if not stem or not dot or f".{extension}".lower() not in _SRC_EXTENSIONS:
+    if not stem or not dot or extension.lower() not in catalog.IMAGE["extensions"]:
         _fail(path, "expected a png/jpg/jpeg/webp/gif/svg file")
 
 
@@ -192,27 +147,22 @@ def _check_widget(widget, path, seen_ids):
     widget_type = widget.get("type")
     if not isinstance(widget_type, str) or widget_type not in WIDGET_TYPES:
         _fail(_join(path, "type"), f"expected one of {', '.join(WIDGET_TYPES)}")
-    spec = _WIDGET_SPEC[widget_type]
-    _check_keys(widget, spec["required"], spec["optional"], path)
+    spec = catalog.WIDGETS[widget_type]
+    _check_keys(widget, ("id", *spec["defaults"]), spec["optional"], path)
     _check_id(widget["id"], _join(path, "id"))
     if widget["id"] in seen_ids:
         _fail(_join(path, "id"), "duplicate id")
     seen_ids.add(widget["id"])
     _check_string(widget["name"], _join(path, "name"), MAX_NAME)
     _check_rect(widget["rect"], _join(path, "rect"))
-    style_path = _join(path, "style")
-    _check_style(widget_type, widget["style"], style_path)
-    if widget_type == "text":
-        _check_string(widget["text"], _join(path, "text"), MAX_TEXT)
-        if "bindSlot" in widget:
-            _check_string(widget["bindSlot"], _join(path, "bindSlot"), MAX_SLOT)
-    elif widget_type == "image":
+    _check_style(spec["defaults"]["style"], widget["style"], _join(path, "style"))
+    for key in ("text", "bindSlot"):
+        if key in widget:
+            _check_string(widget[key], _join(path, key), catalog.LIMITS[key])
+    if "src" in widget:
         _check_src(widget["src"], _join(path, "src"))
-    elif widget_type == "button":
-        _check_string(widget["text"], _join(path, "text"), MAX_TEXT)
-        action = widget["action"]
-        if not isinstance(action, str) or action not in ACTIONS:
-            _fail(_join(path, "action"), f"expected one of {', '.join(ACTIONS)}")
+    if "action" in widget and widget["action"] not in ACTIONS:
+        _fail(_join(path, "action"), f"expected one of {', '.join(ACTIONS)}")
 
 
 def validate_document(document):
@@ -230,8 +180,7 @@ def validate_document(document):
         value = resolution[key]
         if not isinstance(value, int) or isinstance(value, bool):
             _fail(_join("resolution", key), "expected an integer")
-        if value < 320 or value > 8192:
-            _fail(_join("resolution", key), "must be within 320..8192")
+        _check_range(value, _join("resolution", key), *catalog.LIMITS["resolution"])
 
     screens = document["screens"]
     if not isinstance(screens, list) or len(screens) < 1 or len(screens) > MAX_SCREENS:
@@ -307,25 +256,18 @@ def _image_source(src):
 
 def _widget_html(widget):
     kind = widget["type"]
+    inline = _stage_rect(widget["rect"])
     style = widget["style"]
-    rect = _stage_rect(widget["rect"])
+    for key in catalog.WIDGETS[kind]["defaults"]["style"]:
+        spec = catalog.STYLES[key]
+        value = style[key]
+        if _is_number(value):
+            value = _number(value)
+        inline += f"{spec['css']}:{value}{spec.get('unit', '')};"
     if kind == "box":
-        inline = (
-            rect
-            + f"background:{style['background']};"
-            + f"border:{_px(style['borderWidth'])} solid {style['borderColor']};"
-            + f"border-radius:{_px(style['borderRadius'])};"
-            + f"opacity:{_number(style['opacity'])};"
-        )
+        inline += "border-style:solid;"
         return f'<div class="corona-widget corona-box" style="{inline}"></div>'
     if kind == "text":
-        inline = (
-            rect
-            + f"color:{style['color']};"
-            + f"font-size:{_px(style['fontSize'])};"
-            + f"font-weight:{_number(style['fontWeight'])};"
-            + f"text-align:{style['textAlign']};"
-        )
         slot = widget.get("bindSlot")
         slot_attr = f' data-slot="{_text(slot)}"' if slot else ""
         return (
@@ -336,19 +278,10 @@ def _widget_html(widget):
         src = _image_source(widget["src"])
         if src == "":
             return ""
-        inline = rect + f"object-fit:{style['fit']};opacity:{_number(style['opacity'])};"
         return (
             f'<img class="corona-widget corona-image" src="{_text(src)}" alt="" '
             f'draggable="false" style="{inline}">'
         )
-    inline = (
-        rect
-        + f"background:{style['background']};"
-        + f"color:{style['color']};"
-        + f"font-size:{_px(style['fontSize'])};"
-        + f"font-weight:{_number(style['fontWeight'])};"
-        + f"border-radius:{_px(style['borderRadius'])};"
-    )
     action = widget["action"]
     action_attr = f' data-action="{_text(action)}"' if action != "none" else ""
     return (

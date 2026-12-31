@@ -146,7 +146,7 @@ bool test_async_import() {
         auto future_id = manager.import_async(path);
 
         // Verify future is valid
-        if (!future_id.valid()) {
+        if (!future_id) {
             std::cerr << "  FAILED: Invalid future returned" << std::endl;
             return false;
         }
@@ -154,13 +154,13 @@ bool test_async_import() {
         std::cout << "  Waiting for async import..." << std::endl;
 
         // Add timeout protection
-        auto status = future_id.wait_for(std::chrono::seconds(5));
-        if (status != std::future_status::ready) {
+        auto status = future_id->wait_for(std::chrono::seconds(5));
+        if (!status) {
             std::cerr << "  FAILED: Async import timeout" << std::endl;
             return false;
         }
 
-        auto id = future_id.get();
+        auto id = future_id->get();
         if (id == IResource::INVALID_UID) {
             std::cerr << "  FAILED: Async import returned invalid UID" << std::endl;
             return false;
@@ -258,7 +258,7 @@ bool test_concurrent_access() {
         int initial_count = MockResource::load_count;
 
         const int num_threads = 20;
-        std::vector<std::future<TResourceID>> futures;
+        std::vector<Corona::Dispatch::Reply<TResourceID>> futures;
         futures.reserve(num_threads);
 
         // Launch multiple async imports simultaneously
@@ -273,13 +273,13 @@ bool test_concurrent_access() {
         // Collect all results with timeout
         for (int i = 0; i < num_threads; ++i) {
             auto& f = futures[i];
-            auto status = f.wait_for(std::chrono::seconds(10));
-            if (status != std::future_status::ready) {
+            auto status = f->wait_for(std::chrono::seconds(10));
+            if (!status) {
                 std::cerr << "  FAILED: Thread " << i << " timeout" << std::endl;
                 return false;
             }
 
-            TResourceID id = f.get();
+            TResourceID id = f->get();
             if (id == IResource::INVALID_UID) {
                 std::cerr << "  FAILED: Thread " << i << " got invalid UID" << std::endl;
                 return false;
@@ -666,13 +666,13 @@ bool test_export_functionality() {
         auto export_path2 = std::filesystem::path("export_output2.mock");
         auto future = manager.export_async(id, export_path2);
 
-        auto status = future.wait_for(std::chrono::seconds(5));
-        if (status != std::future_status::ready) {
+        auto status = future->wait_for(std::chrono::seconds(5));
+        if (!status) {
             std::cerr << "  FAILED: Async export timeout" << std::endl;
             return false;
         }
 
-        bool async_success = future.get();
+        bool async_success = future->get();
         if (!async_success) {
             std::cerr << "  FAILED: Async export failed" << std::endl;
             return false;

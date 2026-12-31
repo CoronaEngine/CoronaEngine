@@ -34,7 +34,7 @@
         ],
         "rotation": [
           0.0,
-          0.0,
+          3.141592653589793,
           0.0
         ],
         "scale": [
@@ -53,17 +53,17 @@
     },
     {
       "actor_guid": "g-wolf-elder-0001",
-      "name": "Elder",
+      "name": "长老",
       "route": "assets/wolf/fbx/Wolf.fbx",
       "geometry": {
         "position": [
           0.0,
           0.0,
-          4.0
+          18.0
         ],
         "rotation": [
           0.0,
-          3.14159,
+          0.0,
           0.0
         ],
         "scale": [
@@ -78,6 +78,122 @@
       },
       "mechanics": {
         "body_type": "static"
+      }
+    },
+    {
+      "actor_guid": "g-grove",
+      "name": "松林",
+      "route": "assets/grove.obj",
+      "geometry": {
+        "position": [
+          0,
+          3.24,
+          8
+        ],
+        "rotation": [
+          0,
+          3.14159265,
+          0
+        ],
+        "scale": [
+          110,
+          110,
+          110
+        ]
+      },
+      "visible": true,
+      "material": {
+        "overrides": []
+      },
+      "mechanics": {
+        "body_type": "phantom"
+      }
+    },
+    {
+      "actor_guid": "g-shard-0",
+      "name": "西坡",
+      "route": "assets/shard.obj",
+      "geometry": {
+        "position": [
+          -6,
+          0,
+          5
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "visible": true,
+      "material": {
+        "overrides": []
+      },
+      "mechanics": {
+        "body_type": "phantom"
+      }
+    },
+    {
+      "actor_guid": "g-shard-1",
+      "name": "北岭",
+      "route": "assets/shard.obj",
+      "geometry": {
+        "position": [
+          0,
+          0,
+          12
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "visible": true,
+      "material": {
+        "overrides": []
+      },
+      "mechanics": {
+        "body_type": "phantom"
+      }
+    },
+    {
+      "actor_guid": "g-shard-2",
+      "name": "东坡",
+      "route": "assets/shard.obj",
+      "geometry": {
+        "position": [
+          6,
+          0,
+          5
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "visible": true,
+      "material": {
+        "overrides": []
+      },
+      "mechanics": {
+        "body_type": "phantom"
       }
     }
   ],
@@ -103,7 +219,7 @@
       "vision": {
         "render_mode": "restir",
         "denoiser": "scene",
-        "denoise": false
+        "denoise": true
       }
     }
   ],

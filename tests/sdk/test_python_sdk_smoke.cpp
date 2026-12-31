@@ -14,11 +14,9 @@
 
 #include <Python.h>
 
-#include <chrono>
 #include <cstdio>
 #include <cstring>
 #include <string>
-#include <thread>
 
 // Defined by the nanobind module (`corona_engine_module.cpp`).
 extern "C" PyObject* PyInit_CoronaEngine();
@@ -116,18 +114,9 @@ int main() {
     // 4. The namespaces the dynamic binding generates, exercised directly (no sdk/ package).
     const char* smoke = R"PY(
 import CoronaEngine as ce
-import time
-
-def wait_for_transform(read, expected):
-    # A tick can consume a pending transform before its published snapshot is visible.
-    deadline = time.monotonic() + 1.0
-    while (current := read()) != expected:
-        if time.monotonic() >= deadline:
-            raise AssertionError((current, expected))
-        time.sleep(0.002)
-
 import inspect
-assert not {"scene.create", "actor.create", "camera.create", "model.import", "engine.info"}.intersection(ce.__reflection__["functions"])
+assert not hasattr(ce.engine, "flush")
+assert not {"engine.flush", "scene.create", "actor.create", "camera.create", "model.import", "engine.info"}.intersection(ce.__reflection__["functions"])
 assert inspect.signature(ce.engine.create_scene).parameters["name"].default == ""
 assert isinstance(inspect.signature(ce.Scene.create_camera).parameters["desc"].default, ce.CameraDesc)
 assert inspect.signature(ce.engine.create_scene).return_annotation is ce.Scene
@@ -260,8 +249,44 @@ camera.fov = 65.0
 assert camera.active
 assert world.camera_by_id(camera.id).pose.fov == 65.0
 from archive import live
-snapshot = live.scene_reads(world)
+)PY"
+R"PY(
+assert not hasattr(world, "snapshot") and not hasattr(ce, "SceneSnapshot")
+# Inject an intervening SDK edit after enumeration, then check the rejected
+# projection never escapes and the next read starts clean.
+attempts = []
+def read_with_conflict():
+    rows = world.actors
+    attempts.append(len(rows))
+    if len(attempts) == 1:
+        actor.name = "retry"
+        return "obsolete"
+    return rows[0].name
+assert native.read_consistent(read_with_conflict) == "retry" and len(attempts) == 2
+actor.name = "py-box"
+# A camera-only projection must participate without reading world.actors.
+seen = []
+def read_camera():
+    before = camera.fov
+    if not seen:
+        camera.fov = 68.0
+    seen.append((before, camera.pose.fov))
+    return before
+assert native.read_consistent(read_camera) == 68.0
+assert seen == [(65.0, 65.0), (68.0, 68.0)], seen
+camera.fov = 65.0
+def fail_projection():
+    _ = world.actors
+    raise ValueError("projection error")
+try:
+    native.read_consistent(fail_projection)
+except ValueError as exc:
+    assert str(exc) == "projection error"
+else:
+    raise AssertionError("projection error was swallowed")
+snapshot = native.read_consistent(lambda: live.scene_reads(world))
 row = next(r for r in snapshot["actors"] if r["guid"] == actor.guid)
+assert "mechanics" not in row
 assert row["transform"]["position"] == [2, 3, 4]
 material = row["materials"][0]
 assert material["base_color"] == [1, 0.5, 0, 1]
@@ -279,6 +304,8 @@ def expired(fn):
 expired(lambda: camera.fov)
 expired(lambda: eyes[0].id)
 assert not world.cameras and world.active_camera is None
+assert snapshot["cameras"][0]["pose"]["fov"] == 65.0
+assert native.read_consistent(lambda: live.scene_reads(world))["active_camera"] is None
 second = ce.engine.create_scene("other")
 other = second.id
 desc = ce.actor_desc()
@@ -305,7 +332,6 @@ assert desc.appearance.base_color.texture.uv == tex.uv
 assert desc.appearance.base_color.texture.resource_id == (1 << 63) + 17
 desc.appearance = None
 child = second.create_actor(desc=desc)
-ce.engine.flush()
 assert not child.visible, (desc.visible, child.visible, child.name)
 try:
     child.set_matrix([0.] * 16)
@@ -374,8 +400,6 @@ try:
     mcp.camera_set_view(test_scene, cam, width=640, height=480)
     mcp.camera_set_projection(test_scene, cam, near_plane=0.5, mirrored=True)
     mcp.camera_set_active(test_scene, cam)
-    ce.engine.flush()
-    wait_for_transform(lambda: mcp.actor_info(test_scene, obj)["transform"]["position"], [4, 5, 6])
     row = mcp.actor_info(test_scene, obj)
     assert row["transform"]["scale"] == [2, 3, 4] and row["transform"]["position"] == [4, 5, 6], row
     assert not row["visible"]
@@ -414,11 +438,12 @@ payload = {"project_root": "", "scene": {
     "active_camera_id": "b"}}
 built = project_service._build(payload)
 loaded = built["world"]
-ce.engine.flush()
 assert loaded.active_camera.id == built["cameras"][1]["camera"]
 assert loaded.active_camera.fov == 62 and not loaded.active_camera.vision.denoise
 assert loaded.environment.gravity.y == -3
-row = live.scene_reads(loaded)["actors"][0]
+saved = native.read_consistent(lambda: live.scene_reads(loaded))
+assert saved["active_camera"] == built["cameras"][1]["camera"]
+row = saved["actors"][0]
 assert row["transform"]["position"] == [4, 5, 6] and abs(row["transform"]["rotation"]["yaw"] - 0.5) < 0.001
 assert row["materials"][0]["double_sided"] is False and row["materials"][0]["metallic"] == 0
 # Execute generated Blueprint code against real proxies with no string dispatcher.
@@ -440,8 +465,7 @@ namespace = {}
 exec(module["source"], namespace)
 context = blueprint_runtime.BlueprintContext(loaded)
 namespace["HANDLERS"]["start"][0](context)
-ce.engine.flush()
-wait_for_transform(lambda: (context.actor("typed").transform.scale.y, context.actor("typed").position.x), (3, 8))
+assert (context.actor("typed").transform.scale.y, context.actor("typed").position.x) == (3, 8)
 assert loaded.active_camera.id == built["cameras"][0]["camera"]
 assert context.actor("absent") is None
 loaded.destroy()
@@ -503,6 +527,11 @@ cancel_left()
 cancel_left()
 live_camera = world.create_camera()
 )PY"));
+        // Simulate a host that missed the entire bounded scene history. The
+        // terminal event must survive the reflected inbox and release Python listeners.
+        for (int i = 0; i < 1025; ++i) {
+            CHECK(actor.set_name(std::to_string(i)) == Status::Ok);
+        }
         CHECK(Engine::instance().destroy_scene(scene) == Status::Ok);
         Engine::instance().tick(0);
         CHECK(!received.empty() && received.back() == "SceneReset");

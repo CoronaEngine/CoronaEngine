@@ -239,6 +239,36 @@ nb::dict describe(const Snapshot& view, const reflection_type& t) {
     return info;
 }
 
+// Run only side-effect-free projections. Never unwind Python exceptions through C.
+nb::object read_consistent(nb::callable project) {
+    const auto& api = reflection_service();
+    if (api.header.size < sizeof(reflection_api) || !api.read_consistent)
+        throw std::runtime_error("reflection service lacks consistent reads");
+    struct Call {
+        nb::callable project;
+        nb::object result;
+        std::exception_ptr error;
+    };
+    for (int attempt = 0; attempt < 3; ++attempt) {
+        Call call{project, {}, {}};
+        const auto status = api.read_consistent([](void* context) noexcept -> abi_status {
+            auto& call = *static_cast<Call*>(context);
+            try {
+                call.result = call.project();
+                return ABI_OK;
+            } catch (...) {
+                call.error = std::current_exception();
+                return ABI_INTERNAL;
+            }
+        }, &call);
+        if (status == ABI_NOT_READY) continue;
+        if (call.error) std::rethrow_exception(call.error);
+        if (status != ABI_OK) throw std::runtime_error("reflection read failed");
+        return call.result;
+    }
+    throw std::runtime_error("scene changed repeatedly during read");
+}
+
 void refresh(nb::handle module) {
     auto view = snapshot();
     nb::list types, functions;
@@ -256,6 +286,7 @@ void install_dynamic_bindings(nb::module_& module) {
     state["__name__"] = module.attr("__name__");
     // PyEval_EvalCode does not insert this key for nested imports.
     state["__builtins__"] = nb::module_::import_("builtins").attr("__dict__");
+    state["read_consistent"] = nb::cpp_function(&read_consistent);
     state["exports"] = nb::dict();
     state["classes"] = nb::dict();
     nb::exec(factory_source, state);

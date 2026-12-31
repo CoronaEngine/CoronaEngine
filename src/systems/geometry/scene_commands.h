@@ -19,9 +19,10 @@
 /// 为什么应用在 **tick 边界**：Mechanics 在 DAG 里排在 Geometry 之前，
 /// 若在 Geometry::update 里应用，Mechanics 会晚一帧看到成员变更。
 
+#include <concurrency/dispatch.h>
+#include <kernel/entity_id.h>
 #include <ecs/actor_world.h>
 #include <kernel/core/runtime_context.h>
-#include <kernel/command/command_buffer.h>
 #include <kernel/core/runtime_context.h>
 #include <core/shared_data_hub.h>
 #include <kernel/core/runtime_context.h>
@@ -69,8 +70,8 @@ struct SceneCommandKey {
 
 class SceneCommandChannel {
    public:
-    using Buffer = Kernel::CommandBuffer<SceneCommand, SceneCommandKey,
-                                         Kernel::CoalescePolicy::Fifo>;
+    using Buffer = Dispatch::Queue<SceneCommand, SceneCommandKey,
+                                         Dispatch::CoalescePolicy::Fifo>;
 
     static SceneCommandChannel& instance() {
         if (auto* owned = RuntimeContext::find<SceneCommandChannel>()) return *owned;
@@ -85,17 +86,17 @@ class SceneCommandChannel {
 };
 
 /// 入队一条场景命令（任意线程）。
-inline void push_scene_command(EntityId scene_handle, SceneCommandKind kind,
+[[nodiscard]] inline bool push_scene_command(EntityId scene_handle, SceneCommandKind kind,
                                std::uintptr_t target = 0, bool flag = true) {
     if (scene_handle == 0) {
-        return;
+        return false;
     }
     SceneCommand command{};
     command.scene_handle = scene_handle;
     command.kind = kind;
     command.target = target;
     command.flag = flag;
-    SceneCommandChannel::instance().commands().push(command);
+    return Dispatch::post(SceneCommandChannel::instance().commands(), command);
 }
 
 /// 按权威关系重建 SceneDevice 的成员缓存。
@@ -155,7 +156,8 @@ inline void rebuild_scene_member_cache(Corona::SceneDevice& scene, Ecs::Entity s
 /// 成员类命令只改权威关系；处理完本批命令后，对涉及的场景各重建一次缓存。
 /// 幂等：没有命令时直接返回 false，不拿任何锁。
 inline bool apply_pending_scene_commands() {
-    auto commands = SceneCommandChannel::instance().commands().drain();
+    auto& queue = SceneCommandChannel::instance().commands();
+    auto commands = queue.drain();
     if (commands.empty()) {
         return false;
     }
@@ -327,10 +329,6 @@ inline bool apply_pending_scene_commands() {
         }
     }
 
-    if (touched_scenes.empty()) {
-        return true;
-    }
-
     // 缓存每个边界只重建一次；active camera 的失效回退也在这里收口。
     auto& actors = Ecs::ActorWorld::instance();
     for (const auto scene_handle : touched_scenes) {
@@ -349,6 +347,7 @@ inline bool apply_pending_scene_commands() {
                 scene->camera_handles.empty() ? 0 : scene->camera_handles.front();
         }
     }
+    queue.acknowledge(commands.size());
     return true;
 }
 

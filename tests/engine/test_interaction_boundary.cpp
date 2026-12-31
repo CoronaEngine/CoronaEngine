@@ -17,6 +17,7 @@
 #include <systems/mechanics/mechanics_commands.h>
 #include <systems/mechanics/mechanics_structural_commands.h>
 #include <systems/optics/optics_commands.h>
+#include <systems/optics/environment_commands.h>
 #include <systems/acoustics/acoustics_commands.h>
 #include <systems/acoustics/acoustics_system.h>
 
@@ -114,6 +115,7 @@ void test_camera_pending_overlay() {
     CHECK(hub.camera_view(handle).width == 1024);
     CHECK(hub.camera_row(handle)->width == 800);
 
+    const auto first = hub.camera_progress();
     for (const auto& incoming : hub.drain_camera_moves()) {
         if (auto camera = Corona::find_camera(incoming.camera_handle)) {
             camera->position = incoming.position;
@@ -131,12 +133,51 @@ void test_camera_pending_overlay() {
             }
         }
     }
+    CHECK(hub.camera_view(handle).position.x == 10.0f);
+    CHECK(hub.camera_view(handle).width == 1024);
+    CHECK(hub.camera_row(handle)->width == 800);
+    CHECK(hub.camera_row(handle)->fov == 45.0f);
+    // Another producer writes after both drains, before the first publication.
+    state.fields = Corona::CameraStateUpdateField::Projection;
+    state.near_plane = 0.25f;
+    state.far_plane = 500.0f;
+    move.position.x = 12.0f;
+    std::thread editor([&] {
+        hub.enqueue_camera_state_update(state);
+        hub.enqueue_camera_move(move);
+    });
+    editor.join();
+    const auto preview = hub.camera_view(handle);
+    CHECK(preview.position.x == 12.0f && preview.near_plane == 0.25f);
+    CHECK(preview.width == 1024 && preview.height == 768);
+    CHECK(hub.camera_row(handle)->width == 800);
+    const auto second = hub.camera_progress();
+    CHECK(second.moves.submitted() > first.moves.submitted());
+    CHECK(second.settings.submitted() > first.settings.submitted());
+    CHECK(second.moves.applied() < first.moves.submitted());
+    CHECK(second.settings.applied() < first.settings.submitted());
     hub.publish_camera_snapshot();
 
-    CHECK(hub.camera_view(handle).position.x == 10.0f);
+    const auto published = hub.camera_progress();
+    CHECK(published.moves.published() == first.moves.submitted());
+    CHECK(published.settings.published() == first.settings.submitted());
+    CHECK(hub.camera_view(handle).position.x == 12.0f);
+    CHECK(hub.camera_view(handle).far_plane == 500.0f);
     CHECK(hub.camera_row(handle)->position.x == 10.0f);
     CHECK(hub.camera_row(handle)->width == 1024);
 
+    CHECK(hub.drain_camera_state_updates().size() == 1);
+    CHECK(hub.drain_camera_moves().size() == 1);
+    CHECK(hub.camera_view(handle).near_plane == 0.25f);
+    CHECK(hub.camera_view(handle).position.x == 12.0f);
+    // Release also cancels any newer edits still queued for the same handle.
+    move.position.x = 15.0f;
+    hub.enqueue_camera_move(move);
+    hub.enqueue_camera_release({.camera_handle = handle});
+    CHECK(hub.drain_camera_moves().empty());
+    CHECK(hub.drain_camera_releases().size() == 1);
+    CHECK(hub.camera_view(handle).position.x == 10.0f);
+    CHECK(hub.camera_view(handle).far_plane == hub.camera_row(handle)->far_plane);
     hub.remove_camera_snapshot_row(handle);
     Corona::Ecs::destroy(handle);
 }
@@ -182,6 +223,24 @@ void test_camera_move_coalescing() {
     Corona::Ecs::destroy(handle);
 }
 
+void test_large_camera_batch() {
+    SharedDataHub hub;
+    constexpr auto count = Corona::Dispatch::Queue<Corona::CameraMoveCommand>::kDefaultCapacity + 1;
+    for (EntityId id = 1; id <= count; ++id) {
+        Corona::CameraMoveCommand move{};
+        move.camera_handle = id;
+        move.position.x = static_cast<float>(id);
+        hub.enqueue_camera_move(move);
+    }
+    CHECK(hub.drain_camera_moves().size() == count);
+    CHECK(hub.camera_view(1).position.x == 1.0f);
+    for (EntityId id = 1; id <= count; ++id) hub.enqueue_camera_release({.camera_handle = id});
+    const auto releases = hub.drain_camera_releases();
+    CHECK(releases.size() == count && releases.front().camera_handle == 1 &&
+          releases.back().camera_handle == count);
+    CHECK(hub.camera_view(1).position.x == 0.0f);
+}
+
 void test_transform_command_and_snapshot() {
     auto& hub = SharedDataHub::instance();
     const auto handle = Corona::Ecs::create_transform_entity(Corona::Ecs::CreateTransformPayload{});
@@ -221,28 +280,28 @@ void test_transform_command_and_snapshot() {
     // An edit arriving after the cutoff must overlay the current batch, survive
     // its publication, and only be acknowledged by the following snapshot.
     hub.enqueue_transform_update(update);
-    const auto first = hub.submitted_transform_sequence();
+    const auto first = hub.transform_progress().submitted();
     CHECK(hub.apply_pending_transform_updates() == 1);
-    CHECK(hub.applied_transform_sequence() == first);
-    CHECK(hub.published_transform_sequence() < first);
+    CHECK(hub.transform_progress().applied() == first);
+    CHECK(hub.transform_progress().published() < first);
     update.fields = Corona::TransformField::Scale;
     update.scale.z = 3.0f;
     std::thread editor([&] { hub.enqueue_transform_update(update); });
     editor.join();
-    const auto second = hub.submitted_transform_sequence();
+    const auto second = hub.transform_progress().submitted();
     CHECK(second > first);
     CHECK(hub.transform_view(handle)->position.x == 9.0f);
     CHECK(hub.transform_view(handle)->scale.z == 3.0f);
     CHECK(hub.transform_row(handle)->position.x == 5.0f);
     Corona::find_transform(handle)->position.y = -2.0f;  // simulation
     hub.publish_transform_snapshot();
-    CHECK(hub.published_transform_sequence() == first);
+    CHECK(hub.transform_progress().published() == first);
     CHECK(hub.transform_row(handle)->scale.z == 1.0f);
     CHECK(hub.transform_view(handle)->position.y == -2.0f);
     CHECK(hub.transform_view(handle)->scale.z == 3.0f);
     CHECK(hub.apply_pending_transform_updates() == 1);
     hub.publish_transform_snapshot();
-    CHECK(hub.published_transform_sequence() == second);
+    CHECK(hub.transform_progress().published() == second);
     CHECK(hub.transform_row(handle)->scale.z == 3.0f);
     Corona::Ecs::destroy(handle);
     hub.publish_transform_snapshot();
@@ -254,7 +313,7 @@ void test_large_transform_batch() {
     auto& hub = SharedDataHub::instance();
     std::vector<EntityId> handles;
     // The default LatestWins capacity used to evict the first actor silently.
-    constexpr auto count = Kernel::CommandBuffer<TransformUpdateCommand>::kDefaultCapacity + 1;
+    constexpr auto count = Dispatch::Queue<TransformUpdateCommand>::kDefaultCapacity + 1;
     for (std::size_t i = 1; i <= count; ++i) {
         TransformUpdateCommand edit{};
         edit.transform_handle = Ecs::create_transform_entity({});
@@ -263,10 +322,10 @@ void test_large_transform_batch() {
         edit.position.x = static_cast<float>(i);
         hub.enqueue_transform_update(edit);
     }
-    const auto target = hub.submitted_transform_sequence();
+    const auto target = hub.transform_progress().submitted();
     CHECK(hub.apply_pending_transform_updates() == count);
     hub.publish_transform_snapshot();
-    CHECK(hub.published_transform_sequence() == target);
+    CHECK(hub.transform_progress().published() == target);
     for (std::size_t i = 0; i < count; ++i) {
         CHECK(find_transform(handles[i])->position.x == static_cast<float>(i + 1));
         Ecs::destroy(handles[i]);
@@ -274,10 +333,66 @@ void test_large_transform_batch() {
     hub.publish_transform_snapshot();
 }
 
+void test_environment_publication_handoff() {
+    using namespace Corona;
+    auto& channel = EnvironmentCommandChannel::instance();
+    const auto handle = Ecs::create_environment_entity(Ecs::CreateEnvironmentPayload{});
+    CHECK(handle != 0);
+    publish_environment_snapshot();
+    const auto before = environment_row(handle);
+    CHECK(before.has_value());
+
+    EnvironmentUpdateCommand first{};
+    first.environment_handle = handle;
+    first.fields = EnvironmentField::FloorY;
+    first.floor_y = -4.0f;
+    channel.write(first);
+    first.fields = EnvironmentField::Exposure | EnvironmentField::SunColor;
+    first.exposure = 2.0f;
+    first.sun_color = vec3(0.5f, 0.25f, 1.0f);
+    channel.write(first);
+
+    const auto target = channel.progress().submitted();
+    const auto applying = channel.begin_apply();
+    CHECK(applying.size() == 1 && applying[0].exposure == 2.0f);
+    CHECK(channel.pending().empty() && !channel.idle());
+    std::thread writer([&] {
+        EnvironmentUpdateCommand second{};
+        second.environment_handle = handle;
+        second.fields = EnvironmentField::Exposure;
+        second.exposure = 3.0f;
+        channel.write(second);
+    });
+    writer.join();
+
+    const auto preview = environment_view(handle);
+    CHECK(preview && preview->floor_y == -4.0f && preview->sun_color.y == 0.25f);
+    CHECK(preview && preview->exposure == 3.0f);
+    CHECK(before && environment_row(handle)->exposure == before->exposure);
+    auto& device = Ecs::get<EnvironmentDevice>(handle);
+    device.exposure = 2.0f;
+    device.floor_y = -4.0f;
+    device.sun_color = first.sun_color;
+    publish_environment_snapshot();
+    CHECK(!channel.idle());
+    CHECK(channel.progress().published() == target);
+    CHECK(channel.progress().submitted() > target);
+    CHECK(environment_row(handle)->exposure == 2.0f);
+    CHECK(environment_view(handle)->exposure == 3.0f);
+    CHECK(apply_pending_environment_updates());
+    CHECK(channel.idle() && environment_row(handle)->exposure == 3.0f);
+
+    channel.write(first);
+    (void)channel.begin_apply();
+    Ecs::destroy(handle);
+    publish_environment_snapshot();
+    CHECK(channel.idle() && !environment_view(handle));
+}
+
 void test_mechanics_command_and_snapshot() {
     auto& hub = SharedDataHub::instance();
     auto& channel = Corona::MechanicsCommandChannel::instance();
-    channel.commands().clear();
+    channel.clear_pending();
 
     const auto handle = Corona::Ecs::create_mechanics_entity(Corona::Ecs::CreateMechanicsPayload{});
     CHECK(handle != 0);
@@ -300,7 +415,7 @@ void test_mechanics_command_and_snapshot() {
     command.fields = Corona::MechanicsField::Mass | Corona::MechanicsField::BodyType;
     command.mass = 7.5f;
     command.body_type = Corona::BodyType::Static;
-    channel.commands().push(command);
+    channel.write(command);
 
     CHECK(Corona::mechanics_view(handle)->mass == 7.5f);
     CHECK(Corona::mechanics_view(handle)->body_type == Corona::BodyType::Static);
@@ -309,8 +424,9 @@ void test_mechanics_command_and_snapshot() {
 
     // LatestWins：同 handle 再推一条，合并成最后一条
     command.mass = 8.5f;
-    channel.commands().push(command);
-    const auto drained = channel.commands().drain();
+    channel.write(command);
+    const auto drained = channel.begin_apply();
+    CHECK(Corona::mechanics_view(handle)->mass == 8.5f);
     CHECK(drained.size() == 1);
     CHECK(drained[0].mass == 8.5f);
     CHECK(Corona::has_mechanics_field(drained[0].fields, Corona::MechanicsField::BodyType));
@@ -330,14 +446,14 @@ void test_mechanics_command_and_snapshot() {
     CHECK(Corona::mechanics_view(handle)->mass == 8.5f);
     CHECK(Corona::mechanics_row(handle)->mass == 8.5f);
 
-    channel.commands().clear();
+    channel.clear_pending();
     Corona::Ecs::destroy(handle);
 }
 
 void test_optics_command_and_snapshot() {
     auto& hub = SharedDataHub::instance();
     auto& channel = Corona::OpticsCommandChannel::instance();
-    channel.commands().clear();
+    channel.clear_pending();
 
     const auto handle = Corona::Ecs::create_optics_entity(Corona::Ecs::CreateOpticsPayload{});
     CHECK(handle != 0);
@@ -351,10 +467,10 @@ void test_optics_command_and_snapshot() {
     Corona::OpticsUpdateCommand material{};
     material.optics_handle = handle;
     material.fields = Corona::OpticsField::MaterialOverrides;
-    channel.commands().push(material);
+    channel.write(material);
     CHECK(!Corona::optics_view(handle, false)->visible);
     CHECK(Corona::optics_view(handle, true)->visible);
-    channel.commands().clear();
+    channel.clear_pending();
     Corona::publish_optics_snapshot();
     CHECK(Corona::optics_view(handle, false)->visible);
     CHECK(Corona::optics_row(handle).has_value());
@@ -367,7 +483,7 @@ void test_optics_command_and_snapshot() {
     command.fields = Corona::OpticsField::Metallic | Corona::OpticsField::Visible;
     command.metallic = 0.9f;
     command.visible = false;
-    channel.commands().push(command);
+    channel.write(command);
 
     CHECK(Corona::optics_view(handle)->metallic == 0.9f);
     CHECK(Corona::optics_view(handle)->visible == false);
@@ -376,8 +492,9 @@ void test_optics_command_and_snapshot() {
 
     // LatestWins：同 handle 再推一条，合并成最后一条
     command.metallic = 0.95f;
-    channel.commands().push(command);
-    const auto drained = channel.commands().drain();
+    channel.write(command);
+    const auto drained = channel.begin_apply();
+    CHECK(Corona::optics_view(handle)->metallic == 0.95f);
     CHECK(drained.size() == 1);
     CHECK(drained[0].metallic == 0.95f);
     CHECK(Corona::has_optics_field(drained[0].fields, Corona::OpticsField::Visible));
@@ -392,14 +509,14 @@ void test_optics_command_and_snapshot() {
     CHECK(Corona::optics_row(handle)->metallic == 0.95f);
     CHECK(Corona::optics_row(handle)->visible == false);
 
-    channel.commands().clear();
+    channel.clear_pending();
     Corona::Ecs::destroy(handle);
 }
 
 void test_acoustics_command_and_snapshot() {
     auto& hub = SharedDataHub::instance();
     auto& channel = Corona::AcousticsCommandChannel::instance();
-    channel.commands().clear();
+    channel.clear_pending();
 
     const auto handle = Corona::Ecs::create_acoustics_entity(Corona::Ecs::CreateAcousticsPayload{});
     CHECK(handle != 0);
@@ -420,14 +537,15 @@ void test_acoustics_command_and_snapshot() {
     command.fields = Corona::AcousticsField::ResourceId | Corona::AcousticsField::Volume;
     command.resource_id = 99;
     command.volume = 0.8f;
-    channel.commands().push(command);
+    channel.write(command);
 
     CHECK(Corona::acoustics_view(handle)->resource_id == 99);
     CHECK(Corona::acoustics_view(handle)->volume == 0.8f);
     CHECK(Corona::acoustics_row(handle)->resource_id == 42);  // 已提交值不变
 
     // 应用 + 发布后收敛
-    const auto drained = channel.commands().drain();
+    const auto drained = channel.begin_apply();
+    CHECK(Corona::acoustics_view(handle)->resource_id == 99);
     CHECK(drained.size() == 1);
     for (const auto& incoming : drained) {
         if (auto device = Corona::Ecs::try_get<Corona::AcousticsDevice>(incoming.acoustics_handle)) {
@@ -449,12 +567,12 @@ void test_acoustics_command_and_snapshot() {
     bind.acoustics_handle = fresh;
     bind.fields = Corona::AcousticsField::ResourceId;
     bind.resource_id = 7;
-    channel.commands().push(bind);
+    channel.write(bind);
     CHECK(Corona::acoustics_view(fresh)->resource_id == 7);
-    channel.commands().clear();
+    channel.clear_pending();
     Corona::Ecs::destroy(fresh);
 
-    channel.commands().clear();
+    channel.clear_pending();
     Corona::Ecs::destroy(handle);
 }
 
@@ -619,29 +737,29 @@ void test_acoustics_owner_snapshot() {
     // With no scene or playback, the real owner tick can consume component
     // commands without opening an audio device. Do not publish on its behalf.
     auto& channel = Corona::AcousticsCommandChannel::instance();
-    channel.commands().clear();
+    channel.clear_pending();
     const auto handle = Corona::Ecs::create_acoustics_entity(Corona::Ecs::CreateAcousticsPayload{});
     Corona::AcousticsUpdateCommand command{};
     command.acoustics_handle = handle;
     command.fields = Corona::AcousticsField::Volume;
     command.volume = 0.75f;
-    channel.commands().push(command);
+    channel.write(command);
     command.fields = Corona::AcousticsField::AudioEnabled;
     command.audio_enabled = false;
-    channel.commands().push(command);
+    channel.write(command);
     command.fields = Corona::AcousticsField::ResourceId;
     command.resource_id = 42;
-    channel.commands().push(command);
+    channel.write(command);
     command.fields = Corona::AcousticsField::Volume;
     command.volume = 0.25f;
-    channel.commands().push(command);
+    channel.write(command);
     const auto pending = Corona::acoustics_view(handle);
     CHECK(pending && pending->volume == 0.25f);
     CHECK(pending && !pending->audio_enabled);
     CHECK(pending && pending->resource_id == 42);
     Corona::Systems::AcousticsSystem owner;
     owner.update();
-    CHECK(!channel.commands().peek(handle).has_value());
+    CHECK(!channel.pending().peek(handle).has_value());
     const auto committed = Corona::acoustics_view(handle);
     CHECK(committed.has_value());
     CHECK(committed && committed->volume == 0.25f);
@@ -652,7 +770,7 @@ void test_acoustics_owner_snapshot() {
     Corona::Ecs::destroy(handle);
     owner.update();
     CHECK(!Corona::acoustics_view(handle).has_value());
-    channel.snapshots().publish(Corona::AcousticsSnapshot{});
+    channel.publish(Corona::AcousticsSnapshot{});
 }
 
 void test_transform_writer_order() {
@@ -698,8 +816,10 @@ int main() {
     test_camera_seed_and_committed_read();
     test_camera_pending_overlay();
     test_camera_move_coalescing();
+    test_large_camera_batch();
     test_transform_command_and_snapshot();
     test_large_transform_batch();
+    test_environment_publication_handoff();
     test_mechanics_command_and_snapshot();
     test_optics_command_and_snapshot();
     test_acoustics_command_and_snapshot();

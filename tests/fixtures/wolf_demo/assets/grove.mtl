@@ -1,0 +1,49 @@
+newmtl moss
+Kd 0.286 0.443 0.337
+illum 1
+
+newmtl pine
+Kd 0.090 0.302 0.271
+illum 1
+
+newmtl fir
+Kd 0.157 0.439 0.361
+illum 1
+
+newmtl tip
+Kd 0.275 0.576 0.427
+illum 1
+
+newmtl bark
+Kd 0.392 0.263 0.196
+illum 1
+
+newmtl sand
+Kd 0.776 0.655 0.459
+illum 1
+
+newmtl slate
+Kd 0.349 0.459 0.455
+illum 1
+
+newmtl stone
+Kd 0.510 0.588 0.541
+illum 1
+
+newmtl sun
+Kd 1.000 0.678 0.125
+Ke 1.0 0.42 0.03
+illum 1
+
+newmtl glint
+Kd 1.000 0.929 0.541
+Ke 1.0 0.42 0.03
+illum 1
+
+newmtl path
+Kd 0.565 0.475 0.333
+illum 1
+
+newmtl trail
+Kd 0.725 0.580 0.384
+illum 1

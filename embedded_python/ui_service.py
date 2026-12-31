@@ -15,6 +15,7 @@ from pathlib import Path
 
 import project_service
 import signals
+import ui_catalog
 import ui_codegen
 from archive.portable import atomic_replace
 from errors import BridgeError
@@ -197,6 +198,61 @@ def save_document(payload, *, source="user"):
             "transactionId": signals.current_origin().transaction_id}
 
 
-signals.register("ui.load", lambda payload: load_document())
+def _patch_widget(widget, changes):
+    if not isinstance(changes, dict) or "id" in changes or "type" in changes:
+        raise BridgeError("INVALID_ARGUMENT", "Widget properties must be an object without id or type")
+    optional = ui_catalog.WIDGETS[widget["type"]]["optional"]
+    for key, value in changes.items():
+        if key in ("rect", "style") and isinstance(value, dict):
+            widget[key].update(value)
+        elif key in optional and value is None:
+            widget.pop(key, None)
+        else:
+            widget[key] = value
+
+
+@transactions.document_edit
+def edit_widget(session, revision, action, *, widget_type=None, widget_id=None, screen_id=None, changes=None):
+    """Read, patch and save under the same project lock and undo transaction."""
+    current = _load_document()
+    if session != current["session"] or revision != current["revision"]:
+        raise BridgeError("CONFLICT", "UI session or revision changed. Read ui_load again.")
+    document = current["document"] or ui_catalog.default_document()
+    screens = document["screens"]
+    if action == "create":
+        if widget_type not in ui_catalog.WIDGETS:
+            raise BridgeError("INVALID_ARGUMENT", "Unknown widget type. See ui_get_schema.")
+        if screen_id is None:
+            if len(screens) != 1:
+                raise BridgeError("INVALID_ARGUMENT", "Specify screen_id for a multi-screen UI")
+            screen = screens[0]
+        else:
+            screen = next((s for s in screens if s["id"] == screen_id), None)
+            if screen is None:
+                raise BridgeError("INVALID_ARGUMENT", "Unknown screen_id")
+        widget = ui_catalog.create_widget(widget_type)
+        _patch_widget(widget, {} if changes is None else changes)
+        screen["widgets"].append(widget)
+    else:
+        match = next(((s, w) for s in screens for w in s["widgets"] if w["id"] == widget_id), None)
+        if match is None:
+            raise BridgeError("INVALID_ARGUMENT", "Unknown widget_id")
+        screen, widget = match
+        if action == "update":
+            _patch_widget(widget, changes)
+        elif action == "delete":
+            screen["widgets"].remove(widget)
+        else:
+            raise BridgeError("INVALID_ARGUMENT", "Unknown widget operation")
+    result = save_document(dict(document=document, session=session, revision=revision),
+                           source="external-agent")
+    if result["saved"]:
+        result.update(screen_id=screen["id"], widget_id=widget["id"])
+        if action != "delete":
+            result["widget"] = widget
+    return result
+
+
+signals.register("ui.load", lambda payload: dict(load_document(), schema=ui_catalog.describe()))
 signals.register("ui.render", lambda payload: render_document(payload))
 signals.register("ui.save", lambda payload: save_document(payload))

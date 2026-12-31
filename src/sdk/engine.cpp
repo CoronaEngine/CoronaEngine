@@ -1,17 +1,16 @@
+#include <concurrency/dispatch.h>
 #include <CoronaEngine.h>
 
 #include <ecs/structural_commands.h>
 #include <resource/resource_manager.h>
 #include <systems/geometry/scene_commands.h>
-#include <systems/mechanics/mechanics_structural_commands.h>
-#include <systems/optics/environment_commands.h>
+#include <core/runtime_support.h>
 #include <core/engine.h>
 #include <core/engine_extensions.h>
 #include <core/scene_runtime.h>
-#include <core/shared_data_hub.h>
 #include "scene_state.h"
 #include "scene_events.h"
-#include <atomic>
+#include <kernel/event/subscribers.h>
 
 #include <algorithm>
 #include <chrono>
@@ -30,36 +29,26 @@ struct Subscriber {
     bool ended = false;
 };
 
-std::mutex subscribers_mutex;
-std::vector<std::weak_ptr<Subscriber>> subscribers;
+Kernel::EventSubscribers<Subscriber> scene_subscribers;
 
 void dispatch_changes() {
-    // tick and poll_host can run concurrently or be re-entered from a callback.
-    static std::atomic_flag draining = ATOMIC_FLAG_INIT;
-    if (draining.test_and_set()) return;
-    struct Reset {
-        ~Reset() { draining.clear(); }
-    } reset;
-    std::vector<std::weak_ptr<Subscriber>> snapshot;
-    {
-        std::lock_guard lock(subscribers_mutex);
-        std::erase_if(subscribers, [](const auto& entry) { return entry.expired(); });
-        snapshot = subscribers;
-    }
-    for (const auto& entry : snapshot) {
-        auto sub = entry.lock();
-        if (!sub || sub->ended) continue;
-        const auto batch = sub->scene.changes_since(sub->cursor);
-        if (batch.events.empty() && !batch.reset_required) continue;
-        sub->cursor = batch.sequence;
-        sub->ended = std::any_of(batch.events.begin(), batch.events.end(),
-                                 [](const auto& event) { return event.kind == "SceneReset"; });
+    scene_subscribers.dispatch([](Subscriber& sub) {
+        if (sub.ended) return;
+        const auto batch = sub.scene.changes_since(sub.cursor);
+        if (batch.events.empty() && !batch.reset_required) return;
+        sub.cursor = batch.sequence;
+        sub.ended = std::any_of(batch.events.begin(), batch.events.end(),
+                                [](const auto& event) { return event.kind == "SceneReset"; });
         try {
-            sub->notify(batch);
+            sub.notify(batch);
         } catch (...) {
             // A faulty consumer must not interrupt other listeners or the engine loop.
         }
-    }
+        if (sub.ended) {
+            sub.notify = {};
+            sub.scene = {};
+        }
+    });
 }
 
 // The SDK's flags and the runtime's flags describe the same systems; the mapping lives here so
@@ -85,10 +74,7 @@ SceneSubscription subscribe_scene(Scene scene, SceneListener listener) {
     if (!listener || !scene) return {};
     const auto cursor = scene.changes_since(0).sequence;
     if (!scene) return {};
-    auto sub = std::make_shared<Subscriber>(Subscriber{scene, std::move(listener), cursor});
-    std::lock_guard lock(subscribers_mutex);
-    subscribers.emplace_back(sub);
-    return sub;
+    return Dispatch::subscribe(scene_subscribers, Subscriber{std::move(scene), std::move(listener), cursor});
 }
 
 struct Engine::Impl {
@@ -105,7 +91,7 @@ struct Engine::Impl {
     /// Guards `scenes`; a Scene's own state is guarded by Scene::Impl::mutex.
     mutable std::mutex scenes_mutex;
     std::vector<std::shared_ptr<Scene::Impl>> scenes;
-    /// Serializes the host entries that drive the runtime (`tick` / `flush` / `initialize` /
+    /// Serializes the host entries that drive the runtime (`tick` / `initialize` /
     /// `shutdown`). It is not held by the SDK's Scene/Actor/Camera calls, so a scene write never
     /// waits behind a frame.
     mutable std::mutex host_mutex;
@@ -177,7 +163,7 @@ Status Engine::initialize(const EngineDesc& desc) {
 
 void Engine::shutdown() {
     if (impl_ == nullptr) return;
-    // Serializes against a concurrent tick/flush; the contexts below are not safe to tear down
+    // Serializes against a concurrent tick; the contexts below are not safe to tear down
     // under a frame in progress. `ui_mutex` keeps a pump that is already running out of the
     // teardown window.
     std::lock_guard<std::mutex> host_lock(impl_->host_mutex);
@@ -213,25 +199,9 @@ void Engine::tick(double delta_seconds) {
     if (impl_->runtime == nullptr) return;
 
     const auto started = std::chrono::steady_clock::now();
-    const auto before = Corona::tick_boundary_count();
-    const auto& hub = Corona::SharedDataHub::instance();
-    const auto target = hub.submitted_transform_sequence();
+    const auto target = Corona::capture_tick_target();
     impl_->runtime->step();
-
-    // The boundary counter only advances when a shared tick boundary is installed by the systems
-    // DAG hook (the full runtime or the scene runtime). A runtime assembled without any DAG
-    // systems has no such boundary, so waiting would burn the full budget on every frame; that
-    // path gets pacing only.
-    if (Corona::Ecs::StructuralCommandChannel::instance().tick_boundary_installed()) {
-        // Advance: when tick() returns, at least one engine frame has run. Bounded so a paused
-        // DAG cannot hang the host.
-        const auto deadline = started + std::chrono::milliseconds(200);
-        while ((Corona::tick_boundary_count() == before ||
-                hub.published_transform_sequence() < target) &&
-               std::chrono::steady_clock::now() < deadline) {
-            std::this_thread::sleep_for(std::chrono::milliseconds(1));
-        }
-    }
+    Corona::wait_for_tick(target, started + std::chrono::milliseconds(200));
 
     // Pace: honour the host's requested wall time for this frame.
     if (delta_seconds > 0.0) {
@@ -248,7 +218,7 @@ void Engine::tick(double delta_seconds) {
 void Engine::poll_host() {
     if (impl_ == nullptr) return;
     // Retain lifetime protection, but never queue the event loop behind a
-    // synchronous SDK flush. A missed poll is retried on the next iteration.
+    // paced tick. A missed poll is retried on the next iteration.
     std::unique_lock lock(impl_->host_mutex, std::try_to_lock);
     if (!lock || !impl_->runtime) return;
     impl_->runtime->step();
@@ -264,42 +234,6 @@ bool Engine::pump_ui() {
     if (impl_->runtime == nullptr) return false;
     return impl_->runtime->pump_ui();
 }
-
-Status Engine::flush() {
-    if (impl_ == nullptr) return Status::ShuttingDown;
-    std::lock_guard<std::mutex> host_lock(impl_->host_mutex);
-    if (impl_->runtime == nullptr) return Status::ShuttingDown;
-
-    // A drained transform can still be in simulation. Wait for the snapshot covering this
-    // call's edits, without chasing newer edits submitted by concurrent producers.
-    auto& structural = Corona::Ecs::StructuralCommandChannel::instance();
-    const auto& hub = Corona::SharedDataHub::instance();
-    const auto target = hub.submitted_transform_sequence();
-    const auto settled = [&] {
-        return hub.published_transform_sequence() >= target &&
-               structural.commands().empty() && structural.pending_destroy_count() == 0 &&
-               Corona::SceneCommandChannel::instance().commands().empty() &&
-               Corona::MechanicsStructuralChannel::instance().commands().empty() &&
-               Corona::EnvironmentCommandChannel::instance().commands().empty();
-    };
-
-    using Clock = std::chrono::steady_clock;
-    // A transform receipt can include a slow first render. Preserve the shorter
-    // queue-only timeout when no transform is awaiting publication.
-    const auto deadline = Clock::now() + (hub.published_transform_sequence() < target
-        ? structural.no_progress_budget() : std::chrono::milliseconds(100));
-    while (!settled()) {
-        if (structural.stopped() || !structural.tick_boundary_installed() ||
-            structural.affinity().is_owner_thread() || Clock::now() >= deadline) {
-            // The boundary is not advancing: the DAG is paused or wedged. Report it instead of
-            // pretending the writes landed.
-            return Status::Internal;
-        }
-        std::this_thread::sleep_for(std::chrono::milliseconds(1));
-    }
-    return Status::Ok;
-}
-
 
 void Engine::request_exit() {
     if (impl_ == nullptr || impl_->runtime == nullptr) return;
@@ -343,23 +277,22 @@ Result<Scene> Engine::create_scene(const SceneDesc& desc) {
 Status Engine::destroy_scene(Scene scene) {
     if (impl_ == nullptr || !scene) return Status::InvalidArgument;
 
-    std::shared_ptr<Scene::Impl> state;
+    auto state = scene.impl_;
+    std::lock_guard<std::recursive_mutex> scene_lock(state->mutex);
+    const auto handle = state->scene_handle;
     {
         std::lock_guard<std::mutex> lock(impl_->scenes_mutex);
-        const auto found = std::find(impl_->scenes.begin(), impl_->scenes.end(), scene.impl_);
+        const auto found = std::find(impl_->scenes.begin(), impl_->scenes.end(), state);
         if (found == impl_->scenes.end()) return Status::NotFound;
-        state = *found;
+        // Keep the scene registered and retryable until membership teardown is queued.
+        if (handle != 0 && !Corona::push_scene_command(handle, Corona::SceneCommandKind::DestroyScene)) {
+            return Status::NotReady;
+        }
         impl_->scenes.erase(found);
     }
-
-    std::lock_guard<std::recursive_mutex> scene_lock(state->mutex);
     state->alive = false;
-    const auto handle = state->scene_handle;
     state->scene_handle = 0;
     if (handle != 0) {
-        // Retire the ActorWorld relation entities too. Structural destroy is applied before
-        // scene commands, so DestroyScene must not depend on the SceneDevice still existing.
-        Corona::push_scene_command(handle, Corona::SceneCommandKind::DestroyScene);
         (void)Corona::Ecs::request_destroy_entity(handle, "destroy_scene");
     }
     detail::release_scene_actors(*state);

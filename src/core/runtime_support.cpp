@@ -23,6 +23,7 @@ std::uint64_t tick_boundary_count() noexcept {
 
 void record_tick_boundary() noexcept {
     g_tick_boundaries.fetch_add(1, std::memory_order_release);
+    Ecs::StructuralCommandChannel::instance().progress_signal().notify();
 }
 
 void run_tick_boundary_work() {
@@ -39,10 +40,28 @@ void run_tick_boundary_work() {
     // Network writes were applied by the structural boundary tasks. Local edits
     // now seed this tick's simulation, including when rendering is disabled.
     SharedDataHub::instance().apply_pending_transform_updates();
+    Ecs::StructuralCommandChannel::instance().progress_signal().notify();
 }
 
 void publish_tick_snapshots() {
     SharedDataHub::instance().publish_transform_snapshot();
+    Ecs::StructuralCommandChannel::instance().progress_signal().notify();
+}
+
+TickTarget capture_tick_target() {
+    return {tick_boundary_count(), SharedDataHub::instance().transform_progress().submitted()};
+}
+
+void wait_for_tick(TickTarget target, std::chrono::steady_clock::time_point deadline) {
+    auto& structural = Ecs::StructuralCommandChannel::instance();
+    // Runtimes without a DAG only use the host's pacing. The owner must never
+    // block on a boundary it is responsible for advancing.
+    if (!structural.tick_boundary_installed() || structural.affinity().is_owner_thread()) return;
+    const auto& hub = SharedDataHub::instance();
+    (void)structural.progress_signal().wait_until(deadline, [&] {
+        return structural.stopped() || (tick_boundary_count() != target.boundary &&
+                                        hub.transform_progress().published() >= target.transform);
+    });
 }
 
 bool engine_systems_valid(std::uint32_t systems) noexcept {

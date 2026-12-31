@@ -1,14 +1,15 @@
 #include <CoronaEngine.h>
+#include <kernel/execution/read_scope.h>
 #include <core/engine.h>
 #include <core/scene_runtime.h>
 #include <core/shared_data_hub.h>
 #include <ecs/structural_commands.h>
 #include <systems/optics/optics_commands.h>
+#include <systems/geometry/scene_commands.h>
 
 #include <atomic>
 #include <chrono>
 #include <cstdio>
-#include <future>
 #include <string_view>
 #include <thread>
 
@@ -116,12 +117,26 @@ int main(int argc, char** argv) {
     CHECK(actor.transform().position.x == 1.0f);
     CHECK(actor.matrix()[3][0] == 1.0f && actor.matrix()[2][2] == 4.0f);
     hold_owner = false;
-    CHECK(engine.flush() == Status::Ok);
-    CHECK(hub.transform_row(handle.load()).has_value());
     CHECK(committed(1.0f));
     CHECK(!scene.simulation_enabled());
     hold_owner = true;
     CHECK(wait_until([] { return owner_held.load(); }));
+    if (mode == "mechanics") {
+        // SDK state is readable while the scene command is still queued.
+        CHECK(scene.set_enabled(false) == Status::Ok);
+        auto& queue = Corona::SceneCommandChannel::instance().commands();
+        const auto submitted = queue.stats().pushed;
+        CHECK(!scene.enabled() && queue.stats().applied < submitted);
+        hold_owner = false;
+        auto& progress = Corona::Ecs::StructuralCommandChannel::instance().progress_signal();
+        CHECK(progress.wait_until(std::chrono::steady_clock::now() + std::chrono::seconds(3),
+                                  [&] { return queue.stats().applied >= submitted; }));
+        CHECK(scene.set_enabled(true) == Status::Ok);
+        CHECK(scene.enabled());
+        CHECK(wait_until([] { return !owner_held.load(); }));
+        hold_owner = true;
+        CHECK(wait_until([] { return owner_held.load(); }));
+    }
     auto edit = actor.transform();
     edit.rotation.yaw = 0.75f;
     edit.scale.z = 2.0f;
@@ -131,22 +146,37 @@ int main(int argc, char** argv) {
         CHECK(actor.transform().position.x == edit.position.x);
         CHECK(actor.matrix()[3][0] == edit.position.x);
     }
-    const auto target = hub.submitted_transform_sequence();
-    CHECK(hub.published_transform_sequence() < target);
-    if (mode == "mechanics") {
-        auto& channel = Corona::Ecs::StructuralCommandChannel::instance();
-        const auto budget = channel.no_progress_budget();
-        channel.set_no_progress_budget(std::chrono::milliseconds(20));
-        CHECK(engine.flush() == Status::Internal);
-        channel.set_no_progress_budget(budget);
-        CHECK(hub.published_transform_sequence() < target);
+    auto body = actor.mechanics();
+    body.mass = 5.0f;
+    CHECK(actor.set_mechanics(body) == Status::Ok);
+    CHECK(actor.set_visible(false) == Status::Ok);
+    {
+        Corona::Kernel::State::ReadScope read;
+        (void)actor.name();  // A metadata-only read starts the same cut.
         CHECK(actor.transform().position.x == 42.0f);
+        CHECK(read.valid());
+        auto newer = edit;
+        newer.position.x = 43.0f;
+        CHECK(actor.set_transform(newer) == Status::Ok);
+        body.mass = 7.0f;
+        CHECK(actor.set_mechanics(body) == Status::Ok);
+        CHECK(actor.set_visible(true) == Status::Ok);
+        CHECK(!actor.visible());
+        CHECK(actor.mechanics().mass == 5.0f);
+        CHECK(actor.matrix()[3][0] == 42.0f);
+        CHECK(actor.transform().position.x == 42.0f);
+        CHECK(!read.valid());
     }
-    auto flush = std::async(std::launch::async, [&] { return engine.flush(); });
-    CHECK(flush.wait_for(std::chrono::milliseconds(20)) == std::future_status::timeout);
+    CHECK(actor.visible() && actor.mechanics().mass == 7.0f);
+    CHECK(actor.transform().position.x == 43.0f);
+    CHECK(actor.set_transform(edit) == Status::Ok);
+    const auto target = hub.transform_progress().submitted();
+    CHECK(hub.transform_progress().published() < target);
+    CHECK(actor.transform().position.x == 42.0f);
     hold_owner = false;
-    CHECK(flush.get() == Status::Ok);
-    CHECK(hub.published_transform_sequence() >= target);
+    auto& progress = Corona::Ecs::StructuralCommandChannel::instance().progress_signal();
+    CHECK(progress.wait_until(std::chrono::steady_clock::now() + std::chrono::seconds(3),
+                              [&] { return hub.transform_progress().published() >= target; }));
     const auto row = hub.transform_row(handle.load());
     CHECK(row && row->position.x == 42.0f);
     CHECK(row && row->euler_rotation.y == 0.75f && row->scale.z == 2.0f);
@@ -162,10 +192,9 @@ int main(int argc, char** argv) {
         for (int r = 0; r < 4; ++r) CHECK(actual[c][r] == matrix[c][r]);
     CHECK(actor.transform().scale.z == 1.0f);
     CHECK(actor.transform().rotation.yaw == 0.0f);
-    CHECK(engine.flush() == Status::Ok);
+    CHECK(committed(73.0f));
     const auto affine = hub.transform_row(handle.load());
     CHECK(affine && affine->position.x == 73.0f && affine->affine_basis[0][1] == 0.375f);
-    CHECK(committed(73.0f));
 
     // No Optics consumer in this configuration. Inspect the real SDK request.
     if (mode == "mechanics") {
@@ -176,16 +205,15 @@ int main(int argc, char** argv) {
         ScreenshotDesc shot{};
         shot.path = "transform-cutoff.png";
         CHECK(actor.set_transform(edit) == Status::Ok);
-        const auto required = hub.submitted_transform_sequence();
+        const auto required = hub.transform_progress().submitted();
         const auto request = scene.request_screenshot(shot);
         CHECK(static_cast<bool>(request));
         auto requests = Corona::OpticsScreenshotCommandChannel::instance().commands().drain();
         CHECK(requests.size() == 1 && requests.front().required_transform_sequence == required);
-        for (auto& item : requests) item.completion_promise->set_value(false);
+        for (auto& item : requests) item.reply->complete(false);
         if (request) CHECK(scene.screenshot_state(request.value()).done);
     }
     CHECK(engine.destroy_scene(scene) == Status::Ok);
-    CHECK(engine.flush() == Status::Ok);
     CHECK(!actor && actor.set_transform(edit) == Status::StaleHandle);
     CHECK(wait_until([&] { return !hub.transform_view(handle.load()); }));
     engine.shutdown();

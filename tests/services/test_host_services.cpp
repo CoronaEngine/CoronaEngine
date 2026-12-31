@@ -27,6 +27,59 @@ void check(bool condition, const char* what, int line) {
 int main() {
     using namespace Corona::Host;
 
+    InputEvent motion;
+    motion.kind = "mouse";
+    motion.event = "move";
+    motion.dx = 1.5;
+    for (int i = 0; i < 1000; ++i) {
+        motion.x = i;
+        enqueue_input_event(motion);
+    }
+    InputEvent button;
+    button.kind = "mouse";
+    button.event = "down";
+    enqueue_input_event(button);
+    enqueue_input_event(motion);
+    enqueue_input_event(motion, [] { return false; });
+    enqueue_input_event(motion);
+    const auto samples = drain_input_events();
+    CHECK(samples.size() == 4 && samples[0].dx == 1500 && samples[0].x == 999 &&
+          samples[1].event == "down" && samples[2].dx == 1.5 && samples[3].dx == 1.5);
+
+    motion.device_id = 1;
+    enqueue_input_event(motion);
+    motion.device_id = 2;
+    enqueue_input_event(motion);
+    motion.modifier_mask = 1;
+    enqueue_input_event(motion);
+    motion.timestamp_ns = 32;
+    enqueue_input_event(motion);
+    const auto separate = drain_input_events();
+    CHECK(separate.size() == 3 && separate.back().timestamp_ns == 32 && separate.back().dx == 3);
+
+    // Alternating devices defeat motion coalescing. Leave room for releases.
+    const auto before = input_stats();
+    for (unsigned i = 0; i < before.capacity * 2; ++i) {
+        motion.device_id = i % 2;
+        enqueue_input_event(motion);
+    }
+    InputEvent release;
+    release.kind = "keyUp";
+    release.code = "KeyW";
+    enqueue_input_event(release);
+    const auto pressure = input_stats();
+    CHECK(pressure.queue_size <= pressure.capacity && pressure.events_dropped > before.events_dropped);
+    CHECK(pressure.queue_peak >= pressure.queue_size && pressure.events_merged > 0);
+    const auto retained = drain_input_events();
+    CHECK(!retained.empty() && retained.back().kind == "keyUp");
+    CHECK(input_stats().queue_size == 0 && input_stats().events_processed >= retained.size());
+
+    // No replaceable events remain. Cancel state before accepting more edges.
+    for (unsigned i = 0; i <= before.capacity; ++i) enqueue_input_event(release);
+    const auto recovered = drain_input_events();
+    CHECK(recovered.size() == 2 && recovered.front().kind == "reset" && recovered.back().kind == "keyUp");
+    CHECK(input_stats().overflow_resets == before.overflow_resets + 1);
+
     // Input queue: concurrent producers and one consumer must preserve every event once.
     constexpr int kProducers = 4;
     constexpr int kEventsPerProducer = 1000;

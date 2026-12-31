@@ -511,3 +511,58 @@ def test_lease_protects_group_write_history_and_rejects_expired_tokens(project):
         tools.edit_finish(session, blocker, cancel=True)
     with signals.operation_scope(owner):
         tools.document_undo(session, tx["transactionId"])
+
+
+def test_widget_updates_reject_invalid_or_stale_edits_without_writing(project):
+    from mcp_server import tools
+
+    ui_service.save_document({"document": _document()})
+    current = tools.ui_load()
+    args = dict(session=current["session"], revision=current["revision"], widget_id="w-text")
+    for patch in ({"id": "new"}, {"type": "button"}, {"action": "quit"},
+                  {"style": {"fontSize": 3}}, {"rect": {"h": 0}}):
+        with pytest.raises(BridgeError) as error:
+            tools.ui_update_widget(**args, changes=patch)
+        assert error.value.code == "INVALID_ARGUMENT"
+    for key in ("session", "revision"):
+        with pytest.raises(BridgeError) as error:
+            tools.ui_delete_widget(**{**args, key: "stale"})
+        assert error.value.code == "CONFLICT"
+    assert tools.ui_load() == current
+    page = project / "ui/index.html"
+    page.write_text("external", encoding="utf8")
+    refused = tools.ui_delete_widget(**args)
+    assert not refused["saved"] and refused["reason"] == "page_modified"
+    assert page.read_text(encoding="utf8") == "external"
+    assert tools.ui_load()["document"] == current["document"]
+
+
+def test_widget_tools_target_screens_and_respect_other_owners(project):
+    from mcp_server import tools
+
+    doc = _document()
+    doc["screens"].append(dict(id="s-menu", name="Menu", visibleWhen="menu", widgets=[]))
+    ui_service.save_document({"document": doc})
+    state = tools.ui_load()
+    session = state["session"]
+    args = dict(session=session, revision=state["revision"], widget_type="button")
+    with pytest.raises(BridgeError):
+        tools.ui_create_widget(**args)
+    with pytest.raises(BridgeError):
+        tools.ui_create_widget(**args, screen_id="missing")
+    alice = signals.OperationOrigin("alice")
+    with signals.operation_scope(alice):
+        key = tools.edit_begin(session, "ui", {"documentId": "ui"})["leaseId"]
+    try:
+        with signals.operation_scope(signals.OperationOrigin("bob")), pytest.raises(BridgeError) as error:
+            tools.ui_create_widget(**args, screen_id="s-menu")
+        assert error.value.code == "CONFLICT"
+        with signals.operation_scope(alice):
+            saved = tools.ui_create_widget(**args, screen_id="s-menu", properties={"action": "restart"},
+                                           lease_ids=[key])
+        screens = tools.ui_load()["document"]["screens"]
+        assert screens[0] == doc["screens"][0]
+        assert screens[1]["widgets"] == [saved["widget"]]
+    finally:
+        with signals.operation_scope(alice):
+            tools.edit_finish(session, key)

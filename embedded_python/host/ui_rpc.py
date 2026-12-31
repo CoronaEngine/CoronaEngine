@@ -68,6 +68,14 @@ class UiRpc:
                 except (ValueError, UnicodeError, RecursionError):
                     await self._reply(ws, None, error(-32700, "Invalid JSON"))
                     continue
+                if (isinstance(msg, dict) and msg.get("jsonrpc") == "2.0"
+                        and msg.get("method") == "$/cancelRequest" and "id" not in msg
+                        and isinstance(msg.get("params"), dict) and type(msg["params"].get("id")) is int):
+                    # Future.cancel races safely with drain's set_running_or_notify_cancel.
+                    entry = tasks.get(msg["params"]["id"])
+                    if entry is not None:
+                        entry[0].cancel()
+                    continue
                 if (not isinstance(msg, dict) or msg.get("jsonrpc") != "2.0"
                         or type(msg.get("id")) is not int or not isinstance(msg.get("method"), str)
                         or not isinstance(msg.get("params", {}), dict)):
@@ -86,13 +94,15 @@ class UiRpc:
                 except queue.Full:
                     await self._reply(ws, key, error(-32001, "UI queue full"))
                     continue
-                tasks[key] = asyncio.create_task(self._finish(ws, key, result, tasks))
+                tasks[key] = result, asyncio.create_task(self._finish(ws, key, result, tasks))
         except (ConnectionClosed, TimeoutError):
             pass
         finally:
-            active = list(tasks.values())
-            for task in active:
+            active = []
+            for result, task in list(tasks.values()):
+                result.cancel()
                 task.cancel()
+                active.append(task)
             await asyncio.gather(*active, return_exceptions=True)
             if self.disconnected is not None:
                 self.disconnected.put(origin.client_id)

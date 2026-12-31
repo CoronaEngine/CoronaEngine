@@ -64,36 +64,33 @@ struct VisionEngineSceneTest {
         edit.fields = TransformField::Position;
         edit.position.x = 12.f;
         hub.enqueue_transform_update(edit);
-        const auto target = hub.submitted_transform_sequence();
+        const auto target = hub.transform_progress().submitted();
         auto submit = [](EntityId camera, std::uint64_t sequence) {
             OpticsScreenshotCommand request{};
             request.camera_handle = camera;
             request.file_path = "cutoff.png";
-            request.completion_promise = std::make_shared<std::promise<bool>>();
             request.required_transform_sequence = sequence;
-            auto result = request.completion_promise->get_future();
-            expect(OpticsScreenshotCommandChannel::instance().commands().push(std::move(request)),
-                   "failed to submit screenshot");
-            return result;
+            return Dispatch::submit(OpticsScreenshotCommandChannel::instance().commands(),
+                                            std::move(request));
         };
         auto delayed = submit(first, target);
         auto ready = submit(second, 0);
         optics.begin_screenshot_frame();
         expect(!optics.has_pending_screenshot(first) && optics.has_pending_screenshot(second),
                "a late transform must only defer requests that depend on it");
-        expect(delayed.wait_for(std::chrono::seconds(0)) == std::future_status::timeout,
+        expect(!delayed->wait_for(std::chrono::seconds(0)),
                "a deferred screenshot was discarded");
         hub.apply_pending_transform_updates();
-        expect(hub.published_transform_sequence() < target && find_transform(pose)->position.x == 12.f,
+        expect(hub.transform_progress().published() < target && find_transform(pose)->position.x == 12.f,
                "the frame must have applied its edits before final snapshot publication");
         optics.begin_screenshot_frame();
         expect(optics.has_pending_screenshot(first), "the first eligible frame skipped its capture");
         hub.publish_transform_snapshot();
         hub.enqueue_transform_update(edit);
-        auto cancelled = submit(second, hub.submitted_transform_sequence());
+        auto cancelled = submit(second, hub.transform_progress().submitted());
         optics.begin_screenshot_frame();
         optics.fail_pending_screenshots(0);
-        expect(!ready.get() && !delayed.get() && !cancelled.get(),
+        expect(!ready->get() && !delayed->get() && !cancelled->get(),
                "cancellation must settle eligible and deferred requests");
         hub.clear_transform_updates(pose);
         Corona::Ecs::destroy(pose);
@@ -1047,16 +1044,21 @@ struct VisionEngineSceneTest {
         prepare(first_camera, CameraVisionDenoiser::ReBLUR);
         expect(pipeline.frame_buffer() == reblur_framebuffer.get() && pipeline.frame_index() == reblur_history,
                "reapplying the same denoiser must preserve compiled kernels and history");
-        const auto parameters = vision::DataWrap::parse(R"({"max_history":12,"fast_history":4,"history_fix_frames":2,"history_fix_stride":8,"diffuse_prepass":0,"specular_prepass":25,"min_radius":2,"max_radius":20,"lobe_fraction":0.25,"roughness_fraction":0.5,"plane_sensitivity":0.125,"min_hit_weight":0.5,"stabilization":0.5,"reconstruction":2,"anti_firefly":false,"antilag_sigma":2,"antilag_sensitivity":1})");
+        const auto parameters = vision::DataWrap::parse(R"({"max_history":12,"fast_history":4,"moving_max_history":9,"moving_fast_history":3,"history_fix_frames":2,"history_fix_stride":8,"diffuse_prepass":0,"specular_prepass":25,"min_radius":2,"max_radius":20,"lobe_fraction":0.25,"roughness_fraction":0.5,"plane_sensitivity":0.125,"min_hit_weight":0.5,"stabilization":0.5,"reconstruction":2,"anti_firefly":false,"antilag_sigma":2,"antilag_sensitivity":1})");
         expect(system.prepare_vision_camera_view(system.active_vision_runtime(), first_camera,
                    16, 16, true, false, true, CameraVisionDenoiser::ReBLUR, parameters),
                "REBLUR parameters must update a live view");
         expect(pipeline.frame_buffer() == reblur_framebuffer.get() && pipeline.frame_index() == 0,
                "parameter edits must reset history without recreating the framebuffer");
         auto* filter = dynamic_cast<vision::IlluminationIntegrator*>(pipeline.renderer().integrator().get())->denoiser();
-        const auto applied = filter->reblur_settings();
+        auto applied = filter->reblur_settings();
+        if (std::string_view(algorithm) == "rt") {
+            expect(applied.contains("direct") && applied["direct"] == parameters,
+                   "ReSTIR direct lighting must receive all REBLUR overrides");
+            applied.erase("direct");
+        }
         expect(applied == parameters,
-               "all seventeen editor values must reach the actual REBLUR filter");
+               "all nineteen editor values must reach the actual REBLUR filter");
         vision::DenoiserDesc reblur_desc{"ReBLUR"};
         for (const auto& [key, value] : applied.items()) reblur_desc.set_value(key, value);
         const auto source_filter = vision::Node::create_shared<vision::Denoiser>(reblur_desc);
@@ -1481,21 +1483,20 @@ struct VisionEngineSceneTest {
 
         auto& hub = SharedDataHub::instance();
         const auto capture = [&](const char* path, bool after_cutoff = false) {
-            auto completion = std::make_shared<std::promise<bool>>();
-            auto done = completion->get_future();
+            auto completion = Dispatch::make_reply<bool>();
             OpticsScreenshotCommand request{handle, path, completion, std::chrono::steady_clock::now() + 90s};
-            request.required_transform_sequence = hub.submitted_transform_sequence();
+            request.required_transform_sequence = hub.transform_progress().submitted();
             OpticsScreenshotCommandChannel::instance().commands().push(std::move(request));
             if (after_cutoff) {
                 system.update();
-                expect(done.wait_for(0s) == std::future_status::timeout,
+                expect(!completion->wait_for(0s),
                        "screenshot used the frame preceding the transform edit");
                 hub.apply_pending_transform_updates();
             }
             system.update();
             hub.publish_transform_snapshot();
-            expect(done.wait_for(0s) == std::future_status::ready, "screenshot did not complete");
-            expect(done.get(), "screenshot export failed");
+            expect(completion->wait_for(0s), "screenshot did not complete");
+            expect(completion->get(), "screenshot export failed");
             Resource::ResourceCache cache;
             auto image = std::dynamic_pointer_cast<Resource::Image>(Resource::ImageParser{}.import_from(path, cache));
             expect(image && image->get_width() == window.geometry.pixel_width &&

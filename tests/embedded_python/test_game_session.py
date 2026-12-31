@@ -471,3 +471,19 @@ def test_trigger_enter_and_exit_fire_on_edges(tmp_path):
     context.bounds_values["g-2"] = {"min": [10, 10, 10], "max": [11, 11, 11]}
     runtime.update()
     assert context.logs == ["entered", "exited"]
+
+
+def test_optional_controller_bindings(tmp_path):
+    write_config(tmp_path, input={"bindings": {"forward": ["ArrowUp"], "menu": [], "interact": ["KeyF"]},
+                                  "mouse_mode": "absolute"})
+    runtime, ctx, feed, *_ = make_runtime(tmp_path, with_config=False)
+    assert runtime.input.mouse.mode == "absolute"
+    feed.events = [dict(kind="keyDown", code="Escape"), dict(kind="keyDown", code="KeyW")]
+    runtime.update()
+    assert not runtime.paused and ctx.position_value[2] == 0
+    feed.events = [dict(kind="keyDown", code="ArrowUp")]
+    runtime.update()
+    assert ctx.position_value[2] > 0
+    write_config(tmp_path, input={"defaults": False})
+    runtime.restart()
+    assert runtime.controller is None and runtime.input.mouse.mode == "absolute"

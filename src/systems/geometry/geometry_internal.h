@@ -1,6 +1,7 @@
 #pragma once
 
 #include <kernel/entity_id.h>
+#include <concurrency/dispatch.h>
 #include <systems/geometry/octree.h>
 #include <systems/geometry/actor_cache.h>
 #include <systems/geometry/geometry_mesh_builder.h>
@@ -16,7 +17,6 @@
 #include <cstdint>
 #include <deque>
 #include <filesystem>
-#include <future>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -164,8 +164,8 @@ struct GeometrySystem::Impl {
         mutable std::mutex                                  stats_mutex;
         std::unordered_map<Payload,ActorLoadState>          actor_load_states;
 
-        std::unordered_map<Payload,std::future<std::uint64_t>> loading_tasks;
-        std::unordered_map<Payload,std::future<bool>>       unloading_tasks;
+        std::unordered_map<Payload,Dispatch::Reply<std::uint64_t>> loading_tasks;
+        std::unordered_map<Payload,Dispatch::Reply<bool>>       unloading_tasks;
         std::unordered_map<Payload,int>                     unload_retry_counts; //卸载重试次数
     };
 
@@ -280,7 +280,7 @@ struct GeometrySystem::Impl {
         std::uint64_t               model_id        = 0;  // ABA 守卫（防 slot 复用）
         std::uint64_t               residency_epoch = 0;  // ABA 守卫（防同 model_id 重建）
         int                         level           = 0;  // 目标缓存级下标
-        std::future<LODBuildResult> future;
+        Dispatch::Reply<LODBuildResult> build;
     };
     std::unordered_map<uint64_t /*lod_key*/, PendingLodBuild> pending_lod_builds;
 
@@ -489,7 +489,7 @@ struct GeometrySystem::Impl {
     struct PendingImportTask {
         std::uint64_t              epoch = 0;  // 与 GeometryDevice::import_epoch 比对
         std::chrono::steady_clock::time_point started{};  // 诊断：在途时长
-        std::future<std::uint64_t> future;
+        Dispatch::Reply<std::uint64_t> future;
     };
     std::unordered_map<Payload, PendingImportTask> pending_import_tasks;
 
@@ -518,7 +518,7 @@ struct GeometrySystem::Impl {
         std::size_t inflight_mesh_count = 0;
         std::vector<MeshDevice> mesh_devices;
         std::shared_ptr<SceneGpuTextureCache> texture_cache;
-        std::future<std::vector<MeshDevice>> future;
+        Dispatch::Reply<std::vector<MeshDevice>> build;
     };
     std::unordered_map<Payload, PendingGeometryBuild> pending_geometry_builds;
     // A reload remains in Loading until the last GPU batch has been published.

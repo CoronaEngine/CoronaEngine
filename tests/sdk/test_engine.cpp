@@ -28,7 +28,6 @@ int main() {
     Engine& engine = Engine::instance();
     CHECK(!static_cast<bool>(engine));
     engine.tick(0.0);
-    CHECK(engine.flush() == Status::ShuttingDown);
     CHECK(engine.create_scene().status() == Status::ShuttingDown);
     // An inert engine reports "done" so a host loop cannot spin on a no-op tick().
     CHECK(engine.should_exit());
@@ -54,7 +53,6 @@ int main() {
 
     engine.tick(0.0);
     engine.tick(0.0);
-    CHECK(engine.flush() == Status::Ok);
 
     // tick() paces the host: it must take at least the requested time.
     const auto tick_started = std::chrono::steady_clock::now();
@@ -78,7 +76,6 @@ int main() {
     // creation after the first engine was torn down.
     engine.shutdown();
     CHECK(!static_cast<bool>(engine));
-    CHECK(engine.flush() == Status::ShuttingDown);
     CHECK(!engine.pump_ui());
 
     if (g_failures == 0) std::printf("SdkEngineTests: all checks passed\n");

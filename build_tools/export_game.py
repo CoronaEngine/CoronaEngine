@@ -39,7 +39,8 @@ COMMON_RUNTIME_REQUIRED = (
     "CabbageEditor/host/bootstrap.py",
     "CabbageEditor/host/ui_rpc.py",
     "CabbageEditor/blueprint_codegen.py",
-    "CabbageEditor/blueprint_nodes.json",
+    "CabbageEditor/blueprint_catalog.py",
+    "CabbageEditor/interface_registry.py",
     "plugins/python",
     "web/index.html",
 )

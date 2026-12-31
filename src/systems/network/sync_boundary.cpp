@@ -3,6 +3,7 @@
 #include <ecs/access.h>
 #include <ecs/components.h>
 #include <ecs/structural_commands.h>
+#include <concurrency/dispatch.h>
 #include <core/shared_data_hub.h>
 #include <systems/optics/optics_commands.h>
 
@@ -10,7 +11,6 @@
 
 #include <cstdint>
 #include <deque>
-#include <list>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -34,7 +34,7 @@ constexpr auto kRemoteOpticsFields =
     Corona::OpticsField::Ambient | Corona::OpticsField::Diffuse |
     Corona::OpticsField::SpecularColor | Corona::OpticsField::Shininess;
 
-/// 入站队列上限（与 `Kernel::CommandBuffer` 的 4096 同一先例）。
+/// 入站队列上限（与 `Dispatch::Queue` 的 4096 同一先例）。
 ///
 /// 队列按 `(storage, entity_seq)` 合并，所以正常情况下规模不超过"本端有多少个可被
 /// 远端写入的实体"；4096 是防御"对端刷同一个/不同 key"的安全阀，溢出丢最旧并计数，
@@ -50,17 +50,7 @@ constexpr std::size_t kMaxQueuedRemoteWrites = 4096;
     return static_cast<Corona::EntityId>(entity_seq + 1);
 }
 
-/// 一次出站帧请求的结算槽 + 结果槽。
-///
-/// 结算本身复用结构命令的 `StructuralRequest`（存活判据、闩锁、停机结算都在那里），
-/// 因此 `request_sync_frame()` 的外部行为与 `request_create_*` 完全同一套规则。
-struct FrameExchange {
-    explicit FrameExchange(std::uint64_t id) : slot(id) {}
-
-    Corona::Ecs::StructuralRequest slot;
-    /// 拥有者线程在持槽锁期间写入；等待方只在槽结算之后读。
-    SyncFrame frame;
-};
+using FrameExchange = Corona::Dispatch::TaskCompletion<SyncFrame>;
 
 struct FrameRequestCommand {
     std::shared_ptr<FrameExchange> exchange;
@@ -393,14 +383,15 @@ class SyncBoundaryChannel {
         auto exchange = std::make_shared<FrameExchange>(owner.next_request_id());
         {
             std::lock_guard lock(queue_mutex_);
-            frames_.push_back(
+            if (owner.stopped() || owner.unresponsive()) return std::nullopt;
+            frames_.post(
                 FrameRequestCommand{exchange, std::move(options), std::string{what}});
         }
         record([](SyncBoundaryStats& stats) { ++stats.frames_requested; });
 
         // 存活判据（无墙钟预算、单个慢 tick 继续等、DAG 停机/无进展才失败）与结构命令
         // 共用同一实现：`await()` 只在 settling 时被唤醒，否则按心跳切片检查。
-        const auto outcome = owner.await(exchange->slot, what);
+        auto outcome = owner.await(*exchange, what);
         if (!outcome.result.ok()) {
             if (outcome.abandoned) {
                 record([](SyncBoundaryStats& stats) { ++stats.frames_abandoned; });
@@ -418,7 +409,7 @@ class SyncBoundaryChannel {
             }
             return std::nullopt;
         }
-        return std::move(exchange->frame);
+        return std::move(outcome.result.value);
     }
 
     /// 网络线程：提交一条入站远端状态（不阻塞；应用发生在下一个 tick 边界）。
@@ -456,7 +447,6 @@ class SyncBoundaryChannel {
             return false;
         }
 
-        const auto key = write_key(write);
         {
             std::lock_guard lock(queue_mutex_);
             // 停机/闩锁判定必须在**同一把锁**下重做：`reset()`（停机任务）也拿这把锁。
@@ -470,24 +460,12 @@ class SyncBoundaryChannel {
                 return false;
             }
 
-            const auto existing = write_index_.find(key);
-            if (existing != write_index_.end()) {
-                // 同一 (storage, entity_seq) 保留最新值，并把它移到队尾：这样"丢弃最旧"
-                // 指的是最旧的**写入**，而不是最旧的首次入队位置 —— 否则刚刷新过的 key
-                // 可能因为位置靠前而被淘汰，位置靠后的旧值反而活下来。
-                writes_.erase(existing->second);
-                write_index_.erase(existing);
-                record([](SyncBoundaryStats& stats) { ++stats.remote_writes_coalesced; });
-            } else if (writes_.size() >= kMaxQueuedRemoteWrites) {
-                // 丢最旧：对端刷得比边界消费得快时，保留最新的现场更有价值。
-                write_index_.erase(write_key(writes_.front()));
-                writes_.pop_front();
-                record([](SyncBoundaryStats& stats) { ++stats.remote_writes_evicted; });
-            }
-            writes_.push_back(std::move(write));
-            write_index_.emplace(key, std::prev(writes_.end()));
-            // submitted 与队列变更在同一把锁下记账，避免"入队成功但计数丢失"的窗口。
-            record([](SyncBoundaryStats& stats) { ++stats.remote_writes_submitted; });
+            const auto change = writes_.upsert(std::move(write));
+            record([change](SyncBoundaryStats& stats) {
+                ++stats.remote_writes_submitted;
+                if (change == Dispatch::Update::Replaced) ++stats.remote_writes_coalesced;
+                if (change == Dispatch::Update::Evicted) ++stats.remote_writes_evicted;
+            });
         }
         return true;
     }
@@ -501,12 +479,11 @@ class SyncBoundaryChannel {
         }
 
         std::deque<FrameRequestCommand> frames;
-        std::list<RemoteStateWrite> writes;
+        std::vector<RemoteStateWrite> writes;
         {
             std::lock_guard lock(queue_mutex_);
-            frames.swap(frames_);
-            writes.swap(writes_);
-            write_index_.clear();
+            frames = frames_.take_all();
+            writes = writes_.drain();
         }
 
         // 入站先落地：同一边界构建的帧必须看到本 tick 已应用的远端值，否则会把
@@ -528,12 +505,8 @@ class SyncBoundaryChannel {
             if (!command.exchange) {
                 continue;
             }
-            const bool applied = command.exchange->slot.apply([&command]() -> Corona::EntityId {
-                command.exchange->frame = build_frame(command.options);
-                // 同步帧没有实体句柄：非 0 是"帧已构建"的结算标记（构建抛异常时
-                // `StructuralRequest::apply()` 会以失败结算）。
-                return 1;
-            });
+            const bool applied = command.exchange->apply(
+                [&command] { return build_frame(command.options); });
             if (applied) {
                 record([](SyncBoundaryStats& stats) { ++stats.frames_built; });
             } else {
@@ -547,8 +520,9 @@ class SyncBoundaryChannel {
     void reset() {
         std::lock_guard lock(queue_mutex_);
         writes_.clear();
-        write_index_.clear();
-        frames_.clear();
+        for (auto& request : frames_.take_all()) {
+            request.exchange->settle_failure("network sync stopped");
+        }
     }
 
     [[nodiscard]] SyncBoundaryStats stats() const {
@@ -589,12 +563,15 @@ class SyncBoundaryChannel {
     }
 
     mutable std::mutex queue_mutex_;
-    std::deque<FrameRequestCommand> frames_;
-    /// 入站队列用 `std::list` + 迭代器索引：合并时把旧节点摘掉、把最新值压到队尾，
-    /// 这样"丢弃最旧"淘汰的是最旧的**写入**。`std::list` 的删除只让被删节点的迭代器
-    /// 失效，其余节点的索引保持有效。
-    std::list<RemoteStateWrite> writes_;
-    std::unordered_map<std::uint64_t, std::list<RemoteStateWrite>::iterator> write_index_;
+    Dispatch::Inbox<FrameRequestCommand> frames_;
+    struct WriteKey {
+        static std::uintptr_t get(const RemoteStateWrite& write) noexcept {
+            static_assert(sizeof(std::uintptr_t) >= sizeof(std::uint64_t));
+            return write_key(write);
+        }
+    };
+    Dispatch::Queue<RemoteStateWrite, WriteKey, Dispatch::CoalescePolicy::LatestWins>
+        writes_{kMaxQueuedRemoteWrites};
 
     mutable std::mutex stats_mutex_;
     SyncBoundaryStats stats_{};

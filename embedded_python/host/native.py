@@ -62,6 +62,11 @@ def require():
     return module
 
 
+def read_consistent(project):
+    """Run a side-effect-free projection, retrying if its input version changes."""
+    return require()._reflection["read_consistent"](project)
+
+
 def should_stop():
     """True once the host asked the loop to stop; a missing binding refuses, once."""
     global _stop_warning_logged

@@ -1,4 +1,5 @@
 #include <CoronaEngine.h>
+#include <kernel/execution/read_scope.h>
 
 #include <cmath>
 #include <cstdio>
@@ -111,7 +112,19 @@ int main() {
     vision.render_mode = "path_tracing";
     vision.denoiser = "reblur";
     vision.denoise = true;
-    CHECK(camera.set_vision(vision) == Status::Ok);
+    {
+        Corona::Kernel::State::ReadScope read;
+        // No scene enumeration. A pose read also fixes the other camera fields.
+        CHECK(near(camera.pose().position.x, -1.0f));
+        CHECK(camera.set_vision(vision) == Status::Ok);
+        auto resized = view;
+        resized.width = 640;
+        CHECK(camera.set_view(resized) == Status::Ok);
+        CHECK(camera.view().width == view.width);
+        CHECK(camera.vision().render_mode == initial_vision.render_mode);
+        CHECK(!read.valid());
+    }
+    CHECK(camera.view().width == 640);
     engine.tick(0.0);
     engine.tick(0.0);
     const auto read_vision = camera.vision();

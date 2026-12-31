@@ -12,6 +12,13 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "embedded_python"))
 
 import blueprint_codegen  # noqa: E402
+import blueprint_sdk  # noqa: E402
+
+
+@pytest.fixture(autouse=True)
+def reflected_sdk(monkeypatch):
+    blueprint_sdk.install(monkeypatch)
+
 
 META = {"blueprint_id": "bp-test", "blueprint_name": "测试蓝图"}
 

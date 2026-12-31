@@ -446,7 +446,11 @@ def test_shared_reblur_signals():
     compose = body(rt, 'Kernel compose_native =')[1]
     pack = (INTEGRATOR.parent / 'denoiser/ReBLUR/reblur.cpp').read_text(encoding='utf-8-sig')
     sparse = ''.join(body(pack, '$if(parameters.pack.sparse_secondary'))
-    final = body(body(gi, 'void ReSTIRGI::compile_spatial(')[1], 'if (native_reblur)')[1]
+    spatial = body(gi, 'void ReSTIRGI::compile_spatial(')[1]
+    finish = ''.join(body(spatial, 'auto finish ='))
+    # The scalar fixture uses a local parameter struct and a linear pixel ID.
+    finish = finish.replace('Var<GIParam>', 'auto').replace('Uint2 &pixel', 'Uint &pixel')
+    final = body(spatial, 'if (native_reblur)')[1]
     aux = ''.join(body(prefix, 'struct ReSTIRGIPrefixAux'))
     aux_helpers = '\n'.join(''.join(body(prefix, token)) for token in (
         'inline void pt_prefix_aux_init(', 'inline void pt_prefix_aux_store_controls(',
@@ -493,7 +497,12 @@ template<typename T> struct GpuBuffer {
     Uint writes{};
     T read(Uint i) const { ++reads; return values.at(i); }
     void write(Uint i, T value) { ++writes; values.at(i) = value; }
+    T read_at(Uint i) const { return read(i); }
+    void write_at(Uint i, T value) { write(i, value); }
 };
+// The CPU fixture uses linear indices for both screen fields and prefix views.
+namespace restir { template<class T> using ScreenField = GpuBuffer<T>; }
+template<class Buffer> Buffer& field2d_view(Buffer& buffer) { return buffer; }
 struct alignas(8) uint2 { uint x, y; };
 struct uint4 { Uint x, y, z, w; };
 using Uint4 = uint4;
@@ -691,6 +700,8 @@ void check_final(Uint dominant, Bool shaded, Bool shared, Float gi_factor = 2.f,
     restir_gi_prefix_stable_.values[index] = stable;
     Float3 diffuse_result{shaded ? 1.f : 0.f,0,0}, specular_result{0,shaded ? 3.f : 0.f,0};
     Float hit_distance = 2.f;
+    constexpr bool preserve_support = false;
+    __FINISH__;
     __FINAL__
     if (calls != 1) throw std::runtime_error("missing DI shading or bypass");
     for (Uint plane = 0; plane < 3; ++plane) {
@@ -754,7 +765,8 @@ int main() {
 '''
     compile_run(program.replace('__HELPERS__', helpers).replace('__STORAGE__', storage)
                 .replace('__AUX__', aux).replace('__AUX_HELPERS__', aux_helpers).replace('__FILL__', fill)
-                .replace('__FINAL__', final).replace('__CONSTANTS__', constants).replace('__CODEC__', codec)
+                .replace('__FINISH__', finish).replace('__FINAL__', final)
+                .replace('__CONSTANTS__', constants).replace('__CODEC__', codec)
                 .replace('__SPARSE__', sparse)
                 .replace('__COMPOSE_PARAMS__', compose_params).replace('__COMPOSE__', compose),
                 'shared-reblur-signals')

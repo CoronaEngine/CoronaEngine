@@ -3,7 +3,7 @@
 #include <algorithm>
 #include <utility>
 #if defined(_WIN32)
-#include <future>
+#include <concurrency/dispatch.h>
 #include <memory>
 #include <windows.h>
 #endif
@@ -68,24 +68,16 @@ void HtmlScheduler::stop() {
 #if defined(_WIN32)
 bool HtmlThread::start(HtmlScheduler& work, std::function<bool()> initialize,
                        std::function<void()> pump, std::function<void()> shutdown) {
-    std::promise<bool> ready;
-    auto result = ready.get_future();
-    thread_ = std::jthread([&work, ready = std::move(ready), initialize = std::move(initialize),
+    auto ready = Dispatch::make_reply<bool>();
+    thread_ = std::jthread([&work, ready, initialize = std::move(initialize),
                             pump = std::move(pump), shutdown = std::move(shutdown)](std::stop_token stop) mutable {
         // The auto-reset event remembers a wake that races entry to the Win32 wait.
         const std::unique_ptr<void, decltype(&CloseHandle)> wake_event(
             CreateEventW(nullptr, FALSE, FALSE, nullptr), &CloseHandle);
         const HANDLE event = wake_event.get();
-        try {
-            if (!event || !initialize()) {
-                ready.set_value(false);
-                return;
-            }
-        } catch (...) {
-            ready.set_exception(std::current_exception());
-            return;
-        }
-        ready.set_value(true);
+        bool started = false;
+        ready->apply([&] { return started = event && initialize(); });
+        if (!started) return;
         {
             std::stop_callback on_stop(stop, [event] { SetEvent(event); });
             while (!stop.stop_requested()) {
@@ -106,7 +98,7 @@ bool HtmlThread::start(HtmlScheduler& work, std::function<bool()> initialize,
         work.stop();
         shutdown();
     });
-    if (result.get()) return true;
+    if (ready->get()) return true;
     thread_.join();
     return false;
 }

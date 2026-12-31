@@ -1,3 +1,4 @@
+#include <kernel/state.h>
 #include <stdexcept>
 #include <set>
 
@@ -380,9 +381,22 @@ reflection_value detail::ValueViews::encode(const Value& v, unsigned depth) {
     return out;
 }
 
+static abi_status ABI_CALL read_consistent(abi_status (ABI_CALL* read)(void*), void* context) noexcept {
+    if (!read) return ABI_INVALID_ARGUMENT;
+    try {
+        auto scope = Kernel::State::read_scope();
+        const auto status = read(context);
+        return scope.valid() ? status : ABI_NOT_READY;
+    } catch (const std::bad_alloc&) {
+        return ABI_OUT_OF_MEMORY;
+    } catch (...) {
+        return ABI_INTERNAL;
+    }
+}
+
 const reflection_api* api(uint32_t version) noexcept {
     static const reflection_api table{{sizeof(reflection_api), ABI_VERSION},
-        detail::acquire_snapshot, detail::release_snapshot, release_result, retain, release};
+        detail::acquire_snapshot, detail::release_snapshot, release_result, retain, release, read_consistent};
     return version == ABI_VERSION ? &table : nullptr;
 }
 }  // namespace Corona::Reflection

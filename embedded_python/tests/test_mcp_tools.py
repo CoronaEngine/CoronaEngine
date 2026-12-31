@@ -141,7 +141,9 @@ def test_bad_requests_have_coded_errors(world, fn, args):
 
 
 def test_tool_names_are_unique():
-    assert len({tool.__name__ for tool in tools.TOOLS}) == len(tools.TOOLS) == 34
+    names = [tool.__name__ for tool in tools.registered_tools()]
+    assert len(set(names)) == len(names)
+    assert {"blueprint_catalog", "actor_set_visible", "edit_begin"} <= set(names)
 
 
 def test_actor_history_is_owned_and_preserves_unrelated_changes(world, tmp_path, monkeypatch):
@@ -482,3 +484,40 @@ def test_mcp_batch_history_credential(world, tmp_path, monkeypatch):
                 assert result["historyKey"] not in (tmp_path / "logs/operations.jsonl").read_text("utf8")
 
     asyncio.run(exercise())
+
+
+def test_generated_commands_honor_actor_leases(world, tmp_path, monkeypatch):
+    import project_service
+    import signals
+
+    class Actor:
+        def wave(self, weight=0.5):
+            self.weight = weight
+
+        wave.__reflection__ = dict(kind="method", owner="Actor", parameter_types=("double",), return_type="void")
+        wave.__metadata__ = {"mcp_scope": "animation"}
+
+    monkeypatch.setattr(project_service, "_project", {"root": tmp_path, "scene": 1})
+    native.require().Actor = Actor
+    actor = Actor()
+    actor.id = 2
+    world.actors[:] = [actor]
+    by_name = {tool.__name__: tool for tool in tools.registered_tools()}
+    wave = by_name["actor_wave"]
+    alice = signals.OperationOrigin("a", agent_id="alice")
+    bob = signals.OperationOrigin("b", agent_id="bob")
+    with signals.operation_scope(alice):
+        session = tools.edit_status(1)["session"]
+        target = {"documentId": 1, "objectId": 2, "property": "animation"}
+        key = tools.edit_begin(session, "scene", target)["leaseId"]
+    try:
+        with signals.operation_scope(bob), pytest.raises(BridgeError, match=".+"):
+            wave(1, 2, weight=0.7)
+        assert not hasattr(actor, "weight")
+        with signals.operation_scope(alice):
+            assert wave(1, 2, lease_id=key) == {"queued": True}
+            assert actor.weight == 0.5
+            assert any(row["action"] == "actor_wave" for row in tools.edit_status(1)["recent"])
+    finally:
+        with signals.operation_scope(alice):
+            tools.edit_finish(session, key)

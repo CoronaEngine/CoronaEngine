@@ -1,4 +1,5 @@
 #include <services/reflection/api.h>
+#include <kernel/execution/read_scope.h>
 #include <services/reflection/registry.h>
 
 #include <cstdio>
@@ -31,9 +32,25 @@ std::shared_ptr<Counter> counter;
 }  // namespace
 
 int main() {
-    CHECK(!api(1) && !api(2) && !api(3) && !api(4));
+    CHECK(!api(1) && !api(2) && !api(3) && !api(4) && !api(ABI_VERSION - 1));
     auto* a = api(ABI_VERSION);
     CHECK(a && a->header.size == sizeof(*a) && a->header.version == ABI_VERSION);
+    using Corona::Kernel::State::ReadScope;
+    CHECK(a->read_consistent(nullptr, nullptr) == ABI_INVALID_ARGUMENT);
+    CHECK(!ReadScope::current());
+    int calls = 0;
+    CHECK(a->read_consistent([](void* data) -> abi_status {
+        ++*static_cast<int*>(data);
+        auto* outer = ReadScope::current();
+        CHECK(outer);
+        {
+            ReadScope inner;
+            CHECK(ReadScope::current() == &inner);
+        }
+        CHECK(ReadScope::current() == outer);
+        return ABI_INVALID_ARGUMENT;
+    }, &calls) == ABI_INVALID_ARGUMENT);
+    CHECK(calls == 1 && !ReadScope::current());
     auto& registry = runtime_registry();
     Registration r{Access::Api};
     r.function("echo", +[](Value x) { return x; }).param("x", 5);

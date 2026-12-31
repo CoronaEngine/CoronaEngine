@@ -182,7 +182,6 @@ struct ModelEntry {
 
 EngineState engine_state();
 void request_exit();
-void flush();
 std::uint64_t import_texture(const std::string& path);
 uint64_t revision();
 bool scene_alive(uint32_t id);

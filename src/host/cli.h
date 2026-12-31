@@ -205,10 +205,10 @@ inline void run_native(Sdk::Engine& engine, const Options& options) {
         auto pose = actor.transform();
         pose.position.x = 1.25f;
         if (actor.set_transform(pose) != Status::Ok) throw std::runtime_error("set_transform failed");
-        tick();
-        if (engine.flush() != Status::Ok || scene.actor_count() != 1 || actor.transform().position.x != 1.25f)
+        if (scene.actor_count() != 1 || actor.transform().position.x != 1.25f)
             throw std::runtime_error("transform readback failed");
-        if (scene.destroy_actor(actor) != Status::Ok || engine.flush() != Status::Ok || scene.actor_count() != 0)
+        tick();
+        if (scene.destroy_actor(actor) != Status::Ok || scene.actor_count() != 0)
             throw std::runtime_error("destroy_actor failed");
     } else {
         tick();

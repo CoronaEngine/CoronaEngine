@@ -158,7 +158,6 @@ EngineState engine_state() {
 
 void request_exit() { Engine::instance().request_exit(); }
 
-void flush() { check(Engine::instance().flush(), "flush"); }
 
 std::uint64_t import_texture(const std::string& path) {
     try {

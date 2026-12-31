@@ -5,7 +5,7 @@
 
 #include <diagnostics/verbose_logging.h>
 #include <kernel/system/systems_thread.h>
-#include <future>
+#include <concurrency/dispatch.h>
 
 #include <algorithm>
 #include <chrono>
@@ -149,10 +149,9 @@ bool SystemsThread::start() {
         paused_ = false;
         next_tick_ = 0;
     }
-    std::promise<bool> ready;
-    auto result = ready.get_future();
-    std::promise<void> start_ticks;
-    thread_ = std::jthread{[this, ready = std::move(ready), gate = start_ticks.get_future()]
+    auto ready = Dispatch::make_reply<bool>();
+    auto start_ticks = Dispatch::make_reply<std::monostate>();
+    thread_ = std::jthread{[this, ready, start_ticks]
                            (std::stop_token token) mutable {
         auto fail = [&](std::string message) {
             std::lock_guard lock(stats_mutex_);
@@ -168,10 +167,10 @@ bool SystemsThread::start() {
         } catch (...) {
             fail("unknown DAG tail initialization failure");
         }
-        ready.set_value(initialized);
+        ready->complete(initialized);
         if (initialized) {
             // ECS ownership is published on the calling thread before tick 0.
-            gate.wait();
+            start_ticks->wait();
             thread_loop(token);
         }
         if (config_.tail) {
@@ -184,7 +183,7 @@ bool SystemsThread::start() {
             }
         }
     }};
-    if (!result.get()) {
+    if (!ready->get()) {
         thread_.join();
         return false;
     }
@@ -199,7 +198,7 @@ bool SystemsThread::start() {
             CFW_LOG_ERROR("[SystemsThread] start hook failed: unknown exception");
         }
     }
-    start_ticks.set_value();
+    start_ticks->complete({});
     return true;
 }
 

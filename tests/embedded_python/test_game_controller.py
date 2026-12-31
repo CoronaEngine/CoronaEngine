@@ -139,3 +139,36 @@ def test_restore_sets_the_player_without_snapping_back():
     controller.update(1.0 / 60.0, set())
     assert controller.state()["x"] == pytest.approx(3.0)
     assert controller.state()["z"] == pytest.approx(4.0)
+
+
+def test_restore_ignores_stale_motion_until_new_move_completes():
+    ctx, controller = make()
+    controller.restore(dict(x=3, y=0, z=4, yaw=0, pitch=0))
+    for busy in (True, True, False, True):
+        ctx.move_state_value = dict(valid=True, in_flight=busy, grounded=True,
+                                    position=[0, 0, 0])
+        controller.update(1 / 60, set())
+        assert controller.state()["x"] == 3
+    ctx.move_state_value.update(in_flight=False, position=[3.1, 0, 4])
+    controller.update(1 / 60, set())
+    assert controller.state()["x"] == 3.1
+
+
+def test_facing_follows_completed_rotation_and_preserves_movement_on_restore():
+    from blueprint_fakes import Vec3
+    ctx, controller = make(config={"model_front_yaw": math.pi})
+    controller.face(math.pi / 2)
+    ctx.move_state_value.update(valid=True, rotation=Vec3(0, -math.pi / 2, 0))
+    controller.update(0.02, {"KeyW"})
+    assert controller.forward() == pytest.approx((1, 0, 0))
+    assert ctx.move_calls[-1]["velocity"] == pytest.approx((0, 0, 2))
+    saved = controller.state()
+    assert saved["facing_yaw"] == pytest.approx(math.pi / 2)
+    controller.face(0)
+    controller.restore(saved)
+    submitted = []
+    player = ctx.actor(controller.player)
+    player.move = submitted.append
+    ctx.actor = lambda guid: player
+    controller.update(0.02, set())
+    assert submitted[-1].turn and submitted[-1].facing == pytest.approx(-math.pi / 2)

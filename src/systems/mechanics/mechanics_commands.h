@@ -14,7 +14,7 @@
 ///   cmd.mechanics_handle = handle;
 ///   cmd.fields = MechanicsField::Mass;
 ///   cmd.mass = 2.5f;
-///   MechanicsCommandChannel::instance().commands().push(cmd);
+///   MechanicsCommandChannel::instance().write(cmd);
 ///
 ///   // 拥有者（MechanicsSystem::update 开头）
 ///   apply_pending_mechanics_updates();
@@ -23,14 +23,10 @@
 ///   if (auto view = mechanics_view(handle)) { view->mass ... }
 /// @endcode
 
-#include <kernel/command/command_buffer.h>
 #include <kernel/core/runtime_context.h>
-#include <kernel/command/snapshot_channel.h>
-#include <kernel/core/runtime_context.h>
+#include <kernel/state.h>
 #include <core/shared_data_hub.h>
-#include <kernel/core/runtime_context.h>
 #include <ecs/access.h>
-#include <kernel/core/runtime_context.h>
 
 #include <algorithm>
 #include <cstdint>
@@ -76,13 +72,19 @@ struct MechanicsUpdateKey {
         return command.mechanics_handle;
     }
 
+    // Queue coalescing and read-your-writes use the same field mask.
+    template <typename Target>
+    static void project(Target& target, const MechanicsUpdateCommand& next) {
+        if (has_mechanics_field(next.fields, MechanicsField::Mass)) target.mass = next.mass;
+        if (has_mechanics_field(next.fields, MechanicsField::Restitution)) target.restitution = next.restitution;
+        if (has_mechanics_field(next.fields, MechanicsField::Damping)) target.damping = next.damping;
+        if (has_mechanics_field(next.fields, MechanicsField::BodyType)) target.body_type = next.body_type;
+        if (has_mechanics_field(next.fields, MechanicsField::LinearLock)) target.linear_lock_mask = next.linear_lock_mask;
+        if (has_mechanics_field(next.fields, MechanicsField::AngularLock)) target.angular_lock_mask = next.angular_lock_mask;
+    }
+
     static void merge(MechanicsUpdateCommand& pending, const MechanicsUpdateCommand& next) noexcept {
-        if (has_mechanics_field(next.fields, MechanicsField::Mass)) pending.mass = next.mass;
-        if (has_mechanics_field(next.fields, MechanicsField::Restitution)) pending.restitution = next.restitution;
-        if (has_mechanics_field(next.fields, MechanicsField::Damping)) pending.damping = next.damping;
-        if (has_mechanics_field(next.fields, MechanicsField::BodyType)) pending.body_type = next.body_type;
-        if (has_mechanics_field(next.fields, MechanicsField::LinearLock)) pending.linear_lock_mask = next.linear_lock_mask;
-        if (has_mechanics_field(next.fields, MechanicsField::AngularLock)) pending.angular_lock_mask = next.angular_lock_mask;
+        project(pending, next);
         pending.fields = pending.fields | next.fields;
     }
 };
@@ -104,23 +106,14 @@ struct MechanicsSnapshot {
 };
 
 /// 单消费者命令队列 + 单发布者快照通道
-class MechanicsCommandChannel {
+class MechanicsCommandChannel
+    : public Kernel::State::Channel<MechanicsSnapshot, MechanicsUpdateCommand, MechanicsUpdateKey> {
    public:
-    using Buffer = Kernel::CommandBuffer<MechanicsUpdateCommand, MechanicsUpdateKey,
-                                         Kernel::CoalescePolicy::LatestWins>;
-
     static MechanicsCommandChannel& instance() {
         if (auto* owned = RuntimeContext::find<MechanicsCommandChannel>()) return *owned;
         static MechanicsCommandChannel legacy;
         return legacy;
     }
-
-    [[nodiscard]] Buffer& commands() { return commands_; }
-    [[nodiscard]] Kernel::SnapshotChannel<MechanicsSnapshot>& snapshots() { return snapshots_; }
-
-   private:
-    Buffer commands_;
-    Kernel::SnapshotChannel<MechanicsSnapshot> snapshots_;
 };
 
 inline MechanicsSnapshotRow make_mechanics_row(EntityId handle, const MechanicsDevice& device) {
@@ -137,6 +130,7 @@ inline MechanicsSnapshotRow make_mechanics_row(EntityId handle, const MechanicsD
 
 /// 拥有者线程：从槽位重建整份快照（Mechanics 的写入已经完成之后调用）
 inline void publish_mechanics_snapshot() {
+    MechanicsCommandChannel::instance().finish_apply();
     MechanicsSnapshot snapshot;
     snapshot.tick = MechanicsCommandChannel::instance().snapshots().revision() + 1;
     for (const auto entity : Corona::Ecs::view<MechanicsDevice>()) {
@@ -147,56 +141,16 @@ inline void publish_mechanics_snapshot() {
         }
         snapshot.rows.push_back(make_mechanics_row(handle, device));
     }
-    MechanicsCommandChannel::instance().snapshots().publish(std::move(snapshot));
+    MechanicsCommandChannel::instance().publish(std::move(snapshot));
 }
 
 [[nodiscard]] inline std::optional<MechanicsSnapshotRow> mechanics_row(EntityId handle) {
-    if (handle == 0) {
-        return std::nullopt;
-    }
-    auto snapshot = MechanicsCommandChannel::instance().snapshots().read();
-    if (!snapshot) {
-        return std::nullopt;
-    }
-    for (const auto& row : snapshot->rows) {
-        if (row.handle == handle) {
-            return row;
-        }
-    }
-    return std::nullopt;
+    return MechanicsCommandChannel::instance().published(handle);
 }
 
-/// 有效值 = 快照（已提交）+ 待处理命令（pending），用于 get_* 的读己之写
+/// 已发布快照叠加正在应用、尚未入帧的属性修改。
 [[nodiscard]] inline std::optional<MechanicsSnapshotRow> mechanics_view(EntityId handle) {
-    if (handle == 0) {
-        return std::nullopt;
-    }
-    std::optional<MechanicsSnapshotRow> view = mechanics_row(handle);
-    if (const auto pending = MechanicsCommandChannel::instance().commands().peek(handle)) {
-        if (!view.has_value()) {
-            view.emplace();
-            view->handle = handle;
-        }
-        if (has_mechanics_field(pending->fields, MechanicsField::Mass)) {
-            view->mass = pending->mass;
-        }
-        if (has_mechanics_field(pending->fields, MechanicsField::Restitution)) {
-            view->restitution = pending->restitution;
-        }
-        if (has_mechanics_field(pending->fields, MechanicsField::Damping)) {
-            view->damping = pending->damping;
-        }
-        if (has_mechanics_field(pending->fields, MechanicsField::BodyType)) {
-            view->body_type = pending->body_type;
-        }
-        if (has_mechanics_field(pending->fields, MechanicsField::LinearLock)) {
-            view->linear_lock_mask = pending->linear_lock_mask;
-        }
-        if (has_mechanics_field(pending->fields, MechanicsField::AngularLock)) {
-            view->angular_lock_mask = pending->angular_lock_mask;
-        }
-    }
-    return view;
+    return MechanicsCommandChannel::instance().read(handle);
 }
 
 }  // namespace Corona

@@ -22,6 +22,7 @@ import game_paths
 import project_service
 import signals
 from host import native
+from input_state import InputState
 
 logger = logging.getLogger("game")
 
@@ -53,10 +54,35 @@ def _native_take_input():
     return module.input_take()
 
 
+def _native_input_stats():
+    module = native.load()
+    if module is not None and hasattr(module, "input_stats"):
+        return module.input_stats()
+    return {}
+
+
 def _native_set_input_mode(mode):
     module = native.load()
     if module is not None and hasattr(module, "input_mode"):
         module.input_mode(mode)
+
+
+def _native_set_text_input(enabled):
+    module = native.load()
+    if module is not None and hasattr(module, "input_text"):
+        module.input_text(enabled)
+
+
+def _native_set_mouse(*args):
+    module = native.load()
+    if module is not None and hasattr(module, "input_mouse"):
+        module.input_mouse(*args)
+
+
+def _native_warp_mouse(x, y):
+    module = native.load()
+    if module is not None and hasattr(module, "input_warp"):
+        module.input_warp(x, y)
 
 
 def _is_saveable(name, value):
@@ -68,7 +94,7 @@ def _is_saveable(name, value):
 class GameRuntime:
     def __init__(self, *, request_exit=None, open_project=None, close_project=None,
                  context_factory=None, runtime_factory=None, clock=None,
-                 take_input=None, set_input_mode=None, config_loader=None,
+                 take_input=None, set_input_mode=None, set_text_input=None, config_loader=None,
                  controller_factory=None, scan_interval=0.5, reload_debounce=0.3,
                  watch_blueprints=True, gameplay_mode=GAMEPLAY, user_data_dir=None):
         self.exiting = False
@@ -102,10 +128,9 @@ class GameRuntime:
         self.started_at = None
         self.ui_mode = False
         self.paused = False
-        self.held_keys = set()
-        self.mouse = {"x": 0.0, "y": 0.0, "dx": 0.0, "dy": 0.0, "button": ""}
-        self._look_dx = 0.0
-        self._look_dy = 0.0
+        self.input = InputState(set_text_input or _native_set_text_input, _native_set_mouse,
+                                _native_warp_mouse, _native_input_stats)
+        self._bindings = game_controller.DEFAULT_BINDINGS
         self._last = None
         self._attempts = 0
         self._watch_blueprints = bool(watch_blueprints)
@@ -116,6 +141,14 @@ class GameRuntime:
         self._blueprint_snapshot = None
         self._blueprint_pending = None
         self._next_scan = 0.0
+
+    @property
+    def held_keys(self):
+        return self.input.held_keys
+
+    @property
+    def mouse(self):
+        return self.input.last_mouse
 
     # ---- lifecycle -----------------------------------------------------
     def prepare(self, project_path):
@@ -136,11 +169,17 @@ class GameRuntime:
             opened = self._open_project(self.project_path)
             self.scene = opened.get("scene")
             self.ctx = self._make_context(self.scene)
+            config = self._read_config()
+            options = (config or {}).get("input") or game_controller.input_options({})
+            self._bindings = options["bindings"]
+            self.input.mouse.mode = options["mouse_mode"]
+            self.ctx.input = self.input
             self.runtime = self._make_runtime(self.ctx)
             self.modules = self.runtime.load(Path(self.project_path) / "blueprints")
             self.runtime.start()
             self._reset_blueprint_watch()
-            self._load_controller()
+            self._load_controller(config)
+            self.ctx.controller = self.controller
             self.started_at = self._clock()
             self._last = self.started_at
             self._register_signals()
@@ -152,14 +191,17 @@ class GameRuntime:
                              self.project_path, error)
         return self.info()
 
-    def _load_controller(self):
+    def _read_config(self):
         try:
             config = self._load_config(self.project_path)
         except Exception as error:
             config = None
             logger.warning("event=game.config_failed project=%s detail=%s",
                            self.project_path, error)
-        if not config or self.ctx is None:
+        return config
+
+    def _load_controller(self, config):
+        if not config or not config.get("player") or self.ctx is None:
             self.controller = None
             return
         try:
@@ -210,9 +252,15 @@ class GameRuntime:
     def _prompt_text(self):
         if self.state != "playing" or self.paused or self.target is None:
             return None
-        return f"按 E 与 {self.target['name']} 交互"
+        codes = self._bindings["interact"]
+        if not codes:
+            return None
+        label = codes[0].removeprefix("Key")
+        return f"按 {label} 与 {self.target['name']} 交互"
 
     def stop(self, *, scene_alive=True):
+        self.input.reset_devices()
+        self.input.reset()
         if self.runtime is not None:
             self.runtime.clear()
         if scene_alive:
@@ -221,6 +269,8 @@ class GameRuntime:
             # Native window shutdown already owns scene and trigger teardown.
             self.trigger_ids = []
         self.runtime = None
+        if self.ctx is not None:
+            self.ctx.controller = None
         self.controller = None
         self.target = None
         self._blueprint_snapshot = None
@@ -248,26 +298,27 @@ class GameRuntime:
             return
 
         self._poll_blueprints()
-        events = list(self._take_input() or ())
-        for event in events:
-            self.apply_event(event)
+        relative_at_start = self.input.mouse.mode == "relative"
+        now = self._clock()
+        self.input.dispatch_frame(now, self._take_input, self.apply_event, self.paused)
         if self.paused:
             # The engine rejects a move step longer than 50 ms. Do not accumulate
             # paused time into the first frame after resuming.
             self._last = None
-            self._look_dx = self._look_dy = 0.0
             return
 
-        now = self._clock()
         dt = 0.0 if self._last is None else now - self._last
         self._last = now
         dt = min(dt, 0.05)
         if self.controller is not None:
-            self.controller.update(dt, self.held_keys, self._look_dx, self._look_dy)
+            keys = frozenset() if self.input.text_active else self.held_keys
+            # Closing an absolute pointer overlay must not turn the camera.
+            looking = relative_at_start and self.input.mouse.mode == "relative"
+            look = self.input.mouse_delta if looking else (0.0, 0.0)
+            self.controller.update(dt, keys, *look)
             self._update_interaction()
         self._poll_animation_events()
         self._poll_trigger_events()
-        self._look_dx = self._look_dy = 0.0
         self.runtime.tick(dt)
 
     def _reset_blueprint_watch(self):
@@ -303,40 +354,30 @@ class GameRuntime:
 
     def apply_event(self, event):
         """One engine input event: keys drive blueprints and the controller, mouse looks."""
-        if not isinstance(event, dict) or self.runtime is None:
+        if self.paused or self.runtime is None or not isinstance(event, dict):
             return
-        kind = event.get("kind")
-        if kind in ("keyDown", "keyUp"):
-            code = str(event.get("code") or "")
-            if not code:
+        if not self.input.apply(event):
+            return
+        kind = event["kind"]
+        if kind == "keyDown":
+            code = str(event["code"])
+            typing = self.input.text_active
+            self.runtime.key_down(self.input.callback_payload())
+            if typing or self.input.text_active:
                 return
-            if kind == "keyDown":
-                self.held_keys.add(code)
-                self.runtime.key_down({"code": code})
-                if code == "Escape":
-                    self.set_ui_mode(True)
-                elif code == "KeyE":
-                    self._interact()
+            if code in self._bindings["menu"]:
+                self.set_ui_mode(True)
+            elif code in self._bindings["interact"]:
+                self._interact()
+        elif kind == "keyUp":
+            self.runtime.key_up(self.input.callback_payload())
+        elif kind == "mouse" and event["event"] in ("down", "up"):
+            payload = self.input.callback_payload()
+            payload.update({name: self.mouse[name] for name in ("button", "x", "y")})
+            if event["event"] == "down":
+                self.runtime.mouse_down(payload)
             else:
-                self.held_keys.discard(code)
-                self.runtime.key_up({"code": code})
-        elif kind == "mouse":
-            self.mouse = {
-                "x": float(event.get("x") or 0.0),
-                "y": float(event.get("y") or 0.0),
-                "dx": float(event.get("dx") or 0.0),
-                "dy": float(event.get("dy") or 0.0),
-                "button": str(event.get("button") or ""),
-            }
-            if event.get("event") == "move":
-                self._look_dx += self.mouse["dx"]
-                self._look_dy += self.mouse["dy"]
-            elif event.get("event") == "down":
-                self.runtime.mouse_down({"button": self.mouse["button"],
-                                         "x": self.mouse["x"], "y": self.mouse["y"]})
-            elif event.get("event") == "up":
-                self.runtime.mouse_up({"button": self.mouse["button"],
-                                       "x": self.mouse["x"], "y": self.mouse["y"]})
+                self.runtime.mouse_up(payload)
 
     # ---- interaction ---------------------------------------------------
     def _update_interaction(self):
@@ -347,7 +388,12 @@ class GameRuntime:
         radius = float(self.controller.config.get("interact_radius", 3.0))
         forward = self.controller.forward()
         best = None
-        for actor in self.ctx.scene.actors:
+        targets = self.controller.config.get("interactables")
+        actors = (self.ctx.scene.actors if targets is None else
+                  (self.ctx.actor(guid) for guid in targets))
+        for actor in actors:
+            if actor is None:
+                continue
             guid = actor.guid
             if not guid or guid == self.controller.player:
                 continue
@@ -442,8 +488,8 @@ class GameRuntime:
         """Hand input ownership to the Web page (menus, text fields) and pause the game."""
         self.ui_mode = bool(ui)
         self.paused = self.ui_mode
-        self.held_keys.clear()
-        self._look_dx = self._look_dy = 0.0
+        self.input.cancel_pending()
+        self.input.reset()
         try:
             self._set_input_mode(UI if self.ui_mode else self._gameplay_mode)
         except Exception:
@@ -526,7 +572,7 @@ class GameRuntime:
         if self.controller is not None and data.get("player"):
             self.controller.restore(data["player"])
         self._last = None
-        self.held_keys.clear()
+        self.input.reset()
         saved_state = data.get("state")
         if saved_state in ("won", "lost"):
             self.state = saved_state
@@ -559,8 +605,7 @@ class GameRuntime:
         self._broadcast_depth = 0
         self._clear_triggers()
         self.triggers = []
-        self.held_keys.clear()
-        self._look_dx = self._look_dy = 0.0
+        self.input.reset()
         self._set_input_mode(self._gameplay_mode)
         self.start(self.project_path)
         return self.info()

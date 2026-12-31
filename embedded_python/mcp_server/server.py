@@ -20,6 +20,8 @@ INSTRUCTIONS = (
     "its current state and revision. Pass lease_id on scene writes or lease_ids on document writes. "
     "Renew every 10 seconds. On conflict or expiry stop, re-read and reconcile. "
     "Always call edit_finish for each lease, including after cancellation. "
+    "For UI edits call ui_get_schema and ui_load. Prefer ui_create_widget, ui_update_widget and "
+    "ui_delete_widget for single changes. Use ui_render for a read-only HTML preview. "
     "For multiple actor fields prefer actor_commit with automatic group reservation and actor_history."
 )
 
@@ -35,9 +37,12 @@ def disconnect_clients():
 def build_server() -> FastMCP:
     """Create a server with every tool from :mod:`mcp_server.tools` registered."""
     server = FastMCP(SERVER_NAME, instructions=INSTRUCTIONS)
-    for tool in tools.TOOLS:
+    for tool in tools.registered_tools():
         server.add_tool(tool)
     return server
 
 
-TOOL_NAMES = tuple(tool.__name__ for tool in tools.TOOLS)
+def __getattr__(name):
+    if name == "TOOL_NAMES":
+        return tuple(tool.__name__ for tool in tools.registered_tools())
+    raise AttributeError(name)

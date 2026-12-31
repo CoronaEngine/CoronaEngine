@@ -1,6 +1,9 @@
 {
   "player": "g-wolf-player-0001",
   "camera": 0,
+  "model_front_yaw": 3.141592653589793,
+  "face_camera": true,
+  "input": {"mouse_mode": "relative"},
   "move_speed": 2.6,
   "run_multiplier": 1.7,
   "look_sensitivity": 0.0025,
@@ -8,15 +11,34 @@
     -1.0,
     0.9
   ],
-  "camera_distance": 4.5,
-  "camera_height": 1.3,
-  "camera_fov": 45.0,
+  "camera_distance": 4.8,
+  "camera_height": 0.93,
+  "camera_fov": 48.0,
   "interact_radius": 3.4,
   "triggers": [
     {
       "actor": "g-wolf-elder-0001",
       "radius": 3.2,
       "name": "Elder"
+    },
+    {
+      "actor": "g-shard-0",
+      "radius": 1.6,
+      "name": "西坡"
+    },
+    {
+      "actor": "g-shard-1",
+      "radius": 1.6,
+      "name": "北岭"
+    },
+    {
+      "actor": "g-shard-2",
+      "radius": 1.6,
+      "name": "东坡"
     }
-  ]
+  ],
+  "interactables": [
+    "g-wolf-elder-0001"
+  ],
+  "pitch": -0.34
 }

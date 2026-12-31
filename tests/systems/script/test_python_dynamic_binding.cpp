@@ -7,6 +7,7 @@
 #include "../../reflection_ping.h"
 #include <host/plugin_host/plugin_host.h>
 #include <host/script/plugin_runtime.h>
+#include <services/host_services/input_queue.h>
 #include <nanobind/nanobind.h>
 
 #include <cstdio>
@@ -117,6 +118,41 @@ int main() {
 
     check(PyImport_AppendInittab("CoronaEngine", &PyInit_CoronaEngine) == 0, "register module");
     Py_Initialize();
+
+    Corona::Host::InputEvent key_event;
+    key_event.kind = "keyDown";
+    key_event.code = "KeyZ";
+    key_event.scancode = "W";
+    key_event.scancode_id = 26;
+    key_event.timestamp_ns = 123;
+    key_event.modifier_mask = 1;
+    key_event.source = "sdl";
+    Corona::Host::enqueue_input_event(key_event);
+    Corona::Host::InputEvent commit;
+    commit.kind = "text";
+    commit.text = "你好";
+    Corona::Host::enqueue_input_event(commit);
+    check(PyRun_SimpleString(R"PY(
+import CoronaEngine as ce
+ce.input_text(True)
+ce.input_mouse(False, True, True, "pointer", b"", 0, 0, 0, 0)
+ce.input_warp(11.0, 22.0)
+key, commit = ce.input_take()
+stats = ce.input_stats()
+assert stats["events_received"] >= 2 and stats["events_processed"] >= 2
+assert stats["queue_size"] == 0 and stats["capacity"] >= stats["queue_peak"] >= 2
+assert stats["latency_ms"] >= 0
+assert (key["code"], key["scancode"], key["scancode_id"]) == ("KeyZ", "W", 26)
+assert key["timestamp_ns"] == 123 and key["modifier_mask"] == 1 and key["source"] == "sdl"
+assert commit["kind"] == "text" and commit["text"] == "你好"
+)PY") == 0, "native input payload");
+    auto mouse = Corona::Host::game_mouse();
+    check(mouse->confined && mouse->cursor == "pointer" && !mouse->relative, "mouse settings");
+    auto warp = Corona::Host::take_mouse_warp();
+    check(warp && warp->first == 11 && warp->second == 22 && !Corona::Host::take_mouse_warp(), "one-shot warp");
+    check(Corona::Host::game_text_input(), "enable text input");
+    check(PyRun_SimpleString("ce.input_text(False)") == 0, "disable text input");
+    check(!Corona::Host::game_text_input(), "text input stopped");
 
     check(PyRun_SimpleString(R"py(
 import CoronaEngine as ce

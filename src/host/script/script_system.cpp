@@ -32,14 +32,12 @@ void ScriptSystem::stop() {
     if (!python_api_) {
         return;
     }
-    stop_requested_.store(true, std::memory_order_release);
+    stop_requested_.store(true);
     python_api_->request_stop();
 
     constexpr auto kShutdownTimeout = std::chrono::seconds(3);
-    std::unique_lock update_lock(update_mutex_);
-    if (!update_cv_.wait_for(update_lock, kShutdownTimeout,
-                             [this] { return !update_active_; })) {
-        update_lock.unlock();
+    if (!update_progress_.wait_until(std::chrono::steady_clock::now() + kShutdownTimeout,
+                                     [this] { return !update_active_.load(); })) {
         CFW_LOG_ERROR(
             "ScriptSystem: Python worker did not stop within {} seconds; terminating process",
             kShutdownTimeout.count());
@@ -60,16 +58,10 @@ void ScriptSystem::stop() {
 }
 
 void ScriptSystem::update() {
-    {
-        std::lock_guard lock(update_mutex_);
-        update_active_ = true;
-    }
+    update_active_.store(true);
     const auto finish_update = [this] {
-        {
-            std::lock_guard lock(update_mutex_);
-            update_active_ = false;
-        }
-        update_cv_.notify_all();
+        update_active_.store(false);
+        update_progress_.notify();
     };
     struct UpdateGuard {
         decltype(finish_update)& finish;
@@ -79,7 +71,7 @@ void ScriptSystem::update() {
         }
     } guard{finish_update};
 
-    if (stop_requested_.load(std::memory_order_acquire)) {
+    if (stop_requested_.load()) {
         return;
     }
     python_api_->enter_runtime();

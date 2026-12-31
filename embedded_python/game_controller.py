@@ -50,12 +50,32 @@ DEFAULT_CONFIG = {
     "pitch": 0.0,
 }
 
-FORWARD_KEYS = {"KeyW"}
-BACK_KEYS = {"KeyS"}
-LEFT_KEYS = {"KeyA"}
-RIGHT_KEYS = {"KeyD"}
-RUN_KEYS = {"ShiftLeft", "ShiftRight"}
-JUMP_KEY = "Space"
+# These defaults belong only to the optional sample controller.
+DEFAULT_BINDINGS = {
+    "forward": ("KeyW",), "back": ("KeyS",), "left": ("KeyA",), "right": ("KeyD",),
+    "run": ("ShiftLeft", "ShiftRight"), "jump": ("Space",),
+    "menu": ("Escape",), "interact": ("KeyE",),
+}
+
+
+def input_options(data):
+    options = data.get("input", {})
+    if not isinstance(options, dict) or not isinstance(options.get("defaults", True), bool):
+        raise ValueError("game.json input.defaults must be a boolean")
+    enabled = options.get("defaults", True)
+    mode = options.get("mouse_mode", "relative" if enabled else "absolute")
+    if mode not in ("absolute", "relative"):
+        raise ValueError("game.json input.mouse_mode must be absolute or relative")
+    overrides = options.get("bindings", {})
+    if not isinstance(overrides, dict):
+        raise ValueError("game.json input.bindings must be an object")
+    bindings = {}
+    for action, default in DEFAULT_BINDINGS.items():
+        codes = overrides.get(action, default)
+        if not isinstance(codes, (list, tuple)) or not all(isinstance(c, str) and c for c in codes):
+            raise ValueError(f"input.bindings.{action} must be a list of key codes")
+        bindings[action] = tuple(codes) if enabled else ()
+    return {"defaults": enabled, "mouse_mode": mode, "bindings": bindings}
 
 
 def _number(value, fallback, *, minimum=None, maximum=None):
@@ -83,12 +103,18 @@ def load_game_config(project_path):
         raise ValueError(f"game.json is not valid JSON: {error}") from error
     if not isinstance(data, dict):
         raise ValueError("game.json must be an object")
+    options = input_options(data)
+    if not options["defaults"] or ("input" in data and "player" not in data):
+        return {"input": options}
     player = data.get("player")
     if not isinstance(player, str) or not player.strip():
         raise ValueError("game.json needs a non-empty 'player' guid")
 
     config = dict(DEFAULT_CONFIG)
+    config["input"] = options
     config["player"] = player.strip()
+    config["face_camera"] = data.get("face_camera") is True
+    config["model_front_yaw"] = _number(data.get("model_front_yaw"), 0.0)
     config["camera"] = int(_number(data.get("camera"), config["camera"], minimum=0))
     config["move_speed"] = _number(data.get("move_speed"), config["move_speed"], minimum=0.1)
     config["run_multiplier"] = _number(data.get("run_multiplier"), config["run_multiplier"],
@@ -109,6 +135,13 @@ def load_game_config(project_path):
             config[key] = _number(data.get(key), config[key])
     config["yaw"] = _number(data.get("yaw"), config["yaw"])
     config["pitch"] = _number(data.get("pitch"), config["pitch"])
+
+    if "interactables" in data:
+        targets = data["interactables"]
+        if not isinstance(targets, list) or not all(
+                isinstance(guid, str) and guid.strip() for guid in targets):
+            raise ValueError("game.json 'interactables' must be an array of actor guids")
+        config["interactables"] = [guid.strip() for guid in targets]
 
     triggers = data.get("triggers")
     config["triggers"] = []
@@ -143,9 +176,15 @@ class PlayerController:
     def __init__(self, ctx, config):
         self._ctx = ctx
         self.config = config
+        bindings = config.get("input", {}).get("bindings", DEFAULT_BINDINGS)
+        self._keys = {action: frozenset(codes) for action, codes in bindings.items()}
         self.player = config["player"]
         self.yaw = float(config["yaw"])
         self.pitch = float(config["pitch"])
+        self._front_offset = config.get("model_front_yaw", 0.0)
+        self._face_camera = config.get("face_camera", False)
+        self._target_yaw = self.yaw if self._face_camera else None
+        self.facing_yaw = self.yaw
         actor = ctx.actor(self.player)
         if actor is None:
             raise ValueError(f"Unknown player: {self.player}")
@@ -153,7 +192,7 @@ class PlayerController:
         self._position = (position.x, position.y, position.z)
         self._grounded = True
         self._jump_was_down = False
-        self._skip_state_position = False
+        self._restore_phase = None
         self._camera = self._resolve_camera()
         self.camera_id = self._camera.id if self._camera is not None else None
 
@@ -166,52 +205,70 @@ class PlayerController:
             return cameras[0]
         return None
 
+    def face(self, yaw):
+        """Request a world-space heading in radians on the next available move."""
+        if not math.isfinite(yaw):
+            raise ValueError("heading must be finite")
+        self._target_yaw = yaw
+
     def update(self, dt, keys, look_dx=0.0, look_dy=0.0):
         dt = max(0.0, float(dt))
         sensitivity = float(self.config["look_sensitivity"])
         self.yaw += float(look_dx) * sensitivity
         self.pitch = _clamp_pitch(self.pitch - float(look_dy) * sensitivity,
                                   self.config["pitch_limit"])
+        if self._face_camera:
+            # Submit the new camera heading with this move, even when standing still.
+            self._target_yaw = self.yaw
 
         actor = self._ctx.actor(self.player)
         if actor is None:
             return
         state = actor.move_state
-        if state.valid:
-            if not self._skip_state_position:
-                position = state.position
-                self._position = (position.x, position.y, position.z)
+        if self._restore_phase == "submitted" and not state.in_flight:
+            self._restore_phase = None
+        if state.valid and self._restore_phase is None:
+            position = state.position
+            self._position = (position.x, position.y, position.z)
             self._grounded = state.grounded
-            self._skip_state_position = False
+            if self._target_yaw is not None:
+                self.facing_yaw = math.remainder(state.rotation.y + self._front_offset, math.tau)
 
         if dt > 0.0 and not state.in_flight:
             direction = self._move_direction(keys)
             speed = float(self.config["move_speed"])
-            if keys & RUN_KEYS:
+            if keys & self._keys["run"]:
                 speed *= float(self.config["run_multiplier"])
             vx = direction[0] * speed if direction is not None else 0.0
             vz = direction[2] * speed if direction is not None else 0.0
-            jump_down = JUMP_KEY in keys
+            jump_down = bool(keys & self._keys["jump"])
             jump = jump_down and not self._jump_was_down and self._grounded
             motion = self._ctx.sdk.move_input()
             motion.velocity = self._ctx.sdk.vec3(vx, 0.0, vz)
             motion.dt = dt
             motion.jump = jump
+            if self._target_yaw is not None:
+                motion.turn = True
+                motion.facing = math.remainder(self._target_yaw - self._front_offset, math.tau)
             actor.move(motion)
+            # A pre-load move may stay in flight for many frames. Only a new
+            # submission at the restored pose can replace the old result.
+            if self._restore_phase == "pending":
+                self._restore_phase = "submitted"
             self._jump_was_down = jump_down
 
         self._place_camera()
 
     def _move_direction(self, keys):
         forward = 0.0
-        if keys & FORWARD_KEYS:
+        if keys & self._keys["forward"]:
             forward += 1.0
-        if keys & BACK_KEYS:
+        if keys & self._keys["back"]:
             forward -= 1.0
         strafe = 0.0
-        if keys & RIGHT_KEYS:
+        if keys & self._keys["right"]:
             strafe += 1.0
-        if keys & LEFT_KEYS:
+        if keys & self._keys["left"]:
             strafe -= 1.0
         if forward == 0.0 and strafe == 0.0:
             return None
@@ -250,8 +307,11 @@ class PlayerController:
 
     def state(self):
         x, y, z = self._position
-        return {"x": x, "y": y, "z": z, "yaw": self.yaw, "pitch": self.pitch,
-                "grounded": self._grounded}
+        result = {"x": x, "y": y, "z": z, "yaw": self.yaw, "pitch": self.pitch,
+                  "grounded": self._grounded}
+        if self._target_yaw is not None:
+            result["facing_yaw"] = self.facing_yaw
+        return result
 
     def restore(self, state):
         """Put the player and camera back where a save left them."""
@@ -267,8 +327,12 @@ class PlayerController:
             return
         self._position = (x, y, z)
         self._grounded = False
-        self._skip_state_position = True
+        self._restore_phase = "pending"
         self.yaw = yaw
+        if self._face_camera:
+            self._target_yaw = yaw
+        elif self._target_yaw is not None or "facing_yaw" in state:
+            self.face(_number(state.get("facing_yaw"), yaw))
         self.pitch = _clamp_pitch(pitch, self.config["pitch_limit"])
         actor = self._ctx.actor(self.player)
         if actor is not None:
@@ -276,6 +340,8 @@ class PlayerController:
         self._place_camera()
 
     def forward(self):
+        if self._target_yaw is not None:
+            return (math.sin(self.facing_yaw), 0.0, math.cos(self.facing_yaw))
         cos_pitch = math.cos(self.pitch)
         return (math.sin(self.yaw) * cos_pitch,
                 math.sin(self.pitch),

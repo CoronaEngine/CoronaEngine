@@ -1,3 +1,4 @@
+#include <concurrency/dispatch.h>
 #include "display_system.h"
 #include "../common/shader_layouts.h"
 #include "dsl/api/shader.h"
@@ -393,7 +394,7 @@ void DisplaySystem::device_lost(const std::string& message) {
     CFW_LOG_CRITICAL("Display device lost: {}", message);
     if (context()) {
         if (auto* stream = context()->event_stream_registry())
-            stream->get_stream<Events::EngineShutdownEvent>()->publish(Events::EngineShutdownEvent{});
+            Corona::Dispatch::publish(*stream->get_stream<Events::EngineShutdownEvent>(), Events::EngineShutdownEvent{});
     }
 }
 

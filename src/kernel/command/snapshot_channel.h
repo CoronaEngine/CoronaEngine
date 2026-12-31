@@ -17,7 +17,7 @@
 #include <mutex>
 #include <utility>
 
-namespace Corona::Kernel {
+namespace Corona::Kernel::State {
 
 /**
  * @brief 单发布者 / 多读者的快照通道
@@ -80,4 +80,4 @@ class SnapshotChannel {
     std::uint64_t revision_{0};
 };
 
-}  // namespace Corona::Kernel
+}  // namespace Corona::Kernel::State

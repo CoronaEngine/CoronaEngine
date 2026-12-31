@@ -37,6 +37,17 @@ PythonRuntimeResponse callback_handler(const PythonRuntimeRequest& value) {
 
 int main() {
     {
+        PythonRuntimeCoordinator coordinator(1);
+        auto expired = coordinator.submit_and_wait(request("expired"), 0ms);
+        if (!require(expired.status == PythonRuntimeResponseStatus::Timeout, "timeout expected")) return 1;
+        if (!require(coordinator.bind_consumer_thread(), "consumer should bind")) return 1;
+        auto next = coordinator.submit(request("live"));
+        auto drained = coordinator.drain_pending(1);
+        if (!require(next.accepted && drained.size() == 1 && drained[0].request_id == next.request_id,
+                     "a timed out request must not consume the next drain slot")) return 1;
+        coordinator.complete(next.request_id, PythonRuntimeResponse::success());
+    }
+    {
         PythonRuntimeCoordinator coordinator(2);
         auto value = request();
         nlohmann::json arguments = {{{"id", std::uint64_t{18446744073709551615ULL}}, {"nodes", {1, 2, 3}}}};

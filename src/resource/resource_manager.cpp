@@ -66,34 +66,18 @@ TResourceID ResourceManager::import_sync(const std::filesystem::path& path, Mode
     return load_internal(path, options);
 }
 
-std::future<TResourceID> ResourceManager::import_async(const std::filesystem::path& path, ModelImportOptions options) {
-    auto promise = std::make_shared<std::promise<TResourceID>>();
-    auto future = promise->get_future();
-
-    // 阶段标记：任务在"排队等共享 worker"与"真正解析"两段之间，日志上无法区分，
-    // 故把阶段暴露给线程阶段看门狗。
+Dispatch::Reply<TResourceID> ResourceManager::import_async(const std::filesystem::path& path, ModelImportOptions options) {
     Corona::Diagnostics::PhaseScope import_phase{"Resource", "import_async:queued"};
-
-    const bool queued = async_tasks_.submit(
-        Corona::Concurrency::TaskClass::Background,
-        [this, path, options, promise]() {
-            if (shutting_down_.load(std::memory_order_acquire)) {
-                promise->set_value(IResource::INVALID_UID);
-                return;
-            }
+    return Dispatch::async(async_tasks_, Concurrency::TaskClass::Background,
+        [this, path, options]() -> TResourceID {
+            if (shutting_down_.load(std::memory_order_acquire)) return IResource::INVALID_UID;
             Corona::Diagnostics::PhaseScope task_phase{"Resource", "import_async:load_internal"};
             try {
-                promise->set_value(load_internal(path, options));
+                return load_internal(path, options);
             } catch (...) {
-                promise->set_value(IResource::INVALID_UID);
+                return IResource::INVALID_UID;
             }
-        });
-    if (!queued) {
-        // 池已停止：直接回填失败值，避免调用方拿到 broken_promise。
-        promise->set_value(IResource::INVALID_UID);
-    }
-
-    return future;
+        }, IResource::INVALID_UID);
 }
 
 bool ResourceManager::export_sync(TResourceID rid, const std::filesystem::path& path) {
@@ -108,45 +92,22 @@ bool ResourceManager::export_sync(TResourceID rid, const std::filesystem::path& 
     return false;
 }
 
-std::future<bool> ResourceManager::export_async(TResourceID rid, const std::filesystem::path& path) {
-    auto promise = std::make_shared<std::promise<bool>>();
-    auto future = promise->get_future();
-
-    const bool queued = async_tasks_.submit(
-        Corona::Concurrency::TaskClass::Background,
-        [this, rid, path, promise]() {
-            if (shutting_down_.load(std::memory_order_acquire)) {
-                promise->set_value(false);
-                return;
-            }
-            promise->set_value(export_sync(rid, path));
-        });
-    if (!queued) {
-        promise->set_value(false);
-    }
-    return future;
+Dispatch::Reply<bool> ResourceManager::export_async(TResourceID rid, const std::filesystem::path& path) {
+    return Dispatch::async(async_tasks_, Concurrency::TaskClass::Background,
+        [this, rid, path] {
+            return !shutting_down_.load(std::memory_order_acquire) && export_sync(rid, path);
+        }, false);
 }
 
 bool ResourceManager::remove_cache(TResourceID rid) {
     return resource_cache_.remove_entry(rid);
 }
 
-std::future<bool> ResourceManager::remove_cache_async(TResourceID rid) {
-    auto promise = std::make_shared<std::promise<bool>>();
-    auto future = promise->get_future();
-    const bool queued = async_tasks_.submit(
-        Corona::Concurrency::TaskClass::Background,
-        [this, rid, promise]() {
-            if (shutting_down_.load(std::memory_order_acquire)) {
-                promise->set_value(false);
-                return;
-            }
-            promise->set_value(try_evict(rid).success);
-        });
-    if (!queued) {
-        promise->set_value(false);
-    }
-    return future;
+Dispatch::Reply<bool> ResourceManager::remove_cache_async(TResourceID rid) {
+    return Dispatch::async(async_tasks_, Concurrency::TaskClass::Background,
+        [this, rid] {
+            return !shutting_down_.load(std::memory_order_acquire) && try_evict(rid).success;
+        }, false);
 }
 
 bool ResourceManager::add_resource(TResourceID const rid, std::shared_ptr<IResource> resource,

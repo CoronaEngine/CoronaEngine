@@ -102,12 +102,12 @@ int main() {
     CHECK(static_cast<bool>(explicit_result));
     // tick() may return at the DAG boundary before Optics consumes the
     // appearance. Wait for the handoff, then join the consumer before reading ECS.
-    auto& commands = Corona::OpticsCommandChannel::instance().commands();
+    auto& commands = Corona::OpticsCommandChannel::instance();
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
     do {
         engine.tick(0.0);
-    } while (!commands.empty() && std::chrono::steady_clock::now() < deadline);
-    CHECK(commands.empty());
+    } while (!commands.idle() && std::chrono::steady_clock::now() < deadline);
+    CHECK(commands.idle());
     // Stop the consumer before inspecting native state/commands; never race
     // the systems thread by stealing its live queue.
     Corona::Kernel::KernelContext::instance().system_manager()->stop_all();
@@ -124,9 +124,9 @@ int main() {
     CHECK(source_preserved);
 
     // Inspect the renderer-bound command, not just the SDK's stored edit list.
-    (void)commands.drain();
+    commands.clear_pending();
     CHECK(actor.set_material_overrides(std::span<const MaterialOverride>(&glass, 1)) == Status::Ok);
-    auto pending = commands.drain();
+    auto pending = commands.begin_apply();
     CHECK(pending.size() == 1);
     bool forwarded = false;
     for (const auto& command : pending) {

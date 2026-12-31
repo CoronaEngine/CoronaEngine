@@ -80,7 +80,6 @@ int main(int argc, char** argv) {
     for (int frame = 0; frame < 5; ++frame) {
         engine.tick(1.0 / 60.0);
     }
-    if (engine.flush() != Status::Ok) return 1;
 
     const auto live = actor.transform();
     const auto state = actor.asset_state();

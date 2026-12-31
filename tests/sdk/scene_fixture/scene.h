@@ -354,7 +354,6 @@ abi_status engine_initialize(const engine_desc* desc);
 abi_status engine_shutdown(void);
 uint8_t engine_initialized(void);
 abi_status engine_tick(double delta_seconds);
-abi_status engine_flush(void);
 void engine_request_exit(void);
 uint8_t engine_should_exit(void);
 

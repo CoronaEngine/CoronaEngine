@@ -19,7 +19,7 @@ namespace Corona::Sdk {
 namespace {
 
 /// Short, never held across a call that waits for the DAG boundary.
-using SceneGuard = std::lock_guard<std::recursive_mutex>;
+using detail::SceneGuard;
 
 std::string lowercase(std::string_view text) {
     std::string value{text};
@@ -38,14 +38,6 @@ bool valid_render_mode(std::string_view mode) {
 bool valid_denoiser(std::string_view denoiser) {
     const auto value = lowercase(denoiser);
     return value == "scene" || value == "reblur" || value == "relax";
-}
-
-detail::CameraRecord* live_camera(detail::SceneState& state, CameraId id);
-
-std::uintptr_t camera_handle_of(detail::SceneState& scene, CameraId id) {
-    SceneGuard lock(scene.mutex);
-    const auto* record = live_camera(scene, id);
-    return record != nullptr ? record->handle : 0;
 }
 
 detail::CameraRecord* live_camera(detail::SceneState& state, CameraId id) {
@@ -94,7 +86,7 @@ Corona::CameraStateUpdateCommand projection_command(std::uintptr_t handle,
 Result<Camera> Scene::create_camera(const CameraDesc& desc) {
     if (!impl_) return Status::ShuttingDown;
     {
-        SceneGuard lock(impl_->mutex);
+        SceneGuard lock(impl_);
         if (!impl_->alive || impl_->scene_handle == 0) return Status::ShuttingDown;
     }
 
@@ -131,15 +123,18 @@ Result<Camera> Scene::create_camera(const CameraDesc& desc) {
 
     std::uint64_t camera_bits = 0;
     {
-        SceneGuard lock(impl_->mutex);
+        SceneGuard lock(impl_);
         // The scene may have been destroyed while the structural command was waiting.
         if (!impl_->alive || impl_->scene_handle == 0) {
             hub.enqueue_camera_release({.camera_handle = record->handle});
             return Status::ShuttingDown;
         }
 
-        Corona::push_scene_command(impl_->scene_handle, Corona::SceneCommandKind::AddCamera,
-                                   record->handle);
+        if (!Corona::push_scene_command(impl_->scene_handle, Corona::SceneCommandKind::AddCamera,
+                                        record->handle)) {
+            hub.enqueue_camera_release({.camera_handle = record->handle});
+            return Status::NotReady;
+        }
 
         const std::uint64_t index = impl_->cameras.size() + 1;
         const std::uint32_t generation = record->generation;
@@ -157,14 +152,16 @@ Result<Camera> Scene::create_camera(const CameraDesc& desc) {
 
 Status Scene::destroy_camera(Camera camera) {
     if (!impl_) return Status::ShuttingDown;
-    SceneGuard lock(impl_->mutex);
+    SceneGuard lock(impl_);
     if (!impl_->alive) return Status::ShuttingDown;
     if (!camera.scene_) return Status::NotFound;
     auto* record = live_camera(*impl_, camera.id_);
     if (record == nullptr) return Status::StaleHandle;
 
-    Corona::push_scene_command(impl_->scene_handle, Corona::SceneCommandKind::DestroyCamera,
-                               record->handle);
+    if (!Corona::push_scene_command(impl_->scene_handle, Corona::SceneCommandKind::DestroyCamera,
+                                    record->handle)) {
+        return Status::NotReady;
+    }
     Corona::SharedDataHub::instance().enqueue_camera_release({.camera_handle = record->handle});
     const auto removed = record->handle;
     record->alive = false;
@@ -186,14 +183,14 @@ Status Scene::destroy_camera(Camera camera) {
 
 Camera Scene::camera(CameraId id) const {
     if (!impl_) return Camera{};
-    SceneGuard lock(impl_->mutex);
+    SceneGuard lock(impl_);
     if (!impl_->alive || live_camera(*impl_, id) == nullptr) return Camera{};
     return Camera(impl_, id);
 }
 
 std::size_t Scene::camera_count() const {
     if (!impl_) return 0;
-    SceneGuard lock(impl_->mutex);
+    SceneGuard lock(impl_);
     if (!impl_->alive) return 0;
     std::size_t count = 0;
     for (const auto& record : impl_->cameras) {
@@ -205,7 +202,7 @@ std::size_t Scene::camera_count() const {
 std::vector<Camera> Scene::cameras() const {
     std::vector<Camera> result;
     if (!impl_) return result;
-    SceneGuard lock(impl_->mutex);
+    SceneGuard lock(impl_);
     if (!impl_->alive) return result;
     result.reserve(impl_->cameras.size());
     for (std::size_t i = 0; i < impl_->cameras.size(); ++i) {
@@ -228,7 +225,7 @@ Camera::Camera(std::shared_ptr<Scene::Impl> scene, CameraId id)
 
 Camera::operator bool() const {
     if (!scene_) return false;
-    SceneGuard lock(scene_->mutex);
+    SceneGuard lock(scene_);
     return live_camera(*scene_, id_) != nullptr;
 }
 
@@ -236,7 +233,7 @@ CameraId Camera::id() const { return id_; }
 
 Pose Camera::pose() const {
     if (!scene_) return Pose{};
-    SceneGuard lock(scene_->mutex);
+    SceneGuard lock(scene_);
     const auto* record = live_camera(*scene_, id_);
     if (record == nullptr || record->handle == 0) return Pose{};
 
@@ -252,7 +249,7 @@ Pose Camera::pose() const {
 
 Status Camera::set_pose(const Pose& pose) {
     if (!scene_) return Status::ShuttingDown;
-    SceneGuard lock(scene_->mutex);
+    SceneGuard lock(scene_);
     auto* record = live_camera(*scene_, id_);
     if (record == nullptr || record->handle == 0) return Status::StaleHandle;
 
@@ -269,7 +266,7 @@ Status Camera::set_pose(const Pose& pose) {
 
 View Camera::view() const {
     if (!scene_) return View{};
-    SceneGuard lock(scene_->mutex);
+    SceneGuard lock(scene_);
     const auto* record = live_camera(*scene_, id_);
     if (record == nullptr || record->handle == 0) return View{};
 
@@ -283,7 +280,7 @@ View Camera::view() const {
 
 Status Camera::set_view(const View& view) {
     if (!scene_) return Status::ShuttingDown;
-    SceneGuard lock(scene_->mutex);
+    SceneGuard lock(scene_);
     auto* record = live_camera(*scene_, id_);
     if (record == nullptr || record->handle == 0) return Status::StaleHandle;
 
@@ -295,14 +292,14 @@ Status Camera::set_view(const View& view) {
 
 Projection Camera::projection() const {
     if (!scene_) return Projection{};
-    SceneGuard lock(scene_->mutex);
+    SceneGuard lock(scene_);
     const auto* record = live_camera(*scene_, id_);
     return record == nullptr ? Projection{} : record->projection;
 }
 
 Status Camera::set_projection(const Projection& projection) {
     if (!scene_) return Status::ShuttingDown;
-    SceneGuard lock(scene_->mutex);
+    SceneGuard lock(scene_);
     auto* record = live_camera(*scene_, id_);
     if (record == nullptr || record->handle == 0) return Status::StaleHandle;
     if (!std::isfinite(projection.near_plane) || !std::isfinite(projection.far_plane) ||
@@ -328,8 +325,6 @@ Status Camera::set_vision(const VisionSettings& settings, const std::string& res
     if (!valid_render_mode(settings.render_mode) || !valid_denoiser(settings.denoiser)) {
         return Status::InvalidArgument;
     }
-    const auto handle = camera_handle_of(*scene_, id_);
-    if (handle == 0) return Status::StaleHandle;
 
     nlohmann::json restir, reblur;
     if (!restir_settings.empty()) {
@@ -342,6 +337,11 @@ Status Camera::set_vision(const VisionSettings& settings, const std::string& res
         reblur = nlohmann::json::parse(reblur_settings, nullptr, false);
         if (!reblur.is_object()) return Status::InvalidArgument;
     }
+    // Serialize the whole settings edit with scene snapshots, after validation.
+    SceneGuard lock(scene_);
+    const auto* record = live_camera(*scene_, id_);
+    if (!record || !record->handle) return Status::StaleHandle;
+    const auto handle = record->handle;
     using Corona::API::VisionSettingsFamily;
     if (restir.is_object()) Corona::API::set_vision_settings(VisionSettingsFamily::Restir, restir, handle);
     if (reblur.is_object()) Corona::API::set_vision_settings(VisionSettingsFamily::Reblur, reblur, handle);
@@ -362,14 +362,17 @@ Status Camera::set_vision(const VisionSettings& settings, const std::string& res
         }
         SharedDataHub::instance().enqueue_camera_state_update(std::move(command));
     }
+    changed(*scene_, "CameraChanged", {}, "vision");
     return Status::Ok;
 }
 
 VisionSettings Camera::vision() const {
     VisionSettings settings;
     if (!scene_) return settings;
-    const auto handle = camera_handle_of(*scene_, id_);
-    if (handle == 0) return settings;
+    SceneGuard lock(scene_);
+    const auto* record = live_camera(*scene_, id_);
+    if (!record || !record->handle) return settings;
+    const auto handle = record->handle;
     settings.render_mode = Corona::API::get_vision_render_mode(handle);
     settings.denoiser = Corona::API::get_vision_denoiser(handle);
     settings.denoise = Corona::API::get_vision_denoise(handle);
@@ -377,8 +380,11 @@ VisionSettings Camera::vision() const {
 }
 
 std::string Camera::vision_parameters() const {
-    const auto handle = scene_ ? camera_handle_of(*scene_, id_) : 0;
-    if (!handle) return "{}";
+    if (!scene_) return "{}";
+    SceneGuard lock(scene_);
+    const auto* record = live_camera(*scene_, id_);
+    if (!record || !record->handle) return "{}";
+    const auto handle = record->handle;
     using namespace Corona::API;
     auto& hub = SharedDataHub::instance();
     const auto view = hub.camera_view(handle);

@@ -3,7 +3,9 @@
 from dataclasses import dataclass, replace
 from functools import wraps
 from hashlib import sha256
-from inspect import signature
+from inspect import Parameter, Signature, signature
+
+from interface_registry import InterfaceRegistry, SCALARS
 
 import editor_leases
 import editor_operations as operations
@@ -66,7 +68,21 @@ def _resource_write(fn, params, args, kwargs):
             return result
 
 
-def _tool(fn):
+_extensions = {}
+
+
+def _tool(fn=None, *, member=None):
+    """Register Python services and adapters next to their implementations."""
+    def register(func):
+        if func.__name__ in _extensions:
+            raise ValueError(f"Duplicate MCP tool {func.__name__}")
+        wrapped = _wrap(func)
+        _extensions[func.__name__] = (member, wrapped)
+        return wrapped
+    return register(fn) if fn is not None else register
+
+
+def _wrap(fn):
     """Keep FastMCP's signature and the bridge error vocabulary intact."""
     @wraps(fn)
     def invoke(*args, **kwargs):
@@ -195,26 +211,26 @@ _CAMERA_FIELDS = {
 }
 
 
-@_tool
+@_tool(member="engine.state")
 def engine_info() -> dict:
     """Return the engine version, whether it is initialized, and whether exit was requested."""
     state = native.require().engine.state()
     return {"version": state.version, "initialized": state.initialized, "should_exit": state.should_exit}
 
 
-@_tool
+@_tool(member="engine.scenes")
 def scene_list() -> dict:
     """List the live scenes as ``{"scenes": [...]}`` with id, name, enabled and simulation."""
     return {"scenes": [_scene_row(world) for world in native.require().engine.scenes()]}
 
 
-@_tool
+@_tool(member="engine.create_scene")
 def scene_create(name: str = "", lease_id: str | None = None) -> int:
     """Create a scene and return its id. `name` is free-form and may be empty."""
     return native.require().engine.create_scene(name).id
 
 
-@_tool
+@_tool(member="scene.get")
 def scene_info(scene: int) -> dict:
     """Return one scene: name, flags, asset counts, bounds, actor/camera counts, active camera."""
     world = _scene(scene)
@@ -225,19 +241,19 @@ def scene_info(scene: int) -> dict:
             "assets": {"ready": assets.ready, "loading": assets.loading, "failed": assets.failed}}
 
 
-@_tool
+@_tool(member="Scene.destroy")
 def scene_destroy(scene: int, lease_id: str | None = None) -> None:
     """Destroy a scene and every actor, camera and model reference it owns."""
     _scene(scene).destroy()
 
 
-@_tool
+@_tool(member="Scene.actors")
 def actor_list(scene: int) -> dict:
     """List the actors of a scene as ``{"actors": [...]}`` (id, guid, name, visible, asset)."""
     return {"actors": [_actor_row(obj) for obj in _scene(scene).actors]}
 
 
-@_tool
+@_tool(member="Scene.create_actor")
 def actor_create(scene: int, name: str = "", guid: str = "", transform: dict | None = None,
                  model: str | None = None, visible: bool = True, lease_id: str | None = None) -> int:
     """Create an actor in a scene and return its id.
@@ -258,7 +274,7 @@ def actor_create(scene: int, name: str = "", guid: str = "", transform: dict | N
     return _scene(scene).create_actor(desc=desc).id
 
 
-@_tool
+@_tool(member="Scene.actor_by_id")
 def actor_info(scene: int, actor: int) -> dict:
     """Return one actor: name, guid, visibility, asset state, transform, bounds, materials."""
     obj = _actor(scene, actor)
@@ -354,7 +370,7 @@ def _replay_actor(context, scene, edit, source, dest, redo):
     return {"queued": True, "transactionId": edit.transaction}
 
 
-@_tool
+@_tool(member="Actor.transform")
 def actor_set_transform(scene: int, actor: int, position: list[float] | None = None,
                         rotation: dict | None = None,
                         scale: list[float] | None = None, lease_id: str | None = None) -> dict:
@@ -369,7 +385,7 @@ def actor_set_transform(scene: int, actor: int, position: list[float] | None = N
     return _remember_actor(scene, obj, before, after, "actor_set_transform")
 
 
-@_tool
+@_tool(member="Actor.visible")
 def actor_set_visible(scene: int, actor: int, visible: bool, lease_id: str | None = None) -> dict:
     """Show or hide an actor. Keep any private historyKey for actor_undo."""
     obj = _actor(scene, actor)
@@ -378,7 +394,7 @@ def actor_set_visible(scene: int, actor: int, visible: bool, lease_id: str | Non
     return _remember_actor(scene, obj, {"visible": before}, {"visible": visible}, "actor_set_visible")
 
 
-@_tool
+@_tool(member="Actor.destroy")
 def actor_destroy(scene: int, actor: int, lease_id: str | None = None) -> None:
     """Destroy one actor and drop its bridge id."""
     obj = _actor(scene, actor)
@@ -389,14 +405,14 @@ def actor_destroy(scene: int, actor: int, lease_id: str | None = None) -> None:
                           status="queued")
 
 
-@_tool
+@_tool(member="Scene.cameras")
 def camera_list(scene: int) -> dict:
     """List the cameras of a scene as ``{"cameras": [...]}`` with pose, view and projection."""
     return {"cameras": [dict(_camera_row(obj), id=obj.id, active=obj.active)
                         for obj in _scene(scene).cameras]}
 
 
-@_tool
+@_tool(member="Scene.create_camera")
 def camera_create(scene: int, desc: dict | None = None, lease_id: str | None = None) -> int:
     """Create a camera and return its id. `desc` may carry pose, view and projection objects."""
     value = native.require().camera_desc()
@@ -406,13 +422,13 @@ def camera_create(scene: int, desc: dict | None = None, lease_id: str | None = N
     return _scene(scene).create_camera(value).id
 
 
-@_tool
+@_tool(member="Scene.cameras")
 def camera_info(scene: int, camera: int) -> dict:
     """Return one camera's pose, view and projection."""
     return _camera_row(_camera(scene, camera))
 
 
-@_tool
+@_tool(member="Camera.pose")
 def camera_set_pose(scene: int, camera: int, position: list[float] | None = None,
                     forward: list[float] | None = None,
                     world_up: list[float] | None = None,
@@ -423,7 +439,7 @@ def camera_set_pose(scene: int, camera: int, position: list[float] | None = None
     obj.pose = _patch(obj.pose, fields, _CAMERA_FIELDS["pose"])
 
 
-@_tool
+@_tool(member="Camera.view")
 def camera_set_view(scene: int, camera: int, open: bool | None = None,
                     width: int | None = None, height: int | None = None, lease_id: str | None = None) -> None:
     """Show/hide the camera view or change its resolution."""
@@ -432,7 +448,7 @@ def camera_set_view(scene: int, camera: int, open: bool | None = None,
     obj.view = _patch(obj.view, fields, _CAMERA_FIELDS["view"])
 
 
-@_tool
+@_tool(member="Camera.projection")
 def camera_set_projection(scene: int, camera: int, near_plane: float | None = None,
                           far_plane: float | None = None,
                           mirrored: bool | None = None, lease_id: str | None = None) -> None:
@@ -442,19 +458,19 @@ def camera_set_projection(scene: int, camera: int, near_plane: float | None = No
     obj.projection = _patch(obj.projection, fields, _CAMERA_FIELDS["projection"])
 
 
-@_tool
+@_tool(member="Camera.activate")
 def camera_set_active(scene: int, camera: int, lease_id: str | None = None) -> None:
     """Make this camera the scene's active camera (the one the renderer uses)."""
     _camera(scene, camera).activate()
 
 
-@_tool
+@_tool(member="Camera.destroy")
 def camera_destroy(scene: int, camera: int, lease_id: str | None = None) -> None:
     """Destroy one camera."""
     _camera(scene, camera).destroy()
 
 
-@_tool
+@_tool(member="Scene.import_model")
 def model_import(scene: int, path: str, desc: dict | None = None, lease_id: str | None = None) -> int:
     """Import a model file for a scene and return the model id usable in `actor_create`.
 
@@ -480,16 +496,68 @@ def ui_load() -> dict:
 
 
 @_tool
-def ui_save(document: dict, session: str, revision: str, lease_ids: list[str] | None = None) -> dict:
-    """Save against the ui_load revision. Keep transactionId and any private historyKey for document_undo."""
+def ui_get_schema() -> dict:
+    """Get current widget defaults, optional fields, style constraints, actions and screen limits."""
+    import ui_catalog
+    return ui_catalog.describe()
+
+
+@_tool
+def ui_render(document: dict | None = None) -> dict:
+    """Compile a draft or the saved UI into preview HTML with a mock bridge. Does not save."""
     import ui_service
+    import ui_catalog
+    with project_service.project_access():
+        if document is None:
+            document = ui_service.load_document()["document"] or ui_catalog.default_document()
+        return ui_service.render_document({"document": document, "preview": True})
+
+
+def _ui_write(operation, *args, **kwargs):
     import editor_transactions
     with editor_transactions.transaction() as group:
-        result = ui_service.save_document({"document": document, "session": session,
-                                           "revision": revision}, source="external-agent")
+        result = operation(*args, **kwargs)
         if result["saved"] and group.ticket and group.before != group.after:
             result["historyKey"] = group.ticket
         return result
+
+
+@_tool
+def ui_save(document: dict, session: str, revision: str, lease_ids: list[str] | None = None) -> dict:
+    """Save against the ui_load revision. Keep transactionId and any private historyKey for document_undo."""
+    import ui_service
+    return _ui_write(ui_service.save_document, dict(document=document, session=session, revision=revision),
+                     source="external-agent")
+
+
+@_tool
+def ui_create_widget(session: str, revision: str, widget_type: str, screen_id: str | None = None,
+                     properties: dict | None = None, lease_ids: list[str] | None = None) -> dict:
+    """Append and save one widget. Use ui_get_schema for defaults and ui_load for session/revision.
+    Omit screen_id for a single screen or a new HUD. properties may include partial rect and style.
+    Pass UI lease_ids. Check saved and use the returned revision on the next edit.
+    """
+    import ui_service
+    return _ui_write(ui_service.edit_widget, session, revision, "create", widget_type=widget_type,
+                     screen_id=screen_id, changes=properties)
+
+
+@_tool
+def ui_update_widget(session: str, revision: str, widget_id: str, changes: dict,
+                     lease_ids: list[str] | None = None) -> dict:
+    """Save a widget patch by ID. Merge rect/style keys, use null to clear bindSlot.
+    ID and type are immutable. Check saved and use the returned revision on the next edit.
+    """
+    import ui_service
+    return _ui_write(ui_service.edit_widget, session, revision, "update", widget_id=widget_id, changes=changes)
+
+
+@_tool
+def ui_delete_widget(session: str, revision: str, widget_id: str,
+                     lease_ids: list[str] | None = None) -> dict:
+    """Delete one widget by unique ID. Keep the transactionId and any historyKey for document_undo."""
+    import ui_service
+    return _ui_write(ui_service.edit_widget, session, revision, "delete", widget_id=widget_id)
 
 
 @_tool
@@ -613,39 +681,93 @@ def assistant_reply(session: str, agent: str, key: str, task_id: str, text: str)
     return editor_chat.exchange(session, agent, key, task_id, text)
 
 
-TOOLS = (
-    assistant_inbox,
-    assistant_reply,
-    actor_commit,
-    actor_history,
-    edit_status,
-    edit_begin,
-    edit_renew,
-    edit_finish,
-    document_blueprint,
-    document_commit,
-    document_undo,
-    ui_load,
-    ui_save,
-    engine_info,
-    scene_list,
-    scene_create,
-    scene_info,
-    scene_destroy,
-    actor_list,
-    actor_create,
-    actor_info,
-    actor_set_transform,
-    actor_set_visible,
-    actor_undo,
-    actor_destroy,
-    camera_list,
-    camera_create,
-    camera_info,
-    camera_set_pose,
-    camera_set_view,
-    camera_set_projection,
-    camera_set_active,
-    camera_destroy,
-    model_import,
-)
+@_tool
+def blueprint_catalog() -> dict:
+    """List available blueprint node types, fields and ports before editing a graph."""
+    import blueprint_catalog as catalog
+    return catalog.describe_catalog(catalog.current_catalog())
+
+
+_RECEIVERS = {"Actor": _actor, "Camera": _camera, "Scene": _scene}
+
+
+def _command_scope(member, params):
+    scope = member.metadata.get("mcp_scope")
+    if member.owner == "Actor" and isinstance(scope, str) and scope.isidentifier():
+        return {"objectId": params["actor"], "property": scope}
+    if member.owner == "Camera" and scope == "camera":
+        return {"kind": scope, "objectId": params["camera"]}
+    if member.owner == "Scene" and scope in ("audio", "environment", "assets", "scene"):
+        return {"kind": scope}
+    return None
+
+
+def _reflected_tool(member):
+    """Bind the reflected signature, exposing IDs instead of native objects."""
+    owner = member.owner.lower()
+    ids = ["scene"] if owner == "scene" else ["scene", owner]
+    params = [Parameter(key, Parameter.POSITIONAL_OR_KEYWORD, annotation=int) for key in ids]
+    if member.kind == "property" and member.scalar_type:
+        name = f"{owner}_get_{member.name}"
+        result = member.scalar_type
+        doc = f"Read {member.path}."
+    elif member.command:
+        scope = _command_scope(member, dict.fromkeys(ids))
+        if not scope:
+            return None
+        name = f"{owner}_{member.name}"
+        result = dict
+        doc = f"Queue {member.path}. Reserve {member.metadata['mcp_scope']} before editing."
+        for arg, typ in zip(member.parameters, member.reflection["parameter_types"]):
+            if arg.name in {*ids, "lease_id", "lease_ids"}:
+                return None
+            params.append(arg.replace(kind=Parameter.KEYWORD_ONLY, annotation=SCALARS[typ]))
+        params.append(Parameter("lease_id", Parameter.KEYWORD_ONLY, default=None, annotation=str | None))
+    else:
+        return None
+    sig = Signature(params, return_annotation=result)
+
+    def invoke(*args, **kwargs):
+        bound = sig.bind(*args, **kwargs)
+        bound.apply_defaults()
+        values = bound.arguments
+        scene = values["scene"]
+        receiver = _RECEIVERS[member.owner]
+        keys = [values[key] for key in ids]
+        if member.kind == "property":
+            return getattr(receiver(*keys), member.name)
+        target = _command_scope(member, values)
+        with editor_leases.scene_write(scene, target, values["lease_id"]):
+            obj = receiver(*keys)
+            arguments = {p.name: values[p.name] for p in member.parameters}
+            getattr(obj, member.name)(**arguments)
+            context = project_service.operation_session()
+            if context and scene == context.scene_handle:
+                operations.record(context, "scene", name, dict(target, documentId=scene),
+                                  status="queued", after=arguments)
+            return {"queued": True}
+
+    invoke.__name__ = invoke.__qualname__ = name
+    invoke.__doc__ = f"{doc} {member.doc}".strip()
+    invoke.__signature__ = sig
+    invoke.__annotations__ = {p.name: p.annotation for p in params} | {"return": result}
+    return _wrap(invoke)
+
+
+def registered_tools():
+    """Take a fresh snapshot whenever the host starts an MCP transport."""
+    registry = InterfaceRegistry(native.load())
+
+    def generate(member):
+        tool = _reflected_tool(member)
+        if tool is not None:
+            yield tool.__name__, tool
+
+    extensions = ((name, path, tool) for name, (path, tool) in _extensions.items())
+    return tuple(registry.project("mcp", extensions, generate).values())
+
+
+def __getattr__(name):
+    if name == "TOOLS":
+        return registered_tools()
+    raise AttributeError(name)

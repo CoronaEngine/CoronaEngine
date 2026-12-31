@@ -1,3 +1,4 @@
+#include <concurrency/dispatch.h>
 #include "kernel/system/system_base.h"
 
 #include <chrono>
@@ -278,7 +279,7 @@ void SystemBase::thread_loop() {
                 get_name(),
                 error.what());
             if (auto* stream = context_ ? context_->event_stream_registry() : nullptr) {
-                stream->get_stream<Events::EngineShutdownEvent>()->publish(Events::EngineShutdownEvent{});
+                Corona::Dispatch::publish(*stream->get_stream<Events::EngineShutdownEvent>(), Events::EngineShutdownEvent{});
             }
             should_run_.store(false, std::memory_order_release);
             state_.store(SystemState::stopping, std::memory_order_release);
@@ -288,7 +289,7 @@ void SystemBase::thread_loop() {
                 "System '{}' update threw an unknown exception; requesting engine shutdown",
                 get_name());
             if (auto* stream = context_ ? context_->event_stream_registry() : nullptr) {
-                stream->get_stream<Events::EngineShutdownEvent>()->publish(Events::EngineShutdownEvent{});
+                Corona::Dispatch::publish(*stream->get_stream<Events::EngineShutdownEvent>(), Events::EngineShutdownEvent{});
             }
             should_run_.store(false, std::memory_order_release);
             state_.store(SystemState::stopping, std::memory_order_release);
