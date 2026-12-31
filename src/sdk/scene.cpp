@@ -611,36 +611,14 @@ Status Scene::release_model(ModelId model) {
     return release_model_reference(*impl_, model.bits) ? Status::Ok : Status::NotFound;
 }
 
-Result<Actor> Scene::create_actor(const ActorDesc& desc) {
-    if (!impl_) return Status::ShuttingDown;
-    Corona::EntityId scene_handle = 0;
-    {
-        SceneGuard lock(impl_->mutex);
-        if (!impl_->alive || impl_->scene_handle == 0) return Status::ShuttingDown;
-        scene_handle = impl_->scene_handle;
-    }
+namespace {
 
+Corona::Ecs::CreateActorBundlePayload make_actor_bundle(const ActorDesc& desc, Corona::EntityId scene_handle) {
     const std::uint64_t reuse_uid = desc.geometry ? desc.geometry->model_id : 0;
     const std::string model_path =
         (desc.geometry && reuse_uid == 0) ? desc.geometry->model : std::string{};
     const auto options = import_options(desc);
 
-    auto record = std::make_unique<detail::ActorRecord>();
-
-    if (reuse_uid != 0) {
-        // 复用已导入的模型：几何直接从共享资源构建，不再导入。
-        if (model_state(ModelId{reuse_uid}) != AssetState::Ready) return Status::NotReady;
-        SceneGuard lock(impl_->mutex);
-        if (!impl_->alive) return Status::ShuttingDown;
-        // Reserve the reference before the structural request, so a concurrent destroy of the
-        // last actor cannot drop the model while this one is being built.
-        retain_model(*impl_, reuse_uid);
-        record->model_uid = reuse_uid;
-    }
-
-    // One structural command creates the model resource, transform, geometry, optional body,
-    // optics, profile and actor at the same tick boundary. The previous per-component requests
-    // had to wait for one boundary each (the next one needed the previous handle).
     Corona::Ecs::CreateActorBundlePayload bundle{};
     bundle.model_id = reuse_uid;
     bundle.transform.position = desc.transform.position;
@@ -680,44 +658,98 @@ Result<Actor> Scene::create_actor(const ActorDesc& desc) {
         Corona::push_scene_command(scene_handle, Corona::SceneCommandKind::AddActor, actor);
     };
 
-    const auto handles = Corona::Ecs::request_create_actor_bundle(std::move(bundle));
-    if (handles.actor == 0) {
-        SceneGuard lock(impl_->mutex);
-        if (reuse_uid != 0) release_model_reference(*impl_, reuse_uid);
-        return Status::Internal;
-    }
-    record->model_resource_handle = handles.model_resource;
-    record->transform_handle = handles.transform;
-    if (desc.mechanics) {
-        const auto& body = *desc.mechanics;
-        auto& initial = record->initial_mechanics.emplace();
-        initial.body = body.body;
-        initial.mass = body.mass;
-        initial.restitution = body.restitution;
-        initial.damping = body.damping;
-        initial.lock_linear = body.lock_linear;
-        initial.lock_angular = body.lock_angular;
-    }
-    record->geometry_handle = handles.geometry;
-    record->mechanics_handle = handles.mechanics;
-    record->optics_handle = handles.optics;
-    record->acoustics_handle = handles.acoustics;
-    record->profile_handle = handles.profile;
-    record->actor_handle = handles.actor;
-    record->move_state = std::make_shared<detail::MoveStateCell>();
+    return bundle;
+}
 
-    std::uint64_t actor_bits = 0;
+}  // namespace
+
+Result<Actor> Scene::create_actor(const ActorDesc& desc) {
+    auto created = create_actors(std::span<const ActorDesc>{&desc, 1});
+    if (!created) return created.status();
+    return std::move(created.value().front());
+}
+
+Result<std::vector<Actor>> Scene::create_actors(std::span<const ActorDesc> descriptions) {
+    if (!impl_) return Status::ShuttingDown;
+    Corona::EntityId scene_handle = 0;
     {
         SceneGuard lock(impl_->mutex);
-        // The scene may have been destroyed while the structural command was waiting.
-        if (!impl_->alive || impl_->scene_handle == 0) {
-            // Scene teardown already released its model references. This late bundle
-            // was never inserted in the actor table and must be retired here.
-            release_actor_bundle(*record);
-            return Status::ShuttingDown;
-        }
+        if (!impl_->alive || impl_->scene_handle == 0) return Status::ShuttingDown;
+        scene_handle = impl_->scene_handle;
+    }
 
-        record->model_path = model_path;
+    std::vector<Actor> actors;
+    if (descriptions.empty()) return actors;
+    actors.reserve(descriptions.size());
+    std::vector<Corona::Ecs::CreateActorBundlePayload> bundles;
+    bundles.reserve(descriptions.size());
+    for (const auto& desc : descriptions) {
+        if (desc.geometry && desc.geometry->model_id &&
+            model_state(ModelId{desc.geometry->model_id}) != AssetState::Ready) return Status::NotReady;
+        bundles.push_back(make_actor_bundle(desc, scene_handle));
+    }
+
+    // Reserve reused models before releasing the lock for the structural wait.
+    {
+        SceneGuard lock(impl_->mutex);
+        if (!impl_->alive) return Status::ShuttingDown;
+        for (const auto& bundle : bundles) {
+            if (bundle.model_id) retain_model(*impl_, bundle.model_id);
+        }
+    }
+
+    std::vector<Corona::Ecs::ActorBundleHandles> created;
+    const auto release_reservations = [&] {
+        if (!impl_->alive) return; // Teardown already released the scene's pins.
+        for (const auto& desc : descriptions) {
+            if (desc.geometry && desc.geometry->model_id) release_model_reference(*impl_, desc.geometry->model_id);
+        }
+    };
+    try {
+        created = Corona::Ecs::request_create_actor_batch(std::move(bundles));
+    } catch (...) {
+        SceneGuard lock(impl_->mutex);
+        release_reservations();
+        throw;
+    }
+
+    SceneGuard lock(impl_->mutex);
+    if (created.empty()) {
+        release_reservations();
+        return Status::Internal;
+    }
+    const bool retired = !impl_->alive || impl_->scene_handle != scene_handle;
+    for (std::size_t i = 0; i < created.size(); ++i) {
+        const auto& handles = created[i];
+        const auto& desc = descriptions[i];
+        const auto reuse_uid = desc.geometry ? desc.geometry->model_id : 0;
+        auto record = std::make_unique<detail::ActorRecord>();
+        record->model_resource_handle = handles.model_resource;
+        record->transform_handle = handles.transform;
+        if (desc.mechanics) {
+            const auto& body = *desc.mechanics;
+            auto& initial = record->initial_mechanics.emplace();
+            initial.body = body.body;
+            initial.mass = body.mass;
+            initial.restitution = body.restitution;
+            initial.damping = body.damping;
+            initial.lock_linear = body.lock_linear;
+            initial.lock_angular = body.lock_angular;
+        }
+        record->geometry_handle = handles.geometry;
+        record->mechanics_handle = handles.mechanics;
+        record->optics_handle = handles.optics;
+        record->acoustics_handle = handles.acoustics;
+        record->profile_handle = handles.profile;
+        record->actor_handle = handles.actor;
+        record->move_state = std::make_shared<detail::MoveStateCell>();
+
+        if (retired) {
+            release_actor_bundle(*record);
+            continue;
+        }
+        record->model_uid = reuse_uid;
+        if (desc.geometry) record->model_path = desc.geometry->model;
         if (reuse_uid != 0) {
             const auto model = impl_->models.find(reuse_uid);
             if (model != impl_->models.end()) record->model_path = model->second.path;
@@ -734,14 +766,15 @@ Result<Actor> Scene::create_actor(const ActorDesc& desc) {
 
         const std::uint64_t index = impl_->actors.size() + 1;
         const std::uint32_t generation = record->generation;
-        actor_bits = next_actor_id(index, generation);
+        const auto actor_bits = next_actor_id(index, generation);
         impl_->by_guid[record->guid] = actor_bits;
         impl_->actors.push_back(std::move(record));
         impl_->loading_assets.emplace(actor_bits, AssetState::Queued);
         changed(*impl_, "ActorCreated", impl_->actors.back()->guid);
+        actors.push_back(Actor(impl_, decode(actor_bits)));
     }
-
-    return Actor(impl_, decode(actor_bits));
+    if (retired) return Status::ShuttingDown;
+    return actors;
 }
 
 Status Scene::destroy_actor(Actor actor) {

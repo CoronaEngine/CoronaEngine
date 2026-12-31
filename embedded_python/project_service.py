@@ -123,13 +123,28 @@ def _build(parsed):
         _log.info("event=project.build.textures.begin")
         loaded = _preload_textures(sdk, scene_data["actors"])
         _log.info("event=project.build.actors.begin count=%d", len(scene_data["actors"]))
+        descriptors = []
         for index, actor in enumerate(scene_data["actors"]):
             if index < 3 or index % 100 == 0:
                 _log.info("event=project.build.actor index=%d name=%s", index, actor.get("name", "?"))
             desc = live.actor_desc(actor, parsed["project_root"])
             _attach_preloaded(desc, loaded)
             try:
-                handle = world.create_actor(desc=live.sdk_descriptor(sdk, sdk.actor_desc(), desc))
+                descriptors.append(live.sdk_descriptor(sdk, sdk.actor_desc(), desc))
+            except Exception as error:
+                model = (desc.get("geometry") or {}).get("model", "<no model>")
+                raise BridgeError("ACTOR_CREATE_FAILED", f"{actor.get('name', '?')!r} [{model}]: {error}") from error
+        try:
+            handles = world.create_actors(descriptors) if descriptors else []
+            if len(handles) != len(descriptors):
+                raise RuntimeError(f"expected {len(descriptors)} actors, received {len(handles)}")
+        except Exception as error:
+            first = scene_data["actors"][0]
+            raise BridgeError("ACTOR_CREATE_FAILED",
+                              f"creating {len(descriptors)} actors starting with {first.get('name', '?')!r}: {error}") from error
+        _log.info("event=project.build.actors.created count=%d", len(handles))
+        for actor, handle in zip(scene_data["actors"], handles):
+            try:
                 matrix = (actor.get("transform") or {}).get("matrix")
                 if matrix is not None:
                     if any(isinstance(value, bool) or not isinstance(value, (int, float)) for value in matrix):
@@ -146,7 +161,7 @@ def _build(parsed):
                         "speed": float(animation.get("speed", 1.0)),
                     })
             except Exception as error:
-                model = (desc.get("geometry") or {}).get("model", "<no model>")
+                model = (actor.get("geometry") or {}).get("model", "<no model>")
                 raise BridgeError(
                     "ACTOR_CREATE_FAILED",
                     f"{actor.get('name', '?')!r} [{model}]: {error}",
