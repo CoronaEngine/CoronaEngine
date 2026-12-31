@@ -10,6 +10,29 @@ inline constexpr uint reservoir_slice_count = 2u;
     return frame & 1u;
 }
 
+// Visibility and temporal reuse can update a pixel in place. A separate
+// spatial pass needs a completed, read-only image of the current frame.
+struct ReuseSchedule {
+    bool temporal{}, spatial{}, shared{};
+
+    [[nodiscard]] bool separate_spatial() const noexcept {
+        // Joint DI/GI uses fused reuse so GI can borrow the retired slice.
+        return spatial && !(shared && temporal);
+    }
+
+    template<typename T>
+    [[nodiscard]] T final_slice(const T &frame) const {
+        // Without GI, read temporal history from 1 and write candidates to 0.
+        // Shared storage must always retire the opposite of the frame parity.
+        if (spatial && !shared) return T{1u};
+        return final_reservoir_slice(frame);
+    }
+
+    [[nodiscard]] uint initial_slice(uint frame) const noexcept {
+        return final_slice(frame) ^ uint(separate_spatial());
+    }
+};
+
 [[nodiscard]] inline Bool valid_reservoir(const ReservoirVar &reservoir) {
     return reservoir.light_index != InvalidUI32 && reservoir.weight > 0.f && reservoir.target > 0.f;
 }

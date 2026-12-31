@@ -449,7 +449,10 @@ public:
         submit(frame_buffer().compute_GBuffer(frame_index_), &IntegratorStageProfile::gbuffer_ms);
         const char *di_mode = restir_di_mode();
         const bool gi_enabled = indirect_->open();
-        ReSTIRGI *shared_gi = gi_enabled ? indirect_.get() : nullptr;
+        // A specular camera prefix can end at a direct-light receiver even with GI disabled.
+        const bool build_planes = gi_enabled || (di_settings_->open() && stable_planes_enabled() &&
+                                                 !indirect_->backend_incompatibility());
+        ReSTIRGI *shared_gi = build_planes ? indirect_.get() : nullptr;
         const bool publish_gi_proposal = native_denoising && restir_gi::primary_light_diagnostic_enabled();
         const bool di_lobe_signals = native_denoising ||
             (!gi_enabled && denoiser_ && denoiser_->requires_lobe_signals());
@@ -486,9 +489,9 @@ public:
         restir_di_was_active_ = use_di;
         const float2 factors = make_float2(di_settings_->factor(), indirect_->factor());
         // Build lends layer zero to DI until Fill initializes the radiance planes.
-        if (gi_enabled) {
+        if (build_planes) {
             submit(indirect_->dispatch_build(frame_index_, use_di),
-                   &IntegratorStageProfile::restir_gi_ms);
+                   gi_enabled ? &IntegratorStageProfile::restir_gi_ms : &IntegratorStageProfile::restir_di_ms);
             // Start primary rays and stable planes while the CPU records DI and GI.
             // Subsequent work stays ordered on this stream without a host wait.
             if (native_denoising && use_di) stream << commit();

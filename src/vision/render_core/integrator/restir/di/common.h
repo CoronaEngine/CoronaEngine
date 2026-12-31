@@ -146,6 +146,7 @@ struct Context {
     bool precompute_light_points;
     bool has_two_sided_emitters;
     bool split_glossy;
+    bool spatial_pass{};
 };
 
 struct Surface {

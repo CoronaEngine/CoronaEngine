@@ -206,3 +206,33 @@ int main() {
 }
 """
     compile_run(program.replace("__HELPERS__", helpers), "restir-di-temporal-target")
+
+
+def test_restir_di_spatial_reads_completed_current_frame():
+    source = (ROOT / "src/vision/render_core/integrator/restir/di/reservoir.h").read_text(encoding="utf-8")
+    schedule = "".join(body(source, "inline auto final_reservoir_slice(")) + "".join(body(source, "struct ReuseSchedule {")) + ";"
+    program = r"""
+#include <iostream>
+using uint = unsigned;
+__SCHEDULE__
+int main() {
+    for (bool shared : {false, true})
+    for (bool temporal : {false, true})
+    for (bool spatial : {false, true}) {
+        ReuseSchedule plan{temporal, spatial, shared};
+        for (uint frame = 0; frame < 6; ++frame) {
+            uint input = plan.initial_slice(frame);
+            uint output = plan.final_slice(frame);
+            if (input > 1 || output > 1) return 1;
+            if (shared && output != (frame & 1u)) return 2; // GI retires the opposite slice.
+            if (temporal && frame && input == plan.final_slice(frame - 1)) return 3;
+            if (plan.separate_spatial() != (input != output)) return 4;
+            if (spatial && !temporal && !plan.separate_spatial()) return 5;
+            if (!shared && spatial != plan.separate_spatial()) return 6;
+            if (!spatial && input != output) return 7;
+        }
+    }
+    std::cout << "PASS DI spatial source and history slots";
+}
+"""
+    compile_run(program.replace("__SCHEDULE__", schedule), "restir-di-spatial-slices")
