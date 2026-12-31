@@ -20,10 +20,18 @@ namespace vision {
 using namespace ocarina;
 
 static Float2 principled_alpha(const Float &roughness, const Float &anisotropic) noexcept {
+    if (!Function::current()->ray_callable().empty()) {
+        Float4 result = invoke_ray_callable(make_float4(roughness, anisotropic, .001f, 0.f));
+        return result.xy();
+    }
     return material_graph::Module::graph_ggx(roughness, anisotropic);
 }
 
 static Float principled_coat_alpha(const Float &roughness) noexcept {
+    if (!Function::current()->ray_callable().empty()) {
+        Float4 result = invoke_ray_callable(make_float4(roughness, 0.f, 0.f, 1.f));
+        return result.x;
+    }
     return sqr(roughness);
 }
 

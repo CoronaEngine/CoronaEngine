@@ -1,4 +1,5 @@
 #include "restir_gi.h"
+#include "base/scattering/pt_material_callable.h"
 #include "base/sensor/primary_jitter.h"
 #include "../di/common.h"
 #include "../denoiser_signals.h"
@@ -1663,15 +1664,17 @@ void ReSTIRGI::compile_initial_samples(const AreaLightPoint &area_point) noexcep
         }
         if (work_counters) path_work_counters_.write(index, *work_counters);
     };
-    auto compile_fill = [&](bool camera_only) {
+    const auto material_source = pt_material_callable(scene(), device());
+    auto compile_fill = [&](bool camera_only, bool inline_only = false) {
         Kernel kernel = [&](Uint frame_index, Uint di_active, Float gi_factor, Uint history_limit) {
+            if (!inline_only && !material_source.empty()) Function::current()->set_ray_callable(material_source);
             fill(frame_index, di_active, gi_factor, history_limit, camera_only);
         };
         kernel.function()->set_block_dim(camera_only ? 16u : 8u, camera_only ? 2u : 4u, 1u);
         auto shader = device().compile(kernel, camera_only ? "ReSTIR GI camera PT initial candidates"
                                                            : "ReSTIR GI shared PT initial candidates",
                                        {.reuse_static_program = true});
-        shader.prewarm_compute();
+        if (!inline_only) shader.prewarm_compute();
         return shader;
     };
     restir_gi_initial_samples_ = compile_fill(false);

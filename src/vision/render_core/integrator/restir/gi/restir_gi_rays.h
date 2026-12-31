@@ -33,7 +33,9 @@ inline constexpr float NativeMaxRayTravel = 1e15f; // matched Config.h
 }
 
 [[nodiscard]] inline Float4x4 native_closest_with_distance(const RayVar &ray) noexcept {
-    ocarina::Function::current()->require_ray_query_compute_workgroups();
+    // Raygen with inline queries also supports the distance result.
+    auto *fn = ocarina::Function::current();
+    if (fn->ray_callable().empty()) fn->require_ray_query_compute_workgroups();
     Float distance = 0.f;
     const auto hit = Toolkit::geometry().accel().trace_closest(ray, distance);
     Float4x4 result = make_float4x4(0.f);
