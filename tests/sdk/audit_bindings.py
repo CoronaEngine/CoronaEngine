@@ -57,3 +57,17 @@ def audit(api, js):
     assert not missing, missing
     assert "sdk.Actor.set_foot_plant" in catalog
     assert "sdk.get.Scene.actor_count" in catalog
+
+    from mcp_server import tools
+    registered = {tool.__name__: tool for tool in tools.registered_tools()}
+    assert {"actor_set_visible", "actor_play_animation", "actor_set_foot_plant",
+            "scene_stop_sound", "scene_get_actor_count", "blueprint_catalog"} <= registered.keys()
+    assert "actor_get_model_path" not in registered
+    assert inspect.signature(registered["actor_play_animation"]).parameters["blend_seconds"].default == 0.2
+    assert set(tools._extensions) <= registered.keys(), tools._extensions.keys() - registered.keys()
+    scene = ce.engine.scenes()[0]
+    assert registered["scene_get_actor_count"](scene.id) == scene.actor_count
+    assert {"ui_get_schema", "ui_create_widget", "ui_update_widget", "ui_delete_widget",
+            "ui_render"} <= registered.keys()
+    assert registered["ui_get_schema"]()["format"] == "corona.ui/1"
+    print("Registered MCP tools:", len(registered), flush=True)
