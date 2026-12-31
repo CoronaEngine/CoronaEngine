@@ -217,3 +217,18 @@ def test_connection_identity_survives_queue_without_leaking_between_clients():
             assert first[0] == again[0] != other[0]
             assert first[1] != again[1]
     assert signals.current_origin() is None
+
+
+def test_cancel_skips_only_the_queued_request_on_this_socket():
+    calls = []
+    with UiRpc(lambda method, params: calls.append(params["value"])) as server:
+        with client(server) as a, client(server) as b:
+            send(a, "project.save", "discard")
+            send(b, "project.save", "keep")
+            a.send(json.dumps({"jsonrpc": "2.0", "method": "$/cancelRequest", "params": {"id": 1}}))
+            # A later error response confirms the socket consumed the cancellation.
+            a.send("invalid json")
+            assert json.loads(a.recv(2))["error"]["code"] == -32700
+            drain(server, 2)
+            assert json.loads(b.recv(2))["id"] == 1
+            assert calls == ["keep"]
