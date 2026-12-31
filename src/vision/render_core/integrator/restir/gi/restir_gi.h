@@ -59,8 +59,6 @@ class StandardMaterialInputs;
 
 [[nodiscard]] Uint encode_radiance(const Float3 &rgb) noexcept;
 [[nodiscard]] Float3 decode_radiance(const Uint &packed) noexcept;
-[[nodiscard]] Uint encode_normal(const Float3 &normal) noexcept;
-[[nodiscard]] Float3 decode_normal(const Uint &packed) noexcept;
 [[nodiscard]] ReSTIRGIStorageVar pack(const ReSTIRGIReservoirVar &r) noexcept;
 [[nodiscard]] ReSTIRGIReservoirVar unpack(const ReSTIRGIStorageVar &r) noexcept;
 [[nodiscard]] Float jacobian(const Float3 &receiver, const Float3 &source,

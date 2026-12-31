@@ -12,6 +12,14 @@ namespace vision::restir_gi {
 inline constexpr float NativeRayEpsilon = 1e-4f;
 inline constexpr float NativeMaxRayTravel = 1e15f; // matched Config.h
 
+// Fill traces from the offset origin. Measuring a short segment from the
+// unoffset receiver instead changes the BSDF while retaining the draw's PDF.
+[[nodiscard]] inline Float3 reconnection_direction(const Interaction &it, const Float3 &endpoint) noexcept {
+    Float3 delta = endpoint - it.pos;
+    Float3 segment = endpoint - it.spawn_ray(delta)->origin();
+    return normalize(select(length_squared(segment) > 0.f, segment, delta));
+}
+
 [[nodiscard]] inline Float3 native_offset_origin(const Float3 &position,
                                                  const Float3 &face_normal) noexcept {
     Int3 offset = cast<int3>(face_normal * (3.f * 256.f));

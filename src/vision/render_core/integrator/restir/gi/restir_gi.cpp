@@ -324,7 +324,7 @@ Float ReSTIRGI::target(const restir_gi::PTSurfaceView &receiver, const ReSTIRGIR
                        const MaterialEvaluator *evaluator) const noexcept {
     Float value = 0.f;
     $if(r.M != 0u && any(r.sample.Lo.as_vec3() != make_float3(0.f)) && length_squared(r.sample.sp->position() - receiver.it.pos) > 0.f) {
-        auto f = receiver.f(normalize(r.sample.sp->position() - receiver.it.pos), sampled_wavelengths(), evaluator);
+        auto f = receiver.f(restir_gi::reconnection_direction(receiver.it, r.sample.sp->position()), sampled_wavelengths(), evaluator);
         value = max(0.f, zero_if_nan_inf(restir_gi::luminance_709(f * r.sample.Lo.as_vec3())));
     };
     return value;
@@ -597,7 +597,7 @@ void ReSTIRGI::compile_spatial(const DirectShading &shade_direct) {
             const auto &it = surface.it;
             auto selected = ReservoirCodec::decode(packed_result);
             $if(selected.M != 0u && length_squared(selected.sample.sp->position() - it.pos) > 0.f) {
-                Float3 direction = normalize(selected.sample.sp->position() - it.pos);
+                Float3 direction = restir_gi::reconnection_direction(it, selected.sample.sp->position());
                 hit_distance = length(selected.sample.sp->position() - it.pos);
                 auto evaluated = surface.evaluate(direction, sampled_wavelengths());
                 Float3 f = evaluated.diffuse + evaluated.specular;
@@ -621,7 +621,7 @@ void ReSTIRGI::compile_spatial(const DirectShading &shade_direct) {
                     }
                     Bool fresh_valid = half_mis ? fresh.M != 0u : fresh.weight > 0.f;
                     $if(fresh_valid && length_squared(fresh.sample.sp->position() - it.pos) > 0.f) {
-                        Float3 fresh_direction = normalize(fresh.sample.sp->position() - it.pos);
+                        Float3 fresh_direction = restir_gi::reconnection_direction(it, fresh.sample.sp->position());
                         initial_distance = length(fresh.sample.sp->position() - it.pos);
                         auto fresh_evaluated = surface.evaluate(fresh_direction, sampled_wavelengths());
                         Float3 fresh_f = fresh_evaluated.diffuse + fresh_evaluated.specular;
@@ -1135,7 +1135,7 @@ void ReSTIRGI::compile_initial_samples(const AreaLightPoint &area_point) noexcep
     OC_ERROR_IF(spectrum()->dimension() != 3u, "Standard ReSTIR GI requires RGB rendering.");
     OC_INFO("GI NEE diagnostic: 1x1, candidates=1, full_samples=1, visibility=true");
     OC_INFO("GI candidate transport: shared ordinary PT, full MaterialEvaluator, camera_path=true, single_reservoir=true, full_rate=true, NEE=1/1");
-    OC_INFO_FORMAT("ReSTIR GI candidate transport: backend=restir_gi, native_transport=false, max_candidates_per_pixel=1, NEE_candidates_per_shadow=1, NEE_shadow_samples=1, RR=ordinary immediate, max_surface_depth={}, suffix_depth={}, terminal_endpoint=ordinary PT, BSDF=complete Corona",
+    OC_INFO_FORMAT("ReSTIR GI candidate transport: backend=restir_gi, native_transport=false, max_candidates_per_pixel=1, NEE_candidates_per_shadow=1, NEE_shadow_samples=1, RR=ordinary immediate, max_surface_depth={}, suffix_depth={}, terminal_endpoint=emission only, BSDF=complete Corona",
                    integrator()->suffix_depth() + 1u, integrator()->suffix_depth());
     OC_INFO("ReSTIR GI private stable planes: count=3, max_vertex_depth=5, primary_replacement=true, incident_Lo=unweighted, shared_ReSTIR_DI_primary=true");
     OC_INFO("ReSTIR GI glass policy: complete pure RGB dielectric, roughness^2<0.0064 ideal delta, exact Fresnel, thick sqrt tint per interface, occupied-slot transmission continuation; ordinary PT/ReSTIR DI unchanged");
@@ -1565,6 +1565,8 @@ void ReSTIRGI::compile_initial_samples(const AreaLightPoint &area_point) noexcep
         if (!skip_observer) context.path_capture = &capture;
         context.work_counters = work_counters ? &*work_counters : nullptr;
         context.restir_direct_split = true;
+        // Complete the last scatter's MIS pair without sampling another vertex.
+        context.complete_terminal_direct = true;
         // Traced suffixes use the ordinary camera PT depth, BSDF and roulette.
         RayState ray = frame_buffer().rays().read(index)->to_ray_state();
         Float3 total = integrator()->Li(ray, Float{1e16f}, integrator()->runtime_suffix_depth() + 1u,

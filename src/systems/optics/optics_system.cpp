@@ -266,7 +266,7 @@ void apply_pending_camera_releases() {
         {"param", {{"defer_base_compile", true}}}}});
     project_desc.renderer_desc.sampler_desc.init(empty_ps);
     project_desc.renderer_desc.spectrum_desc.init(empty_ps);
-    // Corona-built scenes use the existing uniform, non-separated proposal.
+    // Default for pipelines without ReSTIR.
     project_desc.renderer_desc.light_sampler_desc.init(vision::ParameterSet{vision::DataWrap{
         {"type", "uniform"}, {"param", {{"env_separate", false}}}}});
     project_desc.renderer_desc.integrator_desc.init(empty_ps);
@@ -300,6 +300,9 @@ void bind_pipeline_scene_resource_early(
     project_desc.renderer_desc.integrator_desc.sub_type =
         mode == Corona::CameraVisionRenderMode::ReSTIR ? "rt" : "pt";
     if (mode == Corona::CameraVisionRenderMode::ReSTIR) {
+        // GI draws just one light per vertex. Power sampling also excludes
+        // the zero-radiance sky placeholder when local lights are present.
+        project_desc.renderer_desc.light_sampler_desc.sub_type = "power";
         auto data = vision::DataWrap::object();
         Corona::Systems::Vision::configure_vision_scene_for_mode(data, mode);
         project_desc.renderer_desc.integrator_desc.init(

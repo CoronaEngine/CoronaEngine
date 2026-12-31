@@ -15,6 +15,7 @@ def test_gi_reuses_only_the_physical_camera_segment():
     assert 'frame_buffer().rays().read(index)->to_ray_state()' in link
     assert 'cur_visibility_buffer_var(frame_index).read(index)' in link
     assert 'context.hit = &camera_hit' in link
+    assert 'context.complete_terminal_direct = true;' in link
     program = r'''
 #include <cassert>
 #include <iostream>

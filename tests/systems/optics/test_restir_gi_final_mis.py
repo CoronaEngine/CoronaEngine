@@ -63,6 +63,16 @@ void near(float actual,double expected,const char*message,double eps=2e-6){
     }
 }
 void require(bool okay,const char*message){if(!okay)throw std::runtime_error(message);}
+Float3 select(bool test,Float3 yes,Float3 no){return test?yes:no;}
+struct Interaction{
+    Float3 pos{},offset{};
+    struct Ray{
+        Float3 start;
+        const Ray*operator->()const{return this;}
+        Float3 origin()const{return start;}
+    };
+    Ray spawn_ray(Float3 d)const{return{pos+(dot(d,offset)>0.f?offset:offset*(-1.f))};}
+};
 namespace vision::restir_gi{
 __MIS_HELPERS__
 bool native_occluded(auto&&...){return false;}
@@ -98,7 +108,6 @@ struct PackedReservoir{Reservoir decoded;};
 struct ReservoirCodec {
     static Reservoir decode(const PackedReservoir &p){return p.decoded;}
 };
-struct Interaction{Float3 pos{};};
 struct Evaluation{Float3 diffuse{},specular{};};
 struct Surface{
     Interaction it;
@@ -140,7 +149,16 @@ Reservoir reservoir(Float3 position,float radiance,float weight){
 void final_test(const std::string&which){
     Surface surface;auto selected=reservoir({0,0,2},4,.5f),fresh=reservoir({3,0,0},6,.5f);
     Params param;
-    if(which=="invalid_surface")surface.valid=false;
+    if(which=="offset"){
+        surface.it.offset={1.e-4f,0,0};
+        selected.sample.sp.p={1.e-4f,0,1.e-4f};
+        fresh.sample.sp.p={-1.e-4f,0,1.e-4f};
+        for(auto endpoint:{selected.sample.sp.p,fresh.sample.sp.p}){
+            auto d=restir_gi::reconnection_direction(surface.it,endpoint);
+            near(d.x,0,"use the same origin as the BSDF draw on both sides");
+            near(d.z,1,"a short segment must retain the sampled direction");
+        }
+    }else if(which=="invalid_surface")surface.valid=false;
     else if(which=="empty")selected.M=0u;
     else if(which=="coincident")selected.sample.sp.p={};
     else if(which=="directions"){
@@ -166,7 +184,9 @@ void final_test(const std::string&which){
         return;
     }
     if(param.restir_gi_final_mis)require(r.fresh_reads==1u,"final MIS must read the fresh sample exactly once");
-    if(which=="lambert"){
+    if(which=="offset"){
+        near(r.diffuse.x,1.4875,"offset correction must apply to selected and fresh directions");
+    }else if(which=="lambert"){
         near(r.diffuse.x,1.31875,"equal true/rough final diffuse must use 7/8 reused plus 1/8 fresh");
         near(r.specular.x,.80625,"equal true/rough final specular split");
         near(r.distance,2.125,"native weighted hit distance");
@@ -229,7 +249,9 @@ def _binary():
     flags = '\n'.join(line for line in material.splitlines() if line.startswith('inline constexpr uint '))
     start = source.index('Float3 diffuse_result =', source.index('void ReSTIRGI::compile_spatial('))
     end = source.index('Float3 prefix =', start)
+    rays = (BASE / 'restir_gi_rays.h').read_text(encoding='utf-8-sig')
     helpers = '\n'.join(_function(source, name) for name in ('Float luminance_legacy(', 'Float mis_initial_weight('))
+    helpers += '\n' + _function(rays, 'Float3 reconnection_direction(')
     rough = _function(pt, '[[nodiscard]] Float3 f_roughness_clamp(')
     program = ('constexpr bool half_mis = false;\n' + SHIM.replace('__MIS_HELPERS__', helpers)
                .replace('__MATERIAL_FLAGS__', flags)
@@ -248,7 +270,7 @@ def _binary():
 
 @pytest.mark.parametrize('fixture', [
     'lambert', 'directions', 'missing', 'interleaved', 'tiny', 'delta', 'sharp', 'off', 'rough',
-    'invalid_surface', 'empty', 'coincident',
+    'invalid_surface', 'empty', 'coincident', 'offset',
 ])
 def test_production_final_mis(fixture):
     result = subprocess.run([str(_binary()), fixture], capture_output=True, text=True)
