@@ -350,6 +350,7 @@ Shader<void(PrefixParam)> ReLAX::compile_prefix(bool compact) {
         Float4 d = pack_signal(diffuse, guide.diffuse_factor.xyz());
         Float4 s = pack_signal(specular, guide.specular_factor.xyz());
         if (compact) {
+            d.w = select(diffuse.w < 0.f, diffuse.w, d.w);
             field2d_view(p.noisy_d).write_at(i, encode_fp16(d)); field2d_view(p.noisy_s).write_at(i, encode_fp16(s));
         } else {
             field2d_view(p.packed_diffuse).write_at(i, d); field2d_view(p.packed_specular).write_at(i, s);
@@ -559,6 +560,7 @@ CommandBatch ReLAX::dispatch(RealTimeDenoiseInput &input) noexcept {
     if (submit) { submit(ret, "PrepareGuidesAndPack"); ret.clear(); }
     FilterParam p;
     p.shared_planes = shared;
+    p.half_resolution_gi = input.half_resolution_gi;
     p.compose = shared && input.allow_fused_composition;
     // Keep the explicit per-lobe AntiFirefly path unchanged.
     const bool resolve = p.compose && filter_->pack_to_prepass() && !filter_->settings.anti_firefly;

@@ -62,7 +62,7 @@ struct FilterParam {
     uint compact{};
     Buffer<float4> src_diffuse, src_specular, dst_diffuse, dst_specular;
     uint2 size{};
-    uint frame{}, history_valid{}, shared_planes{}, compose{}, step{1u}, first{}, last{};
+    uint frame{}, history_valid{}, shared_planes{}, compose{}, step{1u}, first{}, last{}, half_resolution_gi{};
     float4x4 world_to_raster{make_float4x4(1.f)}, prev_world_to_raster{make_float4x4(1.f)};
     float4x4 world_to_ray{make_float4x4(1.f)};
     float4x4 prev_ray_to_world{make_float4x4(1.f)};
@@ -80,7 +80,7 @@ OC_STRUCT(vision::relax, PackedHistory, diffuse, specular, diffuse_fast, specula
 OC_STRUCT(vision::relax, TemporalData, diffuse_fast, specular_fast, meta) {};
 VISION_GPU_PARAMS(vision::relax, FilterParam, settings, guide, positions, normals, identities, spatial, prev_spatial, prev_identity, compact_meta, prev_meta, prev_guide, prev_history, history,
                 base_radiance, composite, raw_diffuse, raw_specular, output_diffuse, output_specular, prepass_diffuse, prepass_specular,
-                noisy_d, noisy_s, fast_d, fast_s, factors, compact, src_diffuse, src_specular, dst_diffuse, dst_specular, size, frame, history_valid, shared_planes, compose, step, first, last,
+                noisy_d, noisy_s, fast_d, fast_s, factors, compact, src_diffuse, src_specular, dst_diffuse, dst_specular, size, frame, history_valid, shared_planes, compose, step, first, last, half_resolution_gi,
                 world_to_raster, prev_world_to_raster, world_to_ray, prev_ray_to_world, prev_world_to_view, camera, prev_camera, unproject, framerate_scale,
                 disocclusion_threshold, jitter_delta, rotator) {};
 

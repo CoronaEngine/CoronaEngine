@@ -12,6 +12,14 @@ OC_STRUCT(vision::relax, Reprojected, diffuse, specular, diffuse_fast, specular_
 
 namespace vision::relax {
 namespace {
+// Half-rate GI uses the unused diffuse distance to mark an unsupported
+// specular lobe (-1) or both lobes (-2). A valid black sample has no tag.
+// Even on a matching receiver a refracted path can change behind the glass.
+Float gi_history_weight(const Bool &valid, const Float &tag, const Uint &flags) {
+    Float weight = select((flags & Transmission) != 0u, .25f, 1.f);
+    return select(valid && tag < 0.f, weight, 0.f);
+}
+
 Var<Reprojected> reproject(FilterView &p, const Var<Guide> &center, const Float2 &position,
                           const Float &expected_z, const Float &threshold, bool virtual_motion, bool shared, bool compact,
                           bool linear_fast = false) {
@@ -208,11 +216,16 @@ static Shader<void(FilterParam)> compile_temporal_pass(Device &device, bool shar
                     Float2 meta = decode_history_meta(field2d_view(p.prev_meta).read_at(idx)).xz();
                     Float age = min(min(meta.x + 1.f, 255.f), 1.f + max(p.settings.diffuse_history, p.settings.specular_history));
                     Float4 d = decode_fp16(field2d_view(p.noisy_d).read_at(idx)), s = decode_fp16(field2d_view(p.noisy_s).read_at(idx));
+                    Float keep_s = gi_history_weight(p.half_resolution_gi != 0u, d.w, g.identity.w);
+                    Float keep_d = select(d.w == -2.f, keep_s, 0.f);
                     Float ld = luminance(d.xyz()), ls = luminance(s.xyz());
                     Float ad = 1.f / min(age, 1.f + p.settings.diffuse_history);
                     Float af = 1.f / min(age, 1.f + p.settings.diffuse_fast_history);
                     Float aslow = 1.f / (1.f + min(age, p.settings.specular_history));
                     Float afast = max(aslow, 1.f / (1.f + min(age, p.settings.specular_fast_history)));
+                    ad *= 1.f - keep_d;
+                    af *= 1.f - keep_d;
+                    aslow *= 1.f - keep_s;
                     out_d = lerp(ad, decode_fp16(field2d_view(h.diffuse).read_at(idx)), make_float4(d.xyz(), ld * ld));
                     out_s = lerp(aslow, decode_fp16(field2d_view(h.specular).read_at(idx)), make_float4(s.xyz(), ls * ls));
                     data.diffuse_fast = make_float4(lerp(af, decode_fp16(field2d_view(h.diffuse_fast).read_at(idx)).xyz(), d.xyz()), 0.f);
@@ -245,10 +258,10 @@ static Shader<void(FilterParam)> compile_temporal_pass(Device &device, bool shar
                     Float h2 = thin_lens(prior, curvature);
                     Float reset = (1.f - smc) * saturate(20.f * (1.f - smc) * abs(h1 - h2) /
                                                        max(g.position.w + max(h1, h2), 1e-6f));
-                    Float responsive = max(afast, reset);
+                    Float responsive = (1.f - keep_s) * max(afast, reset);
                     data.specular_fast = make_float4(lerp(responsive, decode_fp16(field2d_view(h.specular_fast).read_at(idx)).xyz(), s.xyz()),
                                                      select(hit == 1e10f, 0.f, hit));
-                    data.meta = make_float4(age, 1.f, lerp(max(max(aslow, reset), .1f), prior, s.w), 0.f);
+                    data.meta = make_float4(age, 1.f, lerp(select(keep_s > 0.f, 0.f, max(max(aslow, reset), .1f)), prior, s.w), 0.f);
                 };
             };
         }
@@ -307,6 +320,7 @@ static Shader<void(FilterParam)> compile_temporal_pass(Device &device, bool shar
             size_quality *= size_quality; size_quality *= size_quality;
             footprint *= lerp(saturate(size_quality), .1f, 1.f);
             Float history_length = min(surface.length + 1.f, 255.f);
+            Float specular_limit = history_length;
             Float age_support = footprint;
             if (compact) {
                 // A sparse continuation has no stable receiver beyond the last
@@ -328,6 +342,16 @@ static Shader<void(FilterParam)> compile_temporal_pass(Device &device, bool shar
                 // fast-history interval, fading it out as parallax grows.
                 limit = select((g.identity.w & Transmission) != 0u && g.identity.z != 1u,
                                limit + responsive * saturate(1.f - parallax / 5.f), limit);
+                // Half-rate GI shares one draw across a 2x2 footprint. Preserve
+                // accumulated observations on a continuous primary surface only
+                // when the whole Catmull-Rom footprint passed reprojection.
+                // Glossy reflections still need the original parallax response.
+                specular_limit = lerp(saturate(1.f - parallax), limit, history_length);
+                Bool opaque = (g.identity.w & (Transmission | SplitResidual | TruncatedSuffix)) == 0u && g.identity.z == 1u;
+                Bool reliable = p.half_resolution_gi != 0u && opaque && surface.bicubic != 0.f &&
+                                dot(normal, surface.normal_roughness.xyz()) > .98f;
+                specular_limit = select(reliable && roughness > .65f, history_length, specular_limit);
+                limit = select(reliable, history_length, limit);
                 history_length = min(history_length, lerp(saturate(1.f - parallax), limit, history_length));
             }
 
@@ -444,6 +468,11 @@ static Shader<void(FilterParam)> compile_temporal_pass(Device &device, bool shar
                     limit_peak(noisy_d, surface.diffuse);
                     limit_peak(noisy_s, surface.specular);
                 };
+                Bool valid = p.half_resolution_gi != 0u && p.history_valid != 0u && surface.footprint > .25f;
+                Float keep_s = gi_history_weight(valid, noisy_d.w, g.identity.w);
+                Float keep_d = select(noisy_d.w == -2.f, keep_s, 0.f);
+                noisy_d.xyz() = lerp(keep_d, noisy_d.xyz(), surface.diffuse.xyz());
+                noisy_s = lerp(keep_s, noisy_s, make_float4(surface.specular.xyz(), surface.hit));
             }
             Float ld = luminance(noisy_d.xyz()), ls = luminance(noisy_s.xyz());
             Float alpha_d = max(1.f / (1.f + p.settings.diffuse_history), 1.f / history_length);
@@ -557,8 +586,8 @@ static Shader<void(FilterParam)> compile_temporal_pass(Device &device, bool shar
             };
             Float confidence_s = cast<float>(surface.footprint > 0.f) *
                                  encoding_normal_weight(view, previous_view, lobe_angle * nov / p.framerate_scale, 0.f, 0.f, false);
-            Float frames = min(p.settings.specular_history, history_length);
-            Float fast_frames = min(p.settings.specular_fast_history, history_length);
+            Float frames = min(p.settings.specular_history, min(history_length, specular_limit));
+            Float fast_frames = min(p.settings.specular_fast_history, min(history_length, specular_limit));
             Float alpha_s = max(1.f - confidence_s, 1.f / (1.f + frames));
             Float alpha_sf = max(alpha_s, 1.f / (1.f + fast_frames));
             Float alpha_v = max(1.f - confidence_v, 1.f / (1.f + frames));
