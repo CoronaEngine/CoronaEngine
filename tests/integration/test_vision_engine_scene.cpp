@@ -1047,16 +1047,21 @@ struct VisionEngineSceneTest {
         prepare(first_camera, CameraVisionDenoiser::ReBLUR);
         expect(pipeline.frame_buffer() == reblur_framebuffer.get() && pipeline.frame_index() == reblur_history,
                "reapplying the same denoiser must preserve compiled kernels and history");
-        const auto parameters = vision::DataWrap::parse(R"({"max_history":12,"fast_history":4,"history_fix_frames":2,"history_fix_stride":8,"diffuse_prepass":0,"specular_prepass":25,"min_radius":2,"max_radius":20,"lobe_fraction":0.25,"roughness_fraction":0.5,"plane_sensitivity":0.125,"min_hit_weight":0.5,"stabilization":0.5,"reconstruction":2,"anti_firefly":false,"antilag_sigma":2,"antilag_sensitivity":1})");
+        const auto parameters = vision::DataWrap::parse(R"({"max_history":12,"fast_history":4,"moving_max_history":9,"moving_fast_history":3,"history_fix_frames":2,"history_fix_stride":8,"diffuse_prepass":0,"specular_prepass":25,"min_radius":2,"max_radius":20,"lobe_fraction":0.25,"roughness_fraction":0.5,"plane_sensitivity":0.125,"min_hit_weight":0.5,"stabilization":0.5,"reconstruction":2,"anti_firefly":false,"antilag_sigma":2,"antilag_sensitivity":1})");
         expect(system.prepare_vision_camera_view(system.active_vision_runtime(), first_camera,
                    16, 16, true, false, true, CameraVisionDenoiser::ReBLUR, parameters),
                "REBLUR parameters must update a live view");
         expect(pipeline.frame_buffer() == reblur_framebuffer.get() && pipeline.frame_index() == 0,
                "parameter edits must reset history without recreating the framebuffer");
         auto* filter = dynamic_cast<vision::IlluminationIntegrator*>(pipeline.renderer().integrator().get())->denoiser();
-        const auto applied = filter->reblur_settings();
+        auto applied = filter->reblur_settings();
+        if (std::string_view(algorithm) == "rt") {
+            expect(applied.contains("direct") && applied["direct"] == parameters,
+                   "ReSTIR direct lighting must receive all REBLUR overrides");
+            applied.erase("direct");
+        }
         expect(applied == parameters,
-               "all seventeen editor values must reach the actual REBLUR filter");
+               "all nineteen editor values must reach the actual REBLUR filter");
         vision::DenoiserDesc reblur_desc{"ReBLUR"};
         for (const auto& [key, value] : applied.items()) reblur_desc.set_value(key, value);
         const auto source_filter = vision::Node::create_shared<vision::Denoiser>(reblur_desc);
