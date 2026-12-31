@@ -57,6 +57,7 @@ namespace vision{float PDF_wi(float p,Float3 n,Float3 delta){return p*dot(delta,
 constexpr uint two_sided_emission=2u;
 struct Uint4 {uint x,y,z,w;};
 struct LightContext {
+    bool has_environment{true};
     uint environment_index{5u};
     bool has_two_sided_emitters{};
     struct {Uint4 read(uint,bool)const{return {};}} light_primitives;
@@ -200,6 +201,12 @@ void resolved_test(){
     auto c=evaluate_light_point(ctx,2u,area.emission,area.point,Surface{{0,0,1}});
     require(b.pdf==1.f && b.radiance.z==3.f && c.pdf==.25f && c.radiance.z==12.f,
             "each receiver needs its own solid-angle density");
+    ctx.has_environment=false;
+    ctx.environment_index=InvalidUI32;
+    const auto dark=resolve_light(ctx,2u,{});
+    auto d=evaluate_light_point(ctx,2u,dark.emission,dark.point,Surface{});
+    require(d.pdf==b.pdf && d.radiance.z==b.radiance.z && !d.infinite,
+            "disabling the sky must preserve the finite emitter");
     tri.p0_nx.w=.25f;
     tri.p1_ny.w=-.5f;
     auto p=resolve_light(ctx,2u,{.25f,.5f}).point;
@@ -322,8 +329,8 @@ struct Environment{
  LightEvalContext compute_light_eval_context(const LightSampleContext&,Float2)const{++contexts;return{{1,0,0},{},0};}
 };
 struct MockLightSampler{
- Environment env;uint dispatches{};
- const Environment*env_light()const{return &env;}
+ Environment env;uint dispatches{};bool bound{true};
+ const Environment*env_light()const{return bound?&env:nullptr;}
  template<class F>void dispatch_environment(F f){++dispatches;f(&env);}
 };
 struct Renderer{MockLightSampler lights;MockLightSampler*light_sampler(){return &lights;}};
@@ -331,8 +338,11 @@ struct Toolkit{static Renderer&renderer(){static Renderer value;return value;}};
 '''
     fixture=r'''
 void delta_test(){
- auto&lights=Toolkit::renderer().lights;lights.env.delta=true;
- Float2 random{.1234567f,.9876543f};auto unchanged=sample_environment_uv(random);
+ auto&lights=Toolkit::renderer().lights;lights.bound=false;
+ Float2 random{.1234567f,.9876543f};auto absent=sample_environment_uv(random);
+ require(absent.x==random.x&&absent.y==random.y&&lights.dispatches==0,"absent sky cannot dispatch an HDR warp");
+ lights.bound=true;lights.env.delta=true;
+ auto unchanged=sample_environment_uv(random);
  require(unchanged.x==random.x&&unchanged.y==random.y,"delta keeps original uncanonicalized world UV");
  require(lights.dispatches==0&&lights.env.samples==0&&lights.env.contexts==0,"delta bypasses unsupported HDR warp");
  lights.env.delta=false;auto sampled=sample_environment_uv(random);

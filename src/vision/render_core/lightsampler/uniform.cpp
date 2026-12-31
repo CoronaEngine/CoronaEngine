@@ -10,10 +10,7 @@ namespace vision {
 class UniformLightSampler : public LightSampler {
 protected:
     [[nodiscard]] Float PMF_(const LightSampleContext &lsc, const Uint &index) const noexcept override {
-        if (env_separate_) {
-            return 1.f / punctual_light_num();
-        }
-        return 1.f / light_num();
+        return as<float>(selection_.read(selection_pmf, false));
     }
 
 public:
@@ -22,14 +19,10 @@ public:
     VS_MAKE_PLUGIN_NAME_FUNC
     [[nodiscard]] SampledLight select_light_(const LightSampleContext &lsc, const Float &u) const noexcept override {
         SampledLight ret;
-        if (env_separate_) {
-            ret.light_index = min(u * float(punctual_light_num()), float(punctual_light_num()) - 1);
-            ret.light_index = correct_index(ret.light_index);
-            ret.PMF = 1.f / punctual_light_num();
-        } else {
-            ret.light_index = min(u * float(light_num()), float(light_num()) - 1);
-            ret.PMF = 1.f / light_num();
-        }
+        const Float count = cast<float>(selection_.read(selection_count, false));
+        ret.light_index = min(u * count, count - 1.f);
+        ret.light_index = correct_index(ret.light_index);
+        ret.PMF = PMF_(lsc, ret.light_index);
         return ret;
     }
 };

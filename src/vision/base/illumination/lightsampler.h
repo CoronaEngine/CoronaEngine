@@ -44,6 +44,17 @@ protected:
     bool env_separate_{false};
     float env_prob_{};
 
+    // One table per renderer. The header is followed by the first flat
+    // instance index of each topology, in LightManager::tidy_up order.
+    static constexpr uint selection_count = 0u;
+    static constexpr uint selection_pmf = 1u;
+    static constexpr uint environment_index = 2u;
+    static constexpr uint environment_pmf = 3u;
+    static constexpr uint topology_bases = 4u;
+    GpuBuffer<uint> selection_;
+    [[nodiscard]] Uint device_env_index() const noexcept { return selection_.read(environment_index, false); }
+    [[nodiscard]] Float device_env_prob() const noexcept { return as<float>(selection_.read(environment_pmf, false)); }
+
 protected:
     [[nodiscard]] virtual SampledLight select_light_(const LightSampleContext &lsc, const Float &u) const noexcept = 0;
     [[nodiscard]] virtual Float PMF_(const LightSampleContext &lsc, const Uint &index) const noexcept = 0;

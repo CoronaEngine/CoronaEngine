@@ -82,6 +82,62 @@ inline vision::Device& world_bounds_test_device() {
     return device;
 }
 
+// The same two light topologies must address different flat ranges without
+// embedding the number of area emitters in the program.
+inline void uniform_light_layout_regression() {
+    using namespace vision;
+    auto& device = world_bounds_test_device();
+    for (uint areas : {1u, 4u}) {
+        auto desc = make_empty_project_desc();
+        desc.renderer_desc.light_sampler_desc.sub_type = "uniform";
+        desc.renderer_desc.render_setting.polymorphic_mode = ETopology;
+        for (uint i = 0; i <= areas; ++i) {
+            LightDesc light;
+            light.init(ParameterSet{DataWrap::parse(i == areas
+                ? R"({"type":"spherical","param":{"color":[1,1,1]}})"
+                : R"({"type":"area","param":{"width":1,"height":1,"color":[1,1,1]}})")});
+            desc.scene_desc.light_descs.push_back(light);
+        }
+        auto pipeline = std::make_shared<WorldBoundsProbePipeline>(desc.pipeline_desc);
+        pipeline->initialize_(desc.pipeline_desc);
+        pipeline->init_project(desc);
+        pipeline->frame_buffer()->set_enable_accumulation(false);
+        auto& scene = pipeline->scene();
+        scene.register_instance_meshes();
+        scene.tidy_up();
+        scene.fill_instances();
+        pipeline->prepare_geometry();
+        pipeline->renderer().prepare_lights(scene);
+        pipeline->upload_scene_bindless_array();
+        pipeline->upload_bindless_array();
+        auto& sampler = pipeline->renderer().light_sampler();
+        const uint count = areas + 1u;
+        expect(sampler->light_num() == count && sampler->lights().topology_num() == 2u,
+               "light layout fixture requires area instances and one sky");
+        Kernel probe = [&](BufferVar<uint4> output, Uint size) {
+            const Uint i = dispatch_id();
+            LightSampleContext ref{make_float3(0.f), make_float3(0, 1, 0), make_float3(0, 1, 0)};
+            auto pick = sampler->select_light(ref, (cast<float>(i) + .5f) / cast<float>(size));
+            auto [type, instance] = sampler->extract_light_id(pick.light_index);
+            output.write(i, make_uint4(type, instance, sampler->combine_to_light_index(type, instance),
+                                       as<uint>(pick.PMF)));
+        };
+        auto shader = device.compile(probe, "uniform_light_layout");
+        auto output = device.create_buffer<uint4>(count, "uniform light results");
+        vector<uint4> host(count);
+        pipeline->stream() << shader(output, count).dispatch(count) << output.download(host.data())
+                           << synchronize() << commit();
+        for (uint i = 0; i < count; ++i) {
+            const auto expected = sampler->lights().topology_index(sampler->lights()[i].get());
+            expect(host[i].x == expected && host[i].z == i, "light selection and topology round trip");
+            expect(host[i].y == (expected ? i - sampler->lights().instance_num(0u) : i),
+                   "light index within its topology");
+            expect(std::abs(ocarina::bit_cast<float>(host[i].w) - 1.f / count) < 1e-6f,
+                   "uniform PMF must track the current scene");
+        }
+    }
+}
+
 inline void check_shared_area_light_instances(vision::Pipeline& pipeline, const vision::SP<vision::Mesh>& mesh) {
     using namespace vision;
     auto& scene = pipeline.scene();
