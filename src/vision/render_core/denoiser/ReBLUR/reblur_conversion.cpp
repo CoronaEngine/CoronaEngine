@@ -101,7 +101,7 @@ void emit_pack_pixel(const Var<Dispatch> &p, const Var<Guide> &guide, const Floa
     };
 }
 
-PassShader compile_pack(Device &device) {
+KernelJob<PassShader> make_pack() {
     Kernel kernel = [](Var<Dispatch> p) {
         configure_block(16u, 8u);
         Uint2 pixel = dispatch_idx().xy();
@@ -124,11 +124,11 @@ PassShader compile_pack(Device &device) {
         guide.specular_factor = std::as_const(p.external.guide).load_as<float4>(field_bytes * ulong(4) + element_offset);
         pack_valid_pixel(p, guide, index, position, Float2{make_float2(-1.f)});
     };
-    return device.compile(kernel, "REBLUR-EDSL-Pack");
+    return {std::move(kernel), "REBLUR-EDSL-Pack"};
 }
 
-PassShader compile_unpack(Device &device, bool compact_guide) {
-    auto compile = [&]<bool compact>() {
+KernelJob<PassShader> make_unpack(bool compact_guide) {
+    auto make = []<bool compact>() -> KernelJob<PassShader> {
     Kernel kernel = [](Var<Dispatch> p) {
         configure_block(16u, 8u);
         Uint2 pixel = dispatch_idx().xy();
@@ -183,9 +183,9 @@ PassShader compile_unpack(Device &device, bool compact_guide) {
             };
         };
     };
-    return device.compile(kernel, "REBLUR-EDSL-Unpack");
+    return {std::move(kernel), "REBLUR-EDSL-Unpack"};
     };
-    return compact_guide ? compile.operator()<true>() : compile.operator()<false>();
+    return compact_guide ? make.operator()<true>() : make.operator()<false>();
 }
 
 namespace {
@@ -299,29 +299,29 @@ void emit_composing_unpack(Var<Dispatch> &p, Var<Composition> &composition) {
 }
 } // namespace
 
-ComposingUnpackShader compile_unpack_and_compose(Device &device, bool compact_guide) {
+KernelJob<ComposingUnpackShader> make_unpack_and_compose(bool compact_guide) {
     // Keep the large EDSL body outside generic lambdas: MSVC 19.44 ICEs when
     // the nested generic compiler lambda instantiates both parameter structs.
     if (compact_guide) {
         Kernel kernel = [](Var<Dispatch> p, Var<ComposeParam> composition) {
             emit_composing_unpack<true>(p, composition);
         };
-        return device.compile(kernel, "REBLUR-EDSL-Unpack");
+        return {std::move(kernel), "REBLUR-EDSL-Unpack"};
     }
     Kernel kernel = [](Var<Dispatch> p, Var<ComposeParam> composition) {
         emit_composing_unpack<false>(p, composition);
     };
-    return device.compile(kernel, "REBLUR-EDSL-Unpack");
+    return {std::move(kernel), "REBLUR-EDSL-Unpack"};
 }
 
-RestirUnpackShader compile_unpack_restir(Device &device) {
+KernelJob<RestirUnpackShader> make_unpack_restir() {
     Kernel kernel = [](Var<Dispatch> p, Var<RestirComposeParam> composition) {
         emit_composing_unpack<true>(p, composition);
     };
-    return device.compile(kernel, "REBLUR-EDSL-Unpack-ComposeStablePlanes");
+    return {std::move(kernel), "REBLUR-EDSL-Unpack-ComposeStablePlanes"};
 }
 
-BatchedUnpackShader compile_unpack_batch(Device &device) {
+KernelJob<BatchedUnpackShader> make_unpack_batch() {
     Kernel kernel = [](Var<Dispatch> p, Var<BatchUnpackParam> batch) {
         configure_block(16u, 8u);
         Uint2 pixel = dispatch_idx().xy();
@@ -367,6 +367,6 @@ BatchedUnpackShader compile_unpack_batch(Device &device) {
         }
         composition.output.write(index, make_float4(total, 1.f));
     };
-    return device.compile(kernel, "REBLUR-EDSL-Unpack-BatchCompose");
+    return {std::move(kernel), "REBLUR-EDSL-Unpack-BatchCompose"};
 }
 } // namespace vision::reblur::edsl

@@ -169,6 +169,9 @@ cmake --build --preset examples-relwithdebinfo --target corona_engine
 超分开启时按一半宽高渲染。插帧仅用于非累积模式的实时窗口，截图和累积渲染不插帧。
 这些开关不改变降噪设置，也不影响 SSAT 和光场视图。
 
+ReBLUR 的独立计算内核默认使用最多 4 个线程并行编译，包含调用线程。
+可设置 `CORONA_KERNEL_COMPILE_WORKERS=1` 进行串行对照，或指定 2 到 8 个线程。
+线程数受硬件并发度限制。这一设置只控制编译，不改变 GPU 通道的执行顺序。
 ## 运行日志
 
 默认情况下，`corona_engine` 控制台显示启动与退出通知、警告和错误。

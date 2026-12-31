@@ -1,5 +1,6 @@
 #include "reblur_dispatch.h"
 #include "reblur_params.h"
+#include "dsl/compiler/compute.h"
 #include "math/half.h"
 #include <algorithm>
 #include <charconv>
@@ -15,6 +16,17 @@
 
 namespace vision::reblur {
 namespace {
+unsigned compile_workers() {
+    if (const char *value = std::getenv("CORONA_KERNEL_COMPILE_WORKERS")) {
+        unsigned count{};
+        const auto end = value + std::strlen(value);
+        const auto parsed = std::from_chars(value, end, count);
+        if (parsed.ec == std::errc{} && parsed.ptr == end && count > 0)
+            return std::min(count, 8u);
+    }
+    return 4;
+}
+
 void require_edsl(bool condition, const char *message) {
     if (!condition) throw std::runtime_error(std::string("ReBLUR: ") + message);
 }
@@ -94,17 +106,30 @@ struct ReblurDispatcher::Impl {
     }
     const bool diagnostic = diagnostic_mode();
     edsl::PassShader pack, unpack, classify, reconstruct3, reconstruct5, stabilization;
+    struct CompileBatch {
+        Device &device;
+        std::vector<std::function<void()>> jobs;
+
+        template<class S>
+        void enqueue(S &destination, edsl::KernelJob<S> job) {
+            jobs.emplace_back([this, &destination, job = std::move(job)] {
+                destination = device.compile(job.kernel, job.name, job.options);
+            });
+        }
+        void run() { ocarina::compile_independent_kernels(jobs, compile_workers()); }
+    };
     // Native Pack encodes material 0 in every normal, including invalid pixels.
     // External packed replay may carry arbitrary material IDs.
     struct MaterialPasses {
         edsl::PassShader prepass, temporal, history_fix, blur, post, post_no_ts;
-        void compile(Device &device, bool uniform_material) {
-            prepass = edsl::compile_prepass(device, uniform_material);
-            temporal = edsl::compile_temporal(device, uniform_material);
-            history_fix = edsl::compile_history_fix(device, uniform_material);
-            blur = edsl::compile_blur(device, false, true, uniform_material);
-            post = edsl::compile_blur(device, true, true, uniform_material);
-            post_no_ts = edsl::compile_blur(device, true, false, uniform_material);
+        void enqueue(CompileBatch &batch, bool uniform_material) {
+            // Start the expensive passes first to reduce idle time at the end.
+            batch.enqueue(history_fix, edsl::make_history_fix(uniform_material));
+            batch.enqueue(temporal, edsl::make_temporal(uniform_material));
+            batch.enqueue(post, edsl::make_blur(true, true, uniform_material));
+            batch.enqueue(post_no_ts, edsl::make_blur(true, false, uniform_material));
+            batch.enqueue(blur, edsl::make_blur(false, true, uniform_material));
+            batch.enqueue(prepass, edsl::make_prepass(uniform_material));
         }
     } native_passes, replay_passes;
     edsl::ComposingUnpackShader unpack_compose;
@@ -164,16 +189,20 @@ struct ReblurDispatcher::Impl {
         require_edsl(library.versionMajor == 4u && library.versionMinor == 14u && library.versionBuild == 3u &&
             library.normalEncoding == reblur_cpu::NormalEncoding::R10_G10_B10_A2_UNORM && library.roughnessEncoding == reblur_cpu::RoughnessEncoding::LINEAR,
             "incompatible REBLUR CPU scheduler");
-        pack = edsl::compile_pack(device); unpack = edsl::compile_unpack(device, compact_guide);
+        CompileBatch batch{device, {}};
+        native_passes.enqueue(batch, true);
+        batch.enqueue(reconstruct5, edsl::make_reconstruction(true));
+        batch.enqueue(stabilization, edsl::make_stabilization(has_base_color_metalness));
+        batch.enqueue(pack, edsl::make_pack());
+        batch.enqueue(reconstruct3, edsl::make_reconstruction(false));
+        batch.enqueue(unpack, edsl::make_unpack(compact_guide));
         if (compact_guide) {
-            unpack_compose = edsl::compile_unpack_and_compose(device, true);
-            unpack_restir = edsl::compile_unpack_restir(device);
-            unpack_batch = edsl::compile_unpack_batch(device);
+            batch.enqueue(unpack_compose, edsl::make_unpack_and_compose(true));
+            batch.enqueue(unpack_restir, edsl::make_unpack_restir());
+            batch.enqueue(unpack_batch, edsl::make_unpack_batch());
         }
-        classify = edsl::compile_classify(device);
-        reconstruct3 = edsl::compile_reconstruction(device, false); reconstruct5 = edsl::compile_reconstruction(device, true);
-        native_passes.compile(device, true);
-        stabilization = edsl::compile_stabilization(device, has_base_color_metalness);
+        batch.enqueue(classify, edsl::make_classify());
+        batch.run();
     }
     Storage allocate(uint2 size, reblur_cpu::Format format) {
         PixelStorage storage;
@@ -345,7 +374,9 @@ struct ReblurDispatcher::Impl {
             // they are empty boundary dispatches, never format conversions.
             replay_begin = device.compile(begin_boundary, "REBLUR-EDSL-Pack");
             replay_end = device.compile(end_boundary, "REBLUR-EDSL-Unpack");
-            replay_passes.compile(device, false);
+            CompileBatch batch{device, {}};
+            replay_passes.enqueue(batch, false);
+            batch.run();
             replay_boundaries_ready = true;
         }
         edsl::Dispatch parameters{}; parameters.external.size = size;

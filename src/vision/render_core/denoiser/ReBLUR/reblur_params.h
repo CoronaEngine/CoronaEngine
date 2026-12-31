@@ -180,21 +180,30 @@ inline constexpr ShaderCompileOptions uniform_pass_options{.prefer_uniform_argum
 using ComposingUnpackShader = Shader<void(Dispatch, ComposeParam)>;
 using RestirUnpackShader = Shader<void(Dispatch, RestirComposeParam)>;
 using BatchedUnpackShader = Shader<void(Dispatch, BatchUnpackParam)>;
+
+// Keep graph construction on the EDSL owner thread. Workers receive a fully
+// constructed kernel, never a lambda that calls Function::define_kernel.
+template<class S> struct KernelJob;
+template<class Signature> struct KernelJob<Shader<Signature>> {
+    Kernel<Signature> kernel;
+    const char *name;
+    ShaderCompileOptions options{};
+};
 // Emit the unchanged format conversion while scene guides are still in registers.
 void emit_pack_radiance(const Var<Dispatch> &p, const Int2 &position, const Float4 &diffuse_depth,
                         const Float4 &specular_roughness, Float4 diffuse, Float4 specular, bool paired = false);
 void clear_pack_geometry(const Var<Dispatch> &p, const Int2 &position);
 void emit_pack_pixel(const Var<Dispatch> &parameters, const Var<Guide> &guide, const Float2 &repaired_hits);
-PassShader compile_pack(Device &device);
-PassShader compile_unpack(Device &device, bool compact_guide = false);
-ComposingUnpackShader compile_unpack_and_compose(Device &device, bool compact_guide = true);
-RestirUnpackShader compile_unpack_restir(Device &device);
-BatchedUnpackShader compile_unpack_batch(Device &device);
-PassShader compile_classify(Device &device);
-PassShader compile_reconstruction(Device &device, bool is_5x5);
-PassShader compile_prepass(Device &device, bool uniform_material);
-PassShader compile_blur(Device &device, bool post, bool temporal_stabilization, bool uniform_material);
-PassShader compile_temporal(Device &device, bool uniform_material);
-PassShader compile_history_fix(Device &device, bool uniform_material);
-PassShader compile_stabilization(Device &device, bool has_base_color_metalness);
+KernelJob<PassShader> make_pack();
+KernelJob<PassShader> make_unpack(bool compact_guide = false);
+KernelJob<ComposingUnpackShader> make_unpack_and_compose(bool compact_guide = true);
+KernelJob<RestirUnpackShader> make_unpack_restir();
+KernelJob<BatchedUnpackShader> make_unpack_batch();
+KernelJob<PassShader> make_classify();
+KernelJob<PassShader> make_reconstruction(bool is_5x5);
+KernelJob<PassShader> make_prepass(bool uniform_material);
+KernelJob<PassShader> make_blur(bool post, bool temporal_stabilization, bool uniform_material);
+KernelJob<PassShader> make_temporal(bool uniform_material);
+KernelJob<PassShader> make_history_fix(bool uniform_material);
+KernelJob<PassShader> make_stabilization(bool has_base_color_metalness);
 }
