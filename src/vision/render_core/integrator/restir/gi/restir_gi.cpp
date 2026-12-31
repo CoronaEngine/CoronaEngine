@@ -373,10 +373,10 @@ void ReSTIRGI::compile_temporal() noexcept {
                     // Without a fresh draw, keep the validated history up to
                     // its configured limit. A new draw can retire it earlier.
                     Uint max_age = param.max_age;
-                    $if(input.M != 0u && param.temporal != 0u && param.restir_gi_vary_age != 0u) {
+                    $if(input.M != 0u && param.restir_gi_vary_age != 0u) {
                         max_age = cast<uint>(cast<float>(max_age) * (.5f + .5f * reuse.next_1d()));
                     };
-                    $if(param.temporal != 0u) {
+                    {
                         // Corona stores current-minus-previous pixel motion.
                         const Uint2 packed_motion = restir_gi_prefix_aux_.read(index).packed_motion;
                         Float2 motion = make_float2(f16tof32(packed_motion.x & 0xffffu),
@@ -457,7 +457,9 @@ void ReSTIRGI::compile_temporal() noexcept {
                         restir_gi::finalize(result, 1.f, selected_target * cast<float>(result.M));
                     }
                 };
-                resample();
+                // Without temporal reuse, forward the original proposal, including zero draws.
+                $if(param.temporal != 0u) { resample(); }
+                $else { result = input; };
             };
         };
         // The flag is dispatch-uniform: every padded lane reaches both native
@@ -504,9 +506,10 @@ void ReSTIRGI::compile_spatial(const DirectShading &shade_direct) {
         auto surface = read_pt_surface(index, frame);
         auto temporal = pipeline()->bindless_array().buffer_var<ReservoirCodec::storage_type>(reservoir_slot(0u));
         auto packed_input = field2d_view(temporal).read_at(index);
-        auto input = ReservoirCodec::decode(packed_input);
-        ReSTIRGIReservoirVar result;
-        $if(surface.valid) {
+        auto packed_result = packed_input;
+        $if(surface.valid && param.spatial != 0u) {
+            auto input = ReservoirCodec::decode(packed_input);
+            ReSTIRGIReservoirVar result;
             Interaction it = surface.it;
             auto resample = [&]() {
                 Float selected_target = 0.f;
@@ -571,22 +574,15 @@ void ReSTIRGI::compile_spatial(const DirectShading &shade_direct) {
                 }
             };
             resample();
+            packed_result = ReservoirCodec::encode(result);
             // Principled can reorient a two-sided shading frame during evaluation.
             // Final shading must start from the original decoded receiver.
             surface.it.shading = it.shading;
         };
         auto history = pipeline()->bindless_array().buffer_var<ReservoirCodec::storage_type>(reservoirs_.index_var() + 1u);
-        // Keep SDK32 quantization for both current shading and next-frame temporal reuse.
-        auto packed_result = ReservoirCodec::encode(result);
-        // A refracted footprint can stretch across many pixels. Feeding
-        // spatial winners back into history spreads a rare bright path
-        // repeatedly. Shade this frame with the spatial result, but reuse
-        // only the temporal reservoir on paths that crossed glass.
-        $if(surface.transmission_path()) {
-            field2d_view(history).write_at(index, packed_input);
-        } $else {
-            field2d_view(history).write_at(index, packed_result);
-        };
+        // Shade with the spatial winner once. Feeding it back into history
+        // would repeatedly spread bright paths across silhouettes.
+        field2d_view(history).write_at(index, packed_input);
         Float3 radiance = make_float3(0.f);
         if (retain_raw_) radiance = restir_gi_bypass_.read(index).xyz();
         Float3 specular = radiance;
