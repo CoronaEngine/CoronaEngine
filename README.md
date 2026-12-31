@@ -162,6 +162,13 @@ cmake --build --preset examples-relwithdebinfo --target corona_engine
 批处理返回码为 `0` 成功、`1` 运行或脚本失败、`2` 参数无效。可在仓库根目录运行
 `python tests/tools/engine_cli_smoke.py <可执行文件路径> --editor` 验证编辑器发行目录。仅检查原生命令时省略 `--editor`。
 
+## 渲染分辨率与插帧
+
+默认按相机的目标分辨率逐帧渲染，关闭超分和插帧。可以通过相机的 `super_resolution` 和
+`frame_generation` 分别开启这两项功能，也可以在启动前设置 `CORONA_VISION_MOB_FGSR=1` 为所有普通视图同时开启。
+超分开启时按一半宽高渲染。插帧仅用于非累积模式的实时窗口，截图和累积渲染不插帧。
+这些开关不改变降噪设置，也不影响 SSAT 和光场视图。
+
 ## 运行日志
 
 默认情况下，`corona_engine` 控制台显示启动与退出通知、警告和错误。

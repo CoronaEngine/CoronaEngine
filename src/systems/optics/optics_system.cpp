@@ -2299,8 +2299,9 @@ void OpticsSystem::run_vision_frame(uint64_t frame_index,
                 // SSAT and light fields have their own pixel layout and resolve.
                 const bool image_view = runtime.mode != CameraVisionRenderMode::SSAT &&
                                         input_buffer && input_buffer->impl_type() == "normal";
-                const bool upscale = image_view && camera.vision_super_resolution;
-                const bool paired = image_view && camera.vision_frame_generation && camera.window &&
+                const bool mob_fgsr = image_view && env_flag_enabled("CORONA_VISION_MOB_FGSR");
+                const bool upscale = image_view && (camera.vision_super_resolution || mob_fgsr);
+                const bool paired = image_view && (camera.vision_frame_generation || mob_fgsr) && camera.window &&
                                     !screenshot_pending && !camera.vision_accumulation;
                 const auto render_width = upscale ? (camera.width + 1u) / 2u : camera.width;
                 const auto render_height = upscale ? (camera.height + 1u) / 2u : camera.height;
