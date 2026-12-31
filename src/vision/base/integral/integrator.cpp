@@ -556,9 +556,27 @@ Float3 IlluminationIntegrator::Li(RayState rs, Float scatter_pdf, const Uint &ma
     };
 
     Float eta_scale = 1.f;
-    $for(Int bounces = 0; bounces < max_depth; ++bounces) {
-        continuation_ready = false;
+    // Material dispatch emits one case per topology. Count compiled lobes, not
+    // instances: a single-lobe metal is cheaper than a layered material.
+    uint compiled_lobes = 0u;
+    if (hc.complete_terminal_direct && mis_mode_ == MISMode::EBoth) {
+        scene().materials().for_each_representative([&](const Material *material) {
+            if (auto layers = dynamic_cast<const gi_principled::ReceiverLayers *>(material)) {
+                compiled_lobes += layers->compiled_lobe_count();
+            }
+        });
+    }
+    // On RTX 3070 Ti, small kernels are faster without the extra loop exit.
+    const bool fuse_terminal = compiled_lobes >= 9u;
+    // Include the terminal segment only if there was a scatter to complete.
+    $for(Int bounces = 0; fuse_terminal ? (max_depth > 0u && bounces <= max_depth)
+                                       : bounces < max_depth; ++bounces) {
+        if (!fuse_terminal) continuation_ready = false;
         mis_bsdf(bounces, true);
+        // Only surviving paths reach the terminal light hit. Never scatter here.
+        if (fuse_terminal) {
+            $if(bounces == max_depth) { $break; };
+        }
         Env::instance().set("bounces", bounces);
         comment("estimate direct lighting");
         comment("sample light");
@@ -816,11 +834,13 @@ Float3 IlluminationIntegrator::Li(RayState rs, Float scatter_pdf, const Uint &ma
         scatter_pdf = bsdf_sample.eval.pdf();
         if (gi_previous_delta) *gi_previous_delta = BxDFFlag::is_specular(bsdf_sample.eval.flags);
         rs = it.spawn_ray_state(bsdf_sample.wi);
-        continuation_ready = true;
-        continuation_depth = bounces + 1u;
+        if (!fuse_terminal) {
+            continuation_ready = true;
+            continuation_depth = bounces + 1u;
+        }
     };
 
-    if ((only_direct || hc.complete_terminal_direct) && mis_mode_ == MISMode::EBoth) {
+    if (!fuse_terminal && (only_direct || hc.complete_terminal_direct) && mis_mode_ == MISMode::EBoth) {
         /// Supplement only direct light BSDF sampling
         if (hc.complete_terminal_direct) {
             $if(continuation_ready && continuation_depth == max_depth && max_depth > 0u) {

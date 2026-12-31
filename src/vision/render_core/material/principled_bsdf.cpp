@@ -549,6 +549,10 @@ public:
     explicit PrincipledBSDF(const MaterialDesc &desc)
         : Material(desc), two_sided_(desc["two_sided"].as_bool(false)) {}
 
+    [[nodiscard]] uint compiled_lobe_count() const noexcept override {
+        return static_cast<uint>(std::count(switches_.begin(), switches_.end(), true));
+    }
+
     [[nodiscard]] bool uses_sheen_or_coat() const noexcept override {
         return switches_[ESheen] || switches_[ECoat];
     }
