@@ -35,7 +35,7 @@ public:
     bool restir_di_needs_compile_=false;
     std::shared_ptr<Node>di_settings_=std::make_shared<Node>(),indirect_=std::make_shared<Node>();
     DataWrap scene_restir_settings_;
-    explicit Harness(uint depth){max_depth_=depth;__CONSTRUCTOR__ scene_restir_settings_=settings();}
+    explicit Harness(uint depth){max_depth_=depth;__CONSTRUCTOR__ indirect_->data["resolution_divisor"]=2u; scene_restir_settings_=settings();}
     void update_data(){apply_count++;}void upload_immediately(){}
     DataWrap illumination_settings()const __ILLUMINATION_SETTINGS__
     static bool merge_illumination_setting(DataWrap& candidate,const std::string& key,const DataWrap& value) __COMMON_MERGE__
@@ -49,6 +49,10 @@ int main(){
     Harness h(16);
     require(h.max_depth_.hv()==15&&h.settings()["max_depth"]==16,"Constructor/getter public total-depth mismatch");
     require(!h.set_settings({{"max_depth",16},{"min_depth",5},{"rr_threshold",1}}),"Identical public settings should be no-op");
+    require(h.set_settings({{"indirect",{{"resolution_divisor",1}}}}),"Full GI should be selectable");
+    for(auto bad:{0,3})
+        require(!h.set_settings({{"indirect",{{"resolution_divisor",bad}}}}),"Invalid GI divisor accepted");
+    require(h.settings()["indirect"]["resolution_divisor"]==1,"Invalid GI divisor mutated settings");
     for(uint depth=1;depth<=128;++depth){
         h.set_settings({{"max_depth",depth}});
         require(h.max_depth_.hv()==depth-1&&h.settings()["max_depth"]==depth,"Setter/getter failed total-to-suffix roundtrip");

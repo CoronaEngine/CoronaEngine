@@ -90,6 +90,18 @@ class ReSTIRGI final : public ReSTIR {
     bool compact_radiance_{};
     bool radiance_prepared_{};
     bool retain_raw_{true};
+    uint resolution_divisor_{1u};
+    [[nodiscard]] uint2 sampling_extent(uint2 full) const noexcept {
+        return half_resolution() ? make_uint2((full.x + 1u) / 2u, (full.y + 1u) / 2u) : full;
+    }
+    void upsample(const Uint2 &pixel, const Uint &index, const Uint &frame, const Uint2 &grid) const noexcept;
+    void allocate_samples() noexcept;
+    void resize_sampling_grid() noexcept;
+    [[nodiscard]] Uint2 sample_pixel(const Uint2 &cell, const Uint &frame) const noexcept;
+    [[nodiscard]] Uint sample_index(const Uint2 &pixel) const noexcept;
+    [[nodiscard]] restir_gi::NativeReblurStorage half_signals() const noexcept;
+    mutable restir::ScreenField<float4> half_diffuse_, half_specular_;
+    Shader<void(GIParam, uint, uint2)> resolve_shader_;
     std::string unsupported_backend_;
     // Endpoint position or miss direction in xyz, proposal PDF in w.
     restir::RegisteredField<float4> restir_gi_proposals_{pipeline()->bindless_array()};
@@ -188,6 +200,21 @@ public:
     void compile_spatial(const DirectShading &shade_direct = {});
     ReSTIRGI() = default;
     ReSTIRGI(IntegratorPtr integrator, const ParameterSet &desc);
+    [[nodiscard]] DataWrap settings() const {
+        auto value = ReSTIR::settings();
+        value["resolution_divisor"] = resolution_divisor_;
+        return value;
+    }
+    void set_settings(const DataWrap &settings) {
+        ReSTIR::set_settings(settings);
+        resolution_divisor_ = settings["resolution_divisor"].get<uint>();
+    }
+    [[nodiscard]] bool sampling_grid_changed() const noexcept {
+        const auto grid = sampling_extent(pipeline()->resolution());
+        return reservoirs_.has_registered() && (extent_.x != grid.x || extent_.y != grid.y);
+    }
+    // The standalone/raw path exports a full-resolution estimate for every pixel.
+    [[nodiscard]] bool half_resolution() const noexcept { return !retain_raw_ && resolution_divisor_ == 2u; }
     OC_MAKE_MEMBER_GETTER(radiance, &)
     [[nodiscard]] float factor() const noexcept { return open() ? factor_ : 0.f; }
     void prepare(bool compact_radiance = false, bool retain_raw = true) noexcept;
@@ -233,7 +260,7 @@ public:
     }
     [[nodiscard]] size_t di_position_count() const noexcept {
         // Ten uint4 positions align the next view to both 20 B DI and 32 B GI records.
-        return ((size_t(extent_.x) * extent_.y + 9u) / 10u) * 10u;
+        return ((size_t(pipeline()->pixel_num()) + 9u) / 10u) * 10u;
     }
     [[nodiscard]] size_t di_region_size() const noexcept {
         const size_t count = size_t(extent_.x) * extent_.y;

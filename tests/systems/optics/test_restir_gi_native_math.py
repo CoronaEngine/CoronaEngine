@@ -52,6 +52,7 @@ Float3 operator-(Float3 a){return{-a.x,-a.y,-a.z};}
 Float3 operator*(Float3 a,float b){return{a.x*b,a.y*b,a.z*b};}
 Float3 operator*(float b,Float3 a){return a*b;}
 Float3 operator/(Float3 a,float b){return{a.x/b,a.y/b,a.z/b};}
+Float3 operator/(Float3 a,Float3 b){return{a.x/b.x,a.y/b.y,a.z/b.z};}
 float dot(Float3 a,Float3 b){return a.x*b.x+a.y*b.y+a.z*b.z;}
 float length(Float3 a){return std::sqrt(dot(a,a));}
 Float3 normalize(Float3 a){return a/length(a);}
@@ -380,8 +381,12 @@ Uint2 operator*(Uint2 a,uint b){return{a.x*b,a.y*b};}
 Uint2 lane;
 Uint2 dispatch_idx(){return lane;}
 __REUSE_PIXEL__
+__GI_PHASE__
 __REUSE_SAMPLER__
 void check_streams(){
+    const Uint2 phases[]={{0,0},{1,1},{1,0},{0,1}};
+    for(uint frame=0;frame<8;++frame)
+        require(gi_phase(frame)==phases[frame%4],"GI sampling must cover all four subpixels");
     // Original native GI resampling sequence, before the sampler consolidation.
     // Interleave the draws to catch accidental sharing of mutable state.
     using Pass=ReuseSampler::Pass;
@@ -458,9 +463,38 @@ Float2 operator*(Float2 a,float scale){return {a.x*scale,a.y*scale};}
 Int2 operator+(Int2 a,Int2 b){return {a.x+b.x,a.y+b.y};}
 Int2 operator-(Int2 a,int b){return {a.x-b,a.y-b};}
 Int2 make_int2(int v){return {v,v};}
+Int2 make_int2(int x,int y){return {x,y};}
 Int2 make_int2(Int2 v){return v;}
 Int2 make_int2(Float2 v){return {int(v.x),int(v.y)};}
 Float2 round(Float2 v){return {std::round(v.x),std::round(v.y)};}
+Float2 operator+(Float2 a,Float2 b){return {a.x+b.x,a.y+b.y};}
+Float2 operator+(Float2 a,float b){return {a.x+b,a.y+b};}
+Float2 operator-(Float2 a,Float2 b){return {a.x-b.x,a.y-b.y};}
+Float2 operator-(Float2 a,float b){return {a.x-b,a.y-b};}
+Float2 floor(Float2 a){return {std::floor(a.x),std::floor(a.y)};}
+Float2 make_float2(reuse_pixel_test::Uint2 a){return {float(a.x),float(a.y)};}
+using reuse_pixel_test::gi_phase;
+__PREVIOUS_COORD__
+void check_projection(){
+    auto half_resolution=[](){return true;};
+    for(uint frame=1;frame<=4;++frame){
+        Int2 projected;
+        Float2 motion{};
+        __PROJECT__;
+        auto phase=make_float2(gi_phase(frame));
+        Float2 film=Float2{800.5f,600.5f}+phase;
+        project(film,true);
+        require(projected==Int2{400,300},"changing subpixel phase moved a static reservoir");
+        motion={2.f,-4.f};
+        project(film,true);
+        require(projected==Int2{399,302},"motion must stay in full-resolution units");
+        auto prev=make_float2(gi_phase(frame-1));
+        motion=phase-prev+Float2{1.25f,-1.25f};
+        project(film,false);
+        require(projected==Int2{399,301},"projection ignored previous subpixel phase");
+    }
+    std::cout<<"PASS half-rate GI projection and subpixel ties\n";
+}
 Int2 clamp(Int2 v,Int2 lo,Int2 hi){return {std::clamp(v.x,lo.x,hi.x),std::clamp(v.y,lo.y,hi.y)};}
 void check(){
     GIParam param;
@@ -469,6 +503,8 @@ void check(){
     struct Offsets {Float2 read(uint i){return i==0 ? Float2{.85f,-.1f} : Float2{-.85f,.1f};}} neighbors_;
     Uint start=8191u;
     Receiver surface;
+    bool half=false;
+    auto half_resolution=[&](){return half;};
     __NEIGHBOR_PIXEL__;
     auto accepted=[&](){
         Uint index=pixel.x+pixel.y*resolution.x;
@@ -489,6 +525,10 @@ void check(){
     require(neighbor_pixel(1).x>410,"opaque surfaces use the configured radius");
     surface.glass=true;
     require(neighbor_pixel(1).x==404,"refraction must draw from a local neighborhood");
+    half=true;
+    require(neighbor_pixel(1).x==402,"refraction cap must be in full-resolution pixels");
+    surface.glass=false;
+    require(neighbor_pixel(1).x==413,"half-resolution grid must preserve the screen-space radius");
     param.s_radius=0.f;
     require(accepted()==0,"zero radius must not multiply the center reservoir mass");
     std::cout<<"PASS ReSTIR GI spatial rounding, table wrap and center exclusion\n";
@@ -512,6 +552,57 @@ void history_test(){
     require(!history.dispatch(7,true,1),"explicit reset must clear previously accepted history");
     std::cout<<"PASS ReSTIR GI frame continuity, camera sampling lattice, temporal switch and reset\n";
 }
+void half_signal_test(){
+    struct Guide {Float3 throughput_flags;};
+    auto transfer=[](Guide center,Guide neighbor){
+        Float3 diffuse_ratio{};
+        __DIFFUSE_RATIO__
+        return diffuse_ratio;
+    };
+    auto same=transfer({{.04f,.5f,1.f}},{{.04f,.5f,1.f}});
+    require(same.x==1 && same.y==1 && same.z==1,"the sampled texel must keep its radiance");
+    auto tint=transfer({{.1f,.25f,1.f}},{{1.f,.5f,0.f}});
+    require(tint.x==.25f && tint.y==.5f && tint.z==4.f,"bound albedo transfer per channel");
+
+    constexpr uint SplitResidual=4,TruncatedSuffix=8,Transmission=16;
+    auto support=[](float wd,float ws,float distance,float direct_hit){
+        struct {float w;} diffuse{distance},d{direct_hit};
+        __GI_SUPPORT__
+        float support=diffuse.w;
+        __GI_MERGE__
+        return d.w;
+    };
+    auto keep=[](bool valid,float tag,uint flags) __GI_HISTORY_WEIGHT__;
+    float hole=support(0,0,0,7), glossy=support(1,0,0,7);
+    require(hole==-2 && glossy==-1,"DI must preserve missing GI lobes");
+    require(support(1,1,2,7)==7,"keep merged hit distance for supported taps");
+    require(keep(true,support(1,1,0,0),0)==0,"a valid black sample must update history");
+    require(keep(false,hole,0)==0,"never restore invalid history or affect full rate");
+    require(keep(true,hole,0)==1 && keep(true,glossy,0)==1,"preserve a missing opaque lobe");
+    require(keep(true,hole,Transmission)>0 && keep(true,hole,Transmission)<1,
+            "refracted paths need a responsive contribution");
+    auto history=[](uint half,uint branch,uint flags,float complete,float cosine,float roughness,float parallax){
+        struct {uint half_resolution_gi;} p{half};
+        struct {struct {uint z,w;} identity;} g{{branch,flags}};
+        struct {float bicubic;Float3 normal_roughness;} surface{complete,{0,0,cosine}};
+        Float3 normal{0,0,1};
+        Float history_length=32,limit=5,specular_limit=32;
+        auto lerp=[](float t,float a,float b){return a+(b-a)*t;};
+        __HALF_HISTORY__
+        return std::pair{history_length,min(history_length,specular_limit)};
+    };
+    const std::pair cold{5.f,5.f},warm{32.f,32.f};
+    require(history(1,1,0,1,1,.8f,2)==warm,"continuous diffuse receiver lost history");
+    require(history(1,1,0,1,1,.1f,2)==std::pair{32.f,5.f},"glossy reflection retained diffuse history");
+    require(history(0,1,0,1,1,.8f,2)==cold,"full resolution must retain the original parallax cap");
+    require(history(1,1,0,0,1,.8f,2)==cold,"partial footprint extended history");
+    require(history(1,1,0,1,.9f,.8f,2)==cold,"surface normal mismatch extended history");
+    require(history(1,5,0,1,1,.8f,2)==cold,"secondary path extended history");
+    for(auto flag:{SplitResidual,TruncatedSuffix,Transmission})
+        require(history(1,1,flag,1,1,.8f,2)==cold,"split or transmitted path extended history");
+    require(history(0,1,0,1,1,.1f,0)==warm,"static camera shortened history");
+    std::cout<<"PASS half-rate GI albedo transfer and temporal support\n";
+}
 int main(int argc,char**argv){
     try{
         require(argc==2,"choose analytical fixture");std::string which=argv[1];
@@ -521,8 +612,10 @@ int main(int argc,char**argv){
         else if(which=="gain")gain_test();else if(which=="mis")mis_test();
         else if(which=="depth")depth_guide_test();else if(which=="history")history_test();
         else if(which=="reuse_pixel")reuse_pixel_test::check();
+        else if(which=="half_projection")neighbor_test::check_projection();
         else if(which=="neighbors")neighbor_test::check();
         else if(which=="reuse_streams")reuse_pixel_test::check_streams();
+        else if(which=="half_signal")half_signal_test();
         else require(false,"unknown fixture");return 0;
     }catch(const std::exception&e){std::cerr<<e.what()<<'\n';return 1;}
 }
@@ -539,6 +632,18 @@ def _binary():
     helpers = source[start:end]
     header = HEADER.read_text(encoding='utf-8-sig')
     program = SHIM.replace('__PRODUCTION_HELPERS__', helpers)
+    upsample = body(source, 'void ReSTIRGI::upsample(')[1]
+    start = upsample.index('diffuse_ratio = clamp(')
+    program = program.replace('__DIFFUSE_RATIO__', upsample[start:upsample.index(';', start)+1].replace('.xyz()', ''))
+    for marker, token in [('__GI_SUPPORT__', 'diffuse.w = select(wd'),
+                          ('__GI_MERGE__', 'd.w = select(support')]:
+        start = source.index(token)
+        program = program.replace(marker, source[start:source.index(';', start)+1])
+    relax = (ROOT / 'src/vision/render_core/denoiser/ReLAX/temporal_accumulator.cpp').read_text(encoding='utf-8-sig')
+    program = program.replace('__GI_HISTORY_WEIGHT__', body(relax, 'Float gi_history_weight(')[1])
+    start = relax.index('specular_limit = lerp(')
+    end = relax.index(';', relax.index('history_length = min(history_length, lerp(', start))
+    program = program.replace('__HALF_HISTORY__', relax[start:end+1].replace('.xyz()', ''))
     prefix = SOURCE.with_name('restir_gi_candidate.cpp').read_text(encoding='utf-8-sig')
     program = program.replace('__TRANSFORM_VECTOR__', ''.join(body(prefix, 'Float3 transform_vector(')))
     for marker, start in [('__VIRTUAL_POINT__', 'Float3 virtual_point ='),
@@ -554,11 +659,14 @@ def _binary():
     program = program.replace('__CANDIDATE_LOAD__', load)
     program = program.replace('__SIMILAR__', body(source, 'Bool ReSTIRGI::similar(')[1])
     program = program.replace('__REUSE_PIXEL__', ''.join(body(source, 'Uint2 reuse_pixel(')))
+    program = program.replace('__GI_PHASE__', ''.join(body(source, 'static Uint2 gi_phase(')))
     program = program.replace('__REUSE_SAMPLER__', _struct(source, 'ReuseSampler'))
     common = (HEADER.parent.parent / 'common.h').read_text(encoding='utf-8-sig')
     program = program.replace('__RESERVOIR_HISTORY__', body(common, 'class ReservoirHistory')[1])
     program = program.replace('__GI_PARAM__', _struct(header, 'GIParam'))
     temporal = body(source, 'void ReSTIRGI::compile_temporal(')[1]
+    program = program.replace('__PREVIOUS_COORD__', ''.join(body(common, 'inline Float2 previous_reservoir_coord(')))
+    program = program.replace('__PROJECT__', ''.join(body(temporal, 'auto project =')))
     program = program.replace('__HISTORY_CLAMP__', temporal[temporal.index('history.M = min('):temporal.index('history.age +=')])
     spatial = body(source, 'void ReSTIRGI::compile_spatial(')[1]
     program = program.replace('__NEIGHBOR_PIXEL__', ''.join(body(spatial, 'auto neighbor_pixel =')).replace('Float2 offset =', spatial[spatial.index('Float radius ='):spatial.index('auto neighbor_pixel')] + 'Float2 offset ='))
@@ -622,6 +730,14 @@ def test_restir_gi_final_mis_partition_and_clamp_boundaries():
 
 def test_restir_gi_temporal_depth_guide_uses_the_receiver_guide_domain():
     _run('depth')
+
+def test_half_rate_gi_projection_tracks_the_previous_sampling_phase():
+    _run('half_projection')
+
+
+def test_half_rate_gi_material_transfer_and_reprojection_support():
+    _run('half_signal')
+
 
 def test_restir_gi_temporal_lattice_and_reset():
     _run('history')
