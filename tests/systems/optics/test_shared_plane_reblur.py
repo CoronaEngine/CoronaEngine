@@ -493,7 +493,12 @@ template<typename T> struct GpuBuffer {
     Uint writes{};
     T read(Uint i) const { ++reads; return values.at(i); }
     void write(Uint i, T value) { ++writes; values.at(i) = value; }
+    T read_at(Uint i) const { return read(i); }
+    void write_at(Uint i, T value) { write(i, value); }
 };
+// The CPU fixture uses linear indices for both screen fields and prefix views.
+namespace restir { template<class T> using ScreenField = GpuBuffer<T>; }
+template<class Buffer> Buffer& field2d_view(Buffer& buffer) { return buffer; }
 struct alignas(8) uint2 { uint x, y; };
 struct uint4 { Uint x, y, z, w; };
 using Uint4 = uint4;
