@@ -19,7 +19,7 @@ namespace Corona::Sdk {
 namespace {
 
 /// Short, never held across a call that waits for the DAG boundary.
-using SceneGuard = std::lock_guard<std::recursive_mutex>;
+using detail::SceneGuard;
 
 std::string lowercase(std::string_view text) {
     std::string value{text};
@@ -86,7 +86,7 @@ Corona::CameraStateUpdateCommand projection_command(std::uintptr_t handle,
 Result<Camera> Scene::create_camera(const CameraDesc& desc) {
     if (!impl_) return Status::ShuttingDown;
     {
-        SceneGuard lock(impl_->mutex);
+        SceneGuard lock(impl_);
         if (!impl_->alive || impl_->scene_handle == 0) return Status::ShuttingDown;
     }
 
@@ -123,7 +123,7 @@ Result<Camera> Scene::create_camera(const CameraDesc& desc) {
 
     std::uint64_t camera_bits = 0;
     {
-        SceneGuard lock(impl_->mutex);
+        SceneGuard lock(impl_);
         // The scene may have been destroyed while the structural command was waiting.
         if (!impl_->alive || impl_->scene_handle == 0) {
             hub.enqueue_camera_release({.camera_handle = record->handle});
@@ -152,7 +152,7 @@ Result<Camera> Scene::create_camera(const CameraDesc& desc) {
 
 Status Scene::destroy_camera(Camera camera) {
     if (!impl_) return Status::ShuttingDown;
-    SceneGuard lock(impl_->mutex);
+    SceneGuard lock(impl_);
     if (!impl_->alive) return Status::ShuttingDown;
     if (!camera.scene_) return Status::NotFound;
     auto* record = live_camera(*impl_, camera.id_);
@@ -183,14 +183,14 @@ Status Scene::destroy_camera(Camera camera) {
 
 Camera Scene::camera(CameraId id) const {
     if (!impl_) return Camera{};
-    SceneGuard lock(impl_->mutex);
+    SceneGuard lock(impl_);
     if (!impl_->alive || live_camera(*impl_, id) == nullptr) return Camera{};
     return Camera(impl_, id);
 }
 
 std::size_t Scene::camera_count() const {
     if (!impl_) return 0;
-    SceneGuard lock(impl_->mutex);
+    SceneGuard lock(impl_);
     if (!impl_->alive) return 0;
     std::size_t count = 0;
     for (const auto& record : impl_->cameras) {
@@ -202,7 +202,7 @@ std::size_t Scene::camera_count() const {
 std::vector<Camera> Scene::cameras() const {
     std::vector<Camera> result;
     if (!impl_) return result;
-    SceneGuard lock(impl_->mutex);
+    SceneGuard lock(impl_);
     if (!impl_->alive) return result;
     result.reserve(impl_->cameras.size());
     for (std::size_t i = 0; i < impl_->cameras.size(); ++i) {
@@ -225,7 +225,7 @@ Camera::Camera(std::shared_ptr<Scene::Impl> scene, CameraId id)
 
 Camera::operator bool() const {
     if (!scene_) return false;
-    SceneGuard lock(scene_->mutex);
+    SceneGuard lock(scene_);
     return live_camera(*scene_, id_) != nullptr;
 }
 
@@ -233,7 +233,7 @@ CameraId Camera::id() const { return id_; }
 
 Pose Camera::pose() const {
     if (!scene_) return Pose{};
-    SceneGuard lock(scene_->mutex);
+    SceneGuard lock(scene_);
     const auto* record = live_camera(*scene_, id_);
     if (record == nullptr || record->handle == 0) return Pose{};
 
@@ -249,7 +249,7 @@ Pose Camera::pose() const {
 
 Status Camera::set_pose(const Pose& pose) {
     if (!scene_) return Status::ShuttingDown;
-    SceneGuard lock(scene_->mutex);
+    SceneGuard lock(scene_);
     auto* record = live_camera(*scene_, id_);
     if (record == nullptr || record->handle == 0) return Status::StaleHandle;
 
@@ -266,7 +266,7 @@ Status Camera::set_pose(const Pose& pose) {
 
 View Camera::view() const {
     if (!scene_) return View{};
-    SceneGuard lock(scene_->mutex);
+    SceneGuard lock(scene_);
     const auto* record = live_camera(*scene_, id_);
     if (record == nullptr || record->handle == 0) return View{};
 
@@ -280,7 +280,7 @@ View Camera::view() const {
 
 Status Camera::set_view(const View& view) {
     if (!scene_) return Status::ShuttingDown;
-    SceneGuard lock(scene_->mutex);
+    SceneGuard lock(scene_);
     auto* record = live_camera(*scene_, id_);
     if (record == nullptr || record->handle == 0) return Status::StaleHandle;
 
@@ -292,14 +292,14 @@ Status Camera::set_view(const View& view) {
 
 Projection Camera::projection() const {
     if (!scene_) return Projection{};
-    SceneGuard lock(scene_->mutex);
+    SceneGuard lock(scene_);
     const auto* record = live_camera(*scene_, id_);
     return record == nullptr ? Projection{} : record->projection;
 }
 
 Status Camera::set_projection(const Projection& projection) {
     if (!scene_) return Status::ShuttingDown;
-    SceneGuard lock(scene_->mutex);
+    SceneGuard lock(scene_);
     auto* record = live_camera(*scene_, id_);
     if (record == nullptr || record->handle == 0) return Status::StaleHandle;
     if (!std::isfinite(projection.near_plane) || !std::isfinite(projection.far_plane) ||
@@ -337,7 +337,7 @@ Status Camera::set_vision(const VisionSettings& settings, const std::string& res
         if (!reblur.is_object()) return Status::InvalidArgument;
     }
     // Serialize the whole settings edit with scene snapshots, after validation.
-    SceneGuard lock(scene_->mutex);
+    SceneGuard lock(scene_);
     const auto* record = live_camera(*scene_, id_);
     if (!record || !record->handle) return Status::StaleHandle;
     const auto handle = record->handle;
@@ -354,7 +354,7 @@ Status Camera::set_vision(const VisionSettings& settings, const std::string& res
 VisionSettings Camera::vision() const {
     VisionSettings settings;
     if (!scene_) return settings;
-    SceneGuard lock(scene_->mutex);
+    SceneGuard lock(scene_);
     const auto* record = live_camera(*scene_, id_);
     if (!record || !record->handle) return settings;
     const auto handle = record->handle;

@@ -148,17 +148,28 @@ int main(int argc, char** argv) {
         CHECK(actor.transform().position.x == edit.position.x);
         CHECK(actor.matrix()[3][0] == edit.position.x);
     }
+    auto body = actor.mechanics();
+    body.mass = 5.0f;
+    CHECK(actor.set_mechanics(body) == Status::Ok);
+    CHECK(actor.set_visible(false) == Status::Ok);
     {
         Corona::Kernel::ReadScope read;
-        CHECK(scene.actors().size() == 1);
+        (void)actor.name();  // A metadata-only read starts the same cut.
         CHECK(actor.transform().position.x == 42.0f);
         CHECK(read.valid());
         auto newer = edit;
         newer.position.x = 43.0f;
         CHECK(actor.set_transform(newer) == Status::Ok);
+        body.mass = 7.0f;
+        CHECK(actor.set_mechanics(body) == Status::Ok);
+        CHECK(actor.set_visible(true) == Status::Ok);
+        CHECK(!actor.visible());
+        CHECK(actor.mechanics().mass == 5.0f);
+        CHECK(actor.matrix()[3][0] == 42.0f);
         CHECK(actor.transform().position.x == 42.0f);
         CHECK(!read.valid());
     }
+    CHECK(actor.visible() && actor.mechanics().mass == 7.0f);
     CHECK(actor.transform().position.x == 43.0f);
     CHECK(actor.set_transform(edit) == Status::Ok);
     const auto target = hub.transform_progress().submitted();

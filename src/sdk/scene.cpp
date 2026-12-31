@@ -14,6 +14,7 @@
 #include <systems/geometry/scene_commands.h>
 #include <systems/mechanics/mechanics_commands.h>
 #include <systems/mechanics/mechanics_system.h>
+#include <systems/optics/environment_commands.h>
 #include <systems/optics/material_source.h>
 #include <systems/optics/optics_commands.h>
 #include <nlohmann/json.hpp>
@@ -54,7 +55,7 @@ void detail::changed(detail::SceneState& state, const char* kind, const std::str
 namespace {
 
 /// Short, never held across a call that waits for the DAG boundary.
-using SceneGuard = std::lock_guard<std::recursive_mutex>;
+using detail::SceneGuard;
 
 using detail::operation_id;
 
@@ -111,7 +112,7 @@ detail::ActorRecord* live_record(detail::SceneState& state, ActorId id) {
 
 // Some animation calls release the scene lock before interacting with the player.
 void notify_if_live(detail::SceneState& state, ActorId id, const char* property) {
-    SceneGuard lock(state.mutex);
+    std::lock_guard lock(state.mutex);
     if (const auto* record = live_record(state, id))
         changed(state, "ActorPropertyChanged", record->guid, property);
 }
@@ -131,7 +132,7 @@ Status edit_foot_plant(detail::SceneState& state, ActorId id, std::string_view b
 
     std::uintptr_t geometry_handle = 0;
     {
-        SceneGuard lock(state.mutex);
+        std::lock_guard lock(state.mutex);
         const auto* record = live_record(state, id);
         if (record == nullptr) return Status::StaleHandle;
         // FootPlant is driven by the mechanics ground cache, which only walks actors with a body.
@@ -196,7 +197,7 @@ Status edit_foot_plant(detail::SceneState& state, ActorId id, std::string_view b
     command.geometry_handle = geometry_handle;
     command.fields = Corona::GeometryField::IkChains;
     command.ik_chains = std::move(chains);
-    SceneGuard lock(state.mutex);
+    std::lock_guard lock(state.mutex);
     const auto* record = live_record(state, id);
     if (!record) return Status::StaleHandle;
     Corona::GeometryCommandChannel::instance().commands().push(std::move(command));
@@ -490,7 +491,7 @@ std::string exchange_operation_id(std::string id) {
 
 SceneChanges Scene::changes_since(std::uint64_t sequence) const {
     if (!impl_) return {0, true, {}};
-    SceneGuard lock(impl_->mutex);
+    SceneGuard lock(impl_);
     auto& state = *impl_;
     for (auto it = state.loading_assets.begin(); it != state.loading_assets.end();) {
         const auto* actor = live_record(state, decode(it->first));
@@ -527,32 +528,32 @@ Scene::Scene(std::shared_ptr<Impl> impl) : impl_(std::move(impl)) {}
 
 Scene::operator bool() const {
     if (!impl_) return false;
-    SceneGuard lock(impl_->mutex);
+    SceneGuard lock(impl_);
     return impl_->alive && impl_->scene_handle != 0;
 }
 
 std::string Scene::name() const {
     if (!impl_) return {};
-    SceneGuard lock(impl_->mutex);
+    SceneGuard lock(impl_);
     return impl_->name;
 }
 
 std::uint64_t Scene::revision() const {
     if (!impl_) return 0;
-    SceneGuard lock(impl_->mutex);
+    SceneGuard lock(impl_);
     return impl_->revision;
 }
 
 std::uint64_t Scene::internal_id() const {
     if (!impl_) return 0;
-    SceneGuard lock(impl_->mutex);
+    SceneGuard lock(impl_);
     if (!impl_->alive || impl_->scene_handle == 0) return 0;
     return static_cast<std::uint64_t>(impl_->scene_handle);
 }
 
 Status Scene::set_name(std::string_view name) {
     if (!impl_) return Status::ShuttingDown;
-    SceneGuard lock(impl_->mutex);
+    SceneGuard lock(impl_);
     if (!impl_->alive) return Status::ShuttingDown;
     impl_->name = std::string{name};
     ++impl_->revision;
@@ -584,7 +585,7 @@ Result<ModelId> Scene::import_model(std::string_view path, const GeometryDesc& d
 
     auto& manager = Corona::Resource::ResourceManager::get_instance();
     {
-        SceneGuard lock(impl_->mutex);
+        SceneGuard lock(impl_);
         if (!impl_->alive) return Status::ShuttingDown;
         retain_model(*impl_, uid).path = normalized.string();
     }
@@ -612,7 +613,7 @@ AssetState Scene::model_state(ModelId model) const {
 Status Scene::release_model(ModelId model) {
     if (!impl_) return Status::ShuttingDown;
     if (model.bits == 0) return Status::InvalidArgument;
-    SceneGuard lock(impl_->mutex);
+    SceneGuard lock(impl_);
     if (!impl_->alive) return Status::ShuttingDown;
     return release_model_reference(*impl_, model.bits) ? Status::Ok : Status::NotFound;
 }
@@ -621,7 +622,7 @@ Result<Actor> Scene::create_actor(const ActorDesc& desc) {
     if (!impl_) return Status::ShuttingDown;
     Corona::EntityId scene_handle = 0;
     {
-        SceneGuard lock(impl_->mutex);
+        SceneGuard lock(impl_);
         if (!impl_->alive || impl_->scene_handle == 0) return Status::ShuttingDown;
         scene_handle = impl_->scene_handle;
     }
@@ -636,7 +637,7 @@ Result<Actor> Scene::create_actor(const ActorDesc& desc) {
     if (reuse_uid != 0) {
         // 复用已导入的模型：几何直接从共享资源构建，不再导入。
         if (model_state(ModelId{reuse_uid}) != AssetState::Ready) return Status::NotReady;
-        SceneGuard lock(impl_->mutex);
+        SceneGuard lock(impl_);
         if (!impl_->alive) return Status::ShuttingDown;
         // Reserve the reference before the structural request, so a concurrent destroy of the
         // last actor cannot drop the model while this one is being built.
@@ -688,7 +689,7 @@ Result<Actor> Scene::create_actor(const ActorDesc& desc) {
 
     const auto handles = Corona::Ecs::request_create_actor_bundle(std::move(bundle));
     if (handles.actor == 0) {
-        SceneGuard lock(impl_->mutex);
+        SceneGuard lock(impl_);
         if (reuse_uid != 0) release_model_reference(*impl_, reuse_uid);
         return handles.follow_up_rejected ? Status::NotReady : Status::Internal;
     }
@@ -714,7 +715,7 @@ Result<Actor> Scene::create_actor(const ActorDesc& desc) {
 
     std::uint64_t actor_bits = 0;
     {
-        SceneGuard lock(impl_->mutex);
+        SceneGuard lock(impl_);
         // The scene may have been destroyed while the structural command was waiting.
         if (!impl_->alive || impl_->scene_handle == 0) {
             // Scene teardown already released its model references. This late bundle
@@ -752,7 +753,7 @@ Result<Actor> Scene::create_actor(const ActorDesc& desc) {
 
 Status Scene::destroy_actor(Actor actor) {
     if (!impl_) return Status::ShuttingDown;
-    SceneGuard lock(impl_->mutex);
+    SceneGuard lock(impl_);
     if (!impl_->alive) return Status::ShuttingDown;
     if (actor.scene_ != impl_) return Status::NotFound;
     auto* record = live_record(*impl_, actor.id_);
@@ -773,59 +774,46 @@ Status Scene::destroy_actor(Actor actor) {
 
 Actor Scene::actor(ActorId id) const {
     if (!impl_) return Actor{};
-    SceneGuard lock(impl_->mutex);
+    SceneGuard lock(impl_);
     if (!impl_->alive || live_record(*impl_, id) == nullptr) return Actor{};
     return Actor(impl_, id);
 }
 
 Actor Scene::actor_by_guid(std::string_view guid) const {
     if (!impl_) return Actor{};
-    SceneGuard lock(impl_->mutex);
+    SceneGuard lock(impl_);
     if (!impl_->alive) return Actor{};
     const auto found = impl_->by_guid.find(std::string{guid});
     if (found == impl_->by_guid.end()) return Actor{};
     return actor(decode(found->second));
 }
 
-namespace {
-// A scene enumeration starts a versioned read. Keep only the values that
-// change independently of SDK edits (physics can publish during iteration).
-struct SceneRead {
-    std::shared_ptr<detail::SceneState> scene;
-    std::uint64_t revision;
-    std::unordered_map<EntityId, std::optional<TransformSnapshotRow>> transforms;
+void detail::pin_scene(Kernel::ReadScope& scope, const std::shared_ptr<SceneState>& scene) {
+    struct Version {
+        std::shared_ptr<SceneState> scene;
+        std::uint64_t revision;
 
-    bool valid() const {
-        SceneGuard lock(scene->mutex);
-        return scene->alive && scene->revision == revision;
-    }
-};
-
-// Caller holds the scene lock. No lock crosses a reflection or script call.
-const SceneRead& pin_scene(Kernel::ReadScope& scope, const std::shared_ptr<detail::SceneState>& scene) {
-    return scope.pin(scene.get(), [&] {
-        SceneRead read{scene, scene->revision, {}};
-        std::vector<EntityId> handles;
-        handles.reserve(scene->actors.size());
-        for (const auto& record : scene->actors) {
-            if (record && record->alive) handles.push_back(record->transform_handle);
+        bool valid() const {
+            std::lock_guard lock(scene->mutex);
+            return scene->alive && scene->revision == revision;
         }
-        auto rows = SharedDataHub::instance().transform_views(handles);
-        read.transforms.reserve(handles.size());
-        for (std::size_t i = 0; i < handles.size(); ++i) {
-            read.transforms.emplace(handles[i], std::move(rows[i]));
-        }
-        return read;
+    };
+    scope.pin(scene.get(), [&] {
+        // Fixed lock order. All inputs overlap at the geometry publication
+        // read. Release the locks before indexing rows or returning to script.
+        auto environment = EnvironmentCommandChannel::instance().pin(scope);
+        auto mechanics = MechanicsCommandChannel::instance().pin(scope);
+        auto optics = OpticsCommandChannel::instance().pin(scope);
+        SharedDataHub::instance().pin_scene_state(scope);
+        return Version{scene, scene->revision};
     });
 }
-}  // namespace
 
 std::vector<Actor> Scene::actors() const {
     std::vector<Actor> result;
     if (!impl_) return result;
-    SceneGuard lock(impl_->mutex);
+    SceneGuard lock(impl_);
     if (!impl_->alive) return result;
-    if (auto* scope = Kernel::ReadScope::current()) pin_scene(*scope, impl_);
     result.reserve(impl_->actors.size());
     for (std::size_t index = 0; index < impl_->actors.size(); ++index) {
         const auto& record = impl_->actors[index];
@@ -837,7 +825,7 @@ std::vector<Actor> Scene::actors() const {
 
 Status Scene::set_enabled(bool enabled) {
     if (!impl_) return Status::ShuttingDown;
-    SceneGuard lock(impl_->mutex);
+    SceneGuard lock(impl_);
     if (!impl_->alive) return Status::ShuttingDown;
     if (!Corona::push_scene_command(impl_->scene_handle, Corona::SceneCommandKind::SetEnabled, 0,
                                     enabled)) {
@@ -850,13 +838,13 @@ Status Scene::set_enabled(bool enabled) {
 
 bool Scene::enabled() const {
     if (!impl_) return false;
-    SceneGuard lock(impl_->mutex);
+    SceneGuard lock(impl_);
     return impl_->alive && impl_->enabled;
 }
 
 Status Scene::set_simulation_enabled(bool enabled) {
     if (!impl_) return Status::ShuttingDown;
-    SceneGuard lock(impl_->mutex);
+    SceneGuard lock(impl_);
     if (!impl_->alive) return Status::ShuttingDown;
     if (!Corona::push_scene_command(impl_->scene_handle,
                                     Corona::SceneCommandKind::SetSimulationEnabled, 0, enabled)) {
@@ -869,13 +857,13 @@ Status Scene::set_simulation_enabled(bool enabled) {
 
 bool Scene::simulation_enabled() const {
     if (!impl_) return false;
-    SceneGuard lock(impl_->mutex);
+    SceneGuard lock(impl_);
     return impl_->alive && impl_->simulation_enabled;
 }
 
 Status Scene::set_active_camera(Camera camera) {
     if (!impl_) return Status::ShuttingDown;
-    SceneGuard lock(impl_->mutex);
+    SceneGuard lock(impl_);
     if (!impl_->alive) return Status::ShuttingDown;
     if (!camera.scene_) return Status::InvalidArgument;
     const auto* record = live_camera_record(*impl_, camera.id_);
@@ -891,7 +879,7 @@ Status Scene::set_active_camera(Camera camera) {
 
 Camera Scene::active_camera() const {
     if (!impl_) return Camera{};
-    SceneGuard lock(impl_->mutex);
+    SceneGuard lock(impl_);
     if (!impl_->alive) return Camera{};
     const std::uintptr_t handle = impl_->active_camera;
     if (handle == 0) return Camera{};
@@ -906,7 +894,7 @@ Camera Scene::active_camera() const {
 
 std::size_t Scene::actor_count() const {
     if (!impl_) return 0;
-    SceneGuard lock(impl_->mutex);
+    SceneGuard lock(impl_);
     if (!impl_->alive) return 0;
     std::size_t count = 0;
     for (const auto& record : impl_->actors) {
@@ -918,7 +906,7 @@ std::size_t Scene::actor_count() const {
 AssetSummary Scene::assets() const {
     AssetSummary summary;
     if (!impl_) return summary;
-    SceneGuard lock(impl_->mutex);
+    SceneGuard lock(impl_);
     if (!impl_->alive) return summary;
     for (const auto& record : impl_->actors) {
         if (!record || !record->alive) continue;
@@ -941,7 +929,7 @@ Result<TriggerId> Scene::create_trigger(const Actor& target, float radius, std::
     if (!impl_) return Status::ShuttingDown;
     if (!std::isfinite(radius) || radius < 0.0f) return Status::InvalidArgument;
     if (!target) return Status::StaleHandle;
-    SceneGuard lock(impl_->mutex);
+    SceneGuard lock(impl_);
     if (!impl_->alive) return Status::ShuttingDown;
     if (live_record(*impl_, target.id_) == nullptr) return Status::StaleHandle;
     auto record = std::make_unique<detail::TriggerRecord>();
@@ -956,7 +944,7 @@ Result<TriggerId> Scene::create_trigger(const Actor& target, float radius, std::
 
 Status Scene::destroy_trigger(TriggerId id) {
     if (!impl_) return Status::ShuttingDown;
-    SceneGuard lock(impl_->mutex);
+    SceneGuard lock(impl_);
     const auto found = std::find_if(
         impl_->triggers.begin(), impl_->triggers.end(),
         [id](const auto& trigger) { return trigger && trigger->id == id; });
@@ -968,7 +956,7 @@ Status Scene::destroy_trigger(TriggerId id) {
 std::vector<TriggerEvent> Scene::poll_triggers(const Actor& observer) {
     std::vector<TriggerEvent> events;
     if (!impl_ || !observer) return events;
-    SceneGuard lock(impl_->mutex);
+    SceneGuard lock(impl_);
     const auto* observer_record = live_record(*impl_, observer.id_);
     if (observer_record == nullptr) return events;
     const auto observer_view =
@@ -996,7 +984,7 @@ std::vector<TriggerEvent> Scene::poll_triggers(const Actor& observer) {
 Aabb Scene::bounds() const {
     Aabb result;
     if (!impl_) return result;
-    SceneGuard lock(impl_->mutex);
+    SceneGuard lock(impl_);
     if (!impl_->alive) return result;
     bool first = true;
     for (const auto& actor : actors()) {
@@ -1029,7 +1017,7 @@ Actor::Actor(std::shared_ptr<Scene::Impl> scene, ActorId id)
 
 Actor::operator bool() const {
     if (!scene_) return false;
-    SceneGuard lock(scene_->mutex);
+    SceneGuard lock(scene_);
     return live_record(*scene_, id_) != nullptr;
 }
 
@@ -1037,35 +1025,32 @@ ActorId Actor::id() const { return id_; }
 
 std::string Actor::name() const {
     if (!scene_) return {};
-    SceneGuard lock(scene_->mutex);
+    SceneGuard lock(scene_);
     const auto* record = live_record(*scene_, id_);
     return record ? record->name : std::string{};
 }
 
 std::string Actor::model_path() const {
     if (!scene_) return std::string{};
-    SceneGuard lock(scene_->mutex);
+    SceneGuard lock(scene_);
     const auto* record = live_record(*scene_, id_);
     return record ? record->model_path : std::string{};
 }
 
 std::string Actor::guid() const {
     if (!scene_) return {};
-    SceneGuard lock(scene_->mutex);
+    SceneGuard lock(scene_);
     const auto* record = live_record(*scene_, id_);
     return record ? record->guid : std::string{};
 }
 
 Transform Actor::transform() const {
     if (!scene_) return Transform{};
-    SceneGuard lock(scene_->mutex);
+    SceneGuard lock(scene_);
     auto* record = live_record(*scene_, id_);
     if (record == nullptr || record->transform_handle == 0) return Transform{};
 
-    auto* scope = Kernel::ReadScope::current();
-    const auto view = scope
-        ? pin_scene(*scope, scene_).transforms.at(record->transform_handle)
-        : Corona::SharedDataHub::instance().transform_view(record->transform_handle);
+    const auto view = Corona::SharedDataHub::instance().transform_view(record->transform_handle);
     if (!view) return Transform{};
     Transform result;
     result.position = view->position;
@@ -1077,7 +1062,7 @@ Transform Actor::transform() const {
 
 Status Actor::set_transform(const Transform& transform) {
     if (!scene_) return Status::ShuttingDown;
-    SceneGuard lock(scene_->mutex);
+    SceneGuard lock(scene_);
     auto* record = live_record(*scene_, id_);
     if (record == nullptr || record->transform_handle == 0) return Status::StaleHandle;
     push_transform(*record, transform);
@@ -1087,7 +1072,7 @@ Status Actor::set_transform(const Transform& transform) {
 
 ktm::fmat4x4 Actor::matrix() const {
     if (!scene_) return ktm::fmat4x4::from_eye();
-    SceneGuard lock(scene_->mutex);
+    SceneGuard lock(scene_);
     const auto* record = live_record(*scene_, id_);
     if (record == nullptr || record->transform_handle == 0) return ktm::fmat4x4::from_eye();
 
@@ -1098,7 +1083,7 @@ ktm::fmat4x4 Actor::matrix() const {
 
 Status Actor::set_matrix(const ktm::fmat4x4& matrix) {
     if (!scene_) return Status::ShuttingDown;
-    SceneGuard lock(scene_->mutex);
+    SceneGuard lock(scene_);
     auto* record = live_record(*scene_, id_);
     if (record == nullptr || record->transform_handle == 0) return Status::StaleHandle;
 
@@ -1120,7 +1105,7 @@ Status Actor::set_matrix(const ktm::fmat4x4& matrix) {
 
 bool Actor::visible() const {
     if (!scene_) return false;
-    SceneGuard lock(scene_->mutex);
+    SceneGuard lock(scene_);
     const auto* record = live_record(*scene_, id_);
     if (record == nullptr || record->optics_handle == 0) return false;
     const auto view = Corona::optics_view(record->optics_handle, record->visible);
@@ -1129,7 +1114,7 @@ bool Actor::visible() const {
 
 Status Actor::set_visible(bool visible) {
     if (!scene_) return Status::ShuttingDown;
-    SceneGuard lock(scene_->mutex);
+    SceneGuard lock(scene_);
     auto* record = live_record(*scene_, id_);
     if (record == nullptr || record->optics_handle == 0) return Status::StaleHandle;
     push_visibility(*record, visible);
@@ -1139,7 +1124,7 @@ Status Actor::set_visible(bool visible) {
 
 std::uint32_t Actor::material_count() const {
     if (!scene_) return 0;
-    SceneGuard lock(scene_->mutex);
+    SceneGuard lock(scene_);
     const auto* record = live_record(*scene_, id_);
     return record == nullptr ? 0 : static_cast<std::uint32_t>(record->materials.size());
 }
@@ -1147,7 +1132,7 @@ std::uint32_t Actor::material_count() const {
 MaterialState Actor::material(std::uint32_t index) const {
     MaterialState state;
     if (!scene_) return state;
-    SceneGuard lock(scene_->mutex);
+    SceneGuard lock(scene_);
     const auto* record = live_record(*scene_, id_);
     if (record == nullptr || index >= record->materials.size()) return state;
 
@@ -1175,14 +1160,14 @@ MaterialState Actor::material(std::uint32_t index) const {
 
 std::vector<MaterialOverride> Actor::material_overrides() const {
     if (!scene_) return {};
-    SceneGuard lock(scene_->mutex);
+    SceneGuard lock(scene_);
     const auto* record = live_record(*scene_, id_);
     return record == nullptr ? std::vector<MaterialOverride>{} : record->materials;
 }
 
 Status Actor::set_material_overrides(std::span<const MaterialOverride> overrides) {
     if (!scene_) return Status::ShuttingDown;
-    SceneGuard lock(scene_->mutex);
+    SceneGuard lock(scene_);
     auto* record = live_record(*scene_, id_);
     if (record == nullptr || record->optics_handle == 0) return Status::StaleHandle;
     record->materials.assign(overrides.begin(), overrides.end());
@@ -1193,7 +1178,7 @@ Status Actor::set_material_overrides(std::span<const MaterialOverride> overrides
 
 Aabb Actor::bounds() const {
     if (!scene_) return Aabb{};
-    SceneGuard lock(scene_->mutex);
+    SceneGuard lock(scene_);
     const auto* record = live_record(*scene_, id_);
     if (record == nullptr || record->geometry_handle == 0) return Aabb{};
 
@@ -1219,7 +1204,7 @@ Aabb Actor::bounds() const {
 
 AssetState Actor::asset_state() const {
     if (!scene_) return AssetState::Failed;
-    SceneGuard lock(scene_->mutex);
+    SceneGuard lock(scene_);
     const auto* record = live_record(*scene_, id_);
     if (record == nullptr) return AssetState::Failed;
     return asset_state_of(*record);
@@ -1260,7 +1245,7 @@ AnimationState Actor::animation_state() const {
     }
     std::shared_ptr<Corona::Resource::AnimationPlayer> player;
     {
-        SceneGuard lock(scene_->mutex);
+        SceneGuard lock(scene_);
         player = live_animation_player(*scene_, id_);
     }
     if (!player) {
@@ -1292,7 +1277,7 @@ Status Actor::play_animation(std::string_view clip, float blend_seconds) {
     }
     std::shared_ptr<Corona::Resource::AnimationPlayer> player;
     {
-        SceneGuard lock(scene_->mutex);
+        SceneGuard lock(scene_);
         player = live_animation_player(*scene_, id_);
         if (!player) {
             return live_record(*scene_, id_) == nullptr ? Status::StaleHandle : Status::NotFound;
@@ -1313,7 +1298,7 @@ Status Actor::stop_animation() {
     if (!scene_) return Status::ShuttingDown;
     std::shared_ptr<Corona::Resource::AnimationPlayer> player;
     {
-        SceneGuard lock(scene_->mutex);
+        SceneGuard lock(scene_);
         player = live_animation_player(*scene_, id_);
         if (!player) return live_record(*scene_, id_) == nullptr ? Status::StaleHandle : Status::NotFound;
     }
@@ -1327,7 +1312,7 @@ Status Actor::set_animation_speed(float speed) {
     if (!scene_) return Status::ShuttingDown;
     std::shared_ptr<Corona::Resource::AnimationPlayer> player;
     {
-        SceneGuard lock(scene_->mutex);
+        SceneGuard lock(scene_);
         player = live_animation_player(*scene_, id_);
         if (!player) return live_record(*scene_, id_) == nullptr ? Status::StaleHandle : Status::NotFound;
     }
@@ -1340,7 +1325,7 @@ Status Actor::set_animation_loop(bool loop) {
     if (!scene_) return Status::ShuttingDown;
     std::shared_ptr<Corona::Resource::AnimationPlayer> player;
     {
-        SceneGuard lock(scene_->mutex);
+        SceneGuard lock(scene_);
         player = live_animation_player(*scene_, id_);
         if (!player) return live_record(*scene_, id_) == nullptr ? Status::StaleHandle : Status::NotFound;
     }
@@ -1353,7 +1338,7 @@ Status Actor::pause_animation(bool paused) {
     if (!scene_) return Status::ShuttingDown;
     std::shared_ptr<Corona::Resource::AnimationPlayer> player;
     {
-        SceneGuard lock(scene_->mutex);
+        SceneGuard lock(scene_);
         player = live_animation_player(*scene_, id_);
         if (!player) {
             return live_record(*scene_, id_) == nullptr ? Status::StaleHandle : Status::NotFound;
@@ -1372,7 +1357,7 @@ Status Actor::pause_animation(bool paused) {
 
 bool Actor::has_body() const {
     if (!scene_) return false;
-    SceneGuard lock(scene_->mutex);
+    SceneGuard lock(scene_);
     const auto* record = live_record(*scene_, id_);
     return record != nullptr && record->mechanics_handle != 0;
 }
@@ -1380,7 +1365,7 @@ bool Actor::has_body() const {
 MechanicsState Actor::mechanics() const {
     MechanicsState state;
     if (!scene_) return state;
-    SceneGuard lock(scene_->mutex);
+    SceneGuard lock(scene_);
     auto* record = live_record(*scene_, id_);
     if (record == nullptr || record->mechanics_handle == 0) return state;
     const auto row = Corona::mechanics_view(record->mechanics_handle);
@@ -1401,7 +1386,7 @@ Status Actor::set_mechanics(const MechanicsState& state) {
     if (!scene_) return Status::ShuttingDown;
     Corona::EntityId handle = 0;
     {
-        SceneGuard lock(scene_->mutex);
+        SceneGuard lock(scene_);
         const auto* record = live_record(*scene_, id_);
         if (record == nullptr) return Status::StaleHandle;
         handle = record->mechanics_handle;
@@ -1421,7 +1406,7 @@ Status Actor::set_mechanics(const MechanicsState& state) {
     command.body_type = to_engine_body_type(state.body);
     command.linear_lock_mask = pack_axis_lock(state.lock_linear);
     command.angular_lock_mask = pack_axis_lock(state.lock_angular);
-    SceneGuard lock(scene_->mutex);
+    SceneGuard lock(scene_);
     const auto* record = live_record(*scene_, id_);
     if (!record) return Status::StaleHandle;
     Corona::MechanicsCommandChannel::instance().push(command);
@@ -1456,7 +1441,7 @@ Status Actor::move(const MoveInput& input) {
     std::uintptr_t camera_handle = 0;
     std::shared_ptr<detail::MoveStateCell> cell;
     {
-        SceneGuard lock(scene_->mutex);
+        SceneGuard lock(scene_);
         const auto* record = live_record(*scene_, id_);
         if (record == nullptr) return Status::StaleHandle;
         actor_handle = record->actor_handle;
@@ -1529,7 +1514,7 @@ MoveState Actor::move_state() const {
     if (!scene_) return MoveState{};
     std::shared_ptr<detail::MoveStateCell> cell;
     {
-        SceneGuard lock(scene_->mutex);
+        SceneGuard lock(scene_);
         const auto* record = live_record(*scene_, id_);
         if (record == nullptr) return MoveState{};
         cell = record->move_state;
@@ -1541,7 +1526,7 @@ MoveState Actor::move_state() const {
 
 Status Actor::set_name(std::string_view name) {
     if (!scene_) return Status::ShuttingDown;
-    SceneGuard lock(scene_->mutex);
+    SceneGuard lock(scene_);
     auto* record = live_record(*scene_, id_);
     if (record == nullptr) return Status::StaleHandle;
     record->name = std::string{name};
@@ -1557,7 +1542,7 @@ Result<ScreenshotId> Scene::request_screenshot(const ScreenshotDesc& desc) {
 
     std::uintptr_t camera_handle = 0;
     {
-        SceneGuard lock(impl_->mutex);
+        SceneGuard lock(impl_);
         if (!impl_->alive) return Status::ShuttingDown;
         if (desc.camera.bits != 0) {
             const auto* camera = live_camera_record(*impl_, desc.camera);
@@ -1588,7 +1573,7 @@ Result<ScreenshotId> Scene::request_screenshot(const ScreenshotDesc& desc) {
 
     std::uint64_t bits = 0;
     {
-        SceneGuard lock(impl_->mutex);
+        SceneGuard lock(impl_);
         if (!impl_->alive) return Status::ShuttingDown;
         auto record = std::make_unique<detail::ScreenshotRecord>();
         record->path = desc.path;
@@ -1615,7 +1600,7 @@ ScreenshotState Scene::screenshot_state(ScreenshotId id) const {
         state.status = Status::StaleHandle;
         return state;
     }
-    SceneGuard lock(impl_->mutex);
+    SceneGuard lock(impl_);
     if (!impl_->alive) {
         state.status = Status::ShuttingDown;
         return state;

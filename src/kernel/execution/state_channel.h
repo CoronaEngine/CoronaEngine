@@ -3,6 +3,7 @@
 #include <kernel/command/command_buffer.h>
 #include <kernel/command/snapshot_channel.h>
 #include <kernel/execution/state_query.h>
+#include <kernel/execution/read_scope.h>
 #include <kernel/execution/progress.h>
 
 #include <limits>
@@ -24,6 +25,7 @@ namespace Corona::Kernel {
 template <typename Snapshot, typename Command, typename Key>
 class StateChannel {
    public:
+    using Batch = StateBatch<Snapshot, Command>;
     using Buffer = CommandBuffer<Command, Key, CoalescePolicy::LatestWins>;
     using Row = typename StateQuery<Snapshot>::Row;
 
@@ -77,7 +79,21 @@ class StateChannel {
         applying_.clear();
     }
 
+    // Keep the returned lock until the other participating sources have
+    // captured their inputs. Never keep it for the duration of a projection.
+    [[nodiscard]] std::shared_lock<std::shared_mutex> pin(ReadScope& scope) const {
+        std::shared_lock lock(transition_);
+        scope.pin(this, [&] {
+            Batch batch(snapshots_.read());
+            for (const auto& patch : applying_) batch.applying.emplace(Key::get(patch), patch);
+            batch.pending = pending_.copy_latest();
+            return batch;
+        });
+        return lock;
+    }
+
     [[nodiscard]] std::optional<Row> row(EntityId handle) const {
+        if (const auto* batch = ReadScope::find<Batch>(this)) return batch->lookup(handle);
         return StateQuery<Snapshot>::lookup(snapshots_.read(), handle);
     }
 
@@ -85,6 +101,9 @@ class StateChannel {
     // Search the immutable snapshot and project fields outside both locks.
     [[nodiscard]] std::optional<Row> view(EntityId handle, Row initial = {}) const {
         if (!handle) return std::nullopt;
+        const auto project = [](Row& row, const Command& patch) { Key::project(row, patch); };
+        if (const auto* batch = ReadScope::find<Batch>(this))
+            return batch->view(handle, std::move(initial), project);
         StateQuery<Snapshot> query;
         std::optional<Command> applying;
         std::optional<Command> pending;
@@ -99,8 +118,7 @@ class StateChannel {
             }
             pending = pending_.peek(handle);
         }
-        return std::move(query).resolve(handle, std::move(initial),
-            [](Row& row, const Command& patch) { Key::project(row, patch); }, applying, pending);
+        return std::move(query).resolve(handle, std::move(initial), project, applying, pending);
     }
 
    private:

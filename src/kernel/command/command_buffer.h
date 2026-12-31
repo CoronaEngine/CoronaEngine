@@ -212,6 +212,16 @@ class CommandBuffer {
         }
     }
 
+    // Copy coalesced patches without consuming the owner's batch or changing statistics.
+    [[nodiscard]] std::unordered_map<std::uintptr_t, Command> copy_latest() const
+        requires (Policy == CoalescePolicy::LatestWins) {
+        std::lock_guard lock(mutex_);
+        std::unordered_map<std::uintptr_t, Command> result;
+        result.reserve(latest_.size());
+        for (const auto& [key, entry] : latest_) result.emplace(key, entry.command);
+        return result;
+    }
+
     [[nodiscard]] std::size_t size() const {
         std::lock_guard<std::mutex> lock(mutex_);
         if constexpr (Policy == CoalescePolicy::LatestWins) {

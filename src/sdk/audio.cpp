@@ -23,7 +23,7 @@ namespace Corona::Sdk {
 namespace {
 
 /// Short, never held across a call that waits for the DAG boundary.
-using SceneGuard = std::lock_guard<std::recursive_mutex>;
+using detail::SceneGuard;
 
 detail::SoundRecord* live_sound(detail::SceneState& state, SoundId id) {
     if (id.bits == 0) return nullptr;
@@ -160,7 +160,7 @@ Status Scene::set_environment(const EnvironmentDesc& environment, const std::str
 
     std::uintptr_t environment_handle = 0;
     {
-        SceneGuard lock(impl_->mutex);
+        SceneGuard lock(impl_);
         if (!impl_->alive) return Status::ShuttingDown;
         environment_handle = impl_->environment_handle;
     }
@@ -179,7 +179,7 @@ Status Scene::set_environment(const EnvironmentDesc& environment, const std::str
         if (environment_handle == 0) return Status::Internal;
     }
 
-    SceneGuard lock(impl_->mutex);
+    SceneGuard lock(impl_);
     if (!impl_->alive) {
         if (creating) (void)Corona::Ecs::request_destroy_entity(environment_handle, "orphan_environment");
         return Status::ShuttingDown;
@@ -208,7 +208,7 @@ EnvironmentState Scene::environment() const {
     if (!impl_) return EnvironmentState{};
     std::uintptr_t environment_handle = 0;
     {
-        SceneGuard lock(impl_->mutex);
+        SceneGuard lock(impl_);
         if (!impl_->alive) return EnvironmentState{};
         environment_handle = impl_->environment_handle;
     }
@@ -229,7 +229,7 @@ EnvironmentState Scene::environment() const {
 
 bool Scene::has_authored_lighting() const {
     if (!impl_) return false;
-    SceneGuard lock(impl_->mutex);
+    SceneGuard lock(impl_);
     if (!impl_->alive) return false;
     const auto view = Corona::environment_view(impl_->environment_handle);
     return view && view->authored_lighting_revision != 0;
@@ -243,7 +243,7 @@ Result<SoundId> Scene::play_sound(const SoundDesc& sound) {
     // import so a dead actor fails without touching the resource cache.
     std::uintptr_t acoustics_handle = 0;
     {
-        SceneGuard lock(impl_->mutex);
+        SceneGuard lock(impl_);
         if (!impl_->alive) return Status::ShuttingDown;
         if (is_valid(sound.source)) {
             auto* actor = live_actor(*impl_, sound.source);
@@ -264,7 +264,7 @@ Result<SoundId> Scene::play_sound(const SoundDesc& sound) {
     record->acoustics_handle = acoustics_handle;
     record->alive = true;
 
-    SceneGuard lock(impl_->mutex);
+    SceneGuard lock(impl_);
     if (!impl_->alive) return Status::ShuttingDown;
     if (acoustics_handle != 0 && !live_actor(*impl_, sound.source)) return Status::NotFound;
     const auto index = static_cast<std::uint32_t>(impl_->sounds.size() + 1);
@@ -281,7 +281,7 @@ Result<SoundId> Scene::play_sound(const SoundDesc& sound) {
 
 Status Scene::stop_sound(SoundId sound) {
     if (!impl_) return Status::ShuttingDown;
-    SceneGuard lock(impl_->mutex);
+    SceneGuard lock(impl_);
     if (!impl_->alive) return Status::ShuttingDown;
     auto* record = live_sound(*impl_, sound);
     if (record == nullptr) return Status::NotFound;
@@ -299,7 +299,7 @@ Status Scene::stop_sound(SoundId sound) {
 
 std::uint32_t Scene::sound_count() const {
     if (!impl_) return 0;
-    SceneGuard lock(impl_->mutex);
+    SceneGuard lock(impl_);
     if (!impl_->alive) return 0;
     std::uint32_t count = 0;
     for (const auto& record : impl_->sounds) {

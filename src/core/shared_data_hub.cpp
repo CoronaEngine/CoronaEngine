@@ -1,5 +1,6 @@
 #include <core/shared_data_hub.h>
 #include <kernel/execution/state_query.h>
+#include <kernel/execution/read_scope.h>
 #include <ecs/access.h>
 #include <ecs/structural_commands.h>
 #include <systems/geometry/transform_commands.h>
@@ -302,6 +303,9 @@ void SharedDataHub::remove_camera_snapshot_row(EntityId camera_handle) {
 }
 
 std::optional<CameraSnapshotRow> SharedDataHub::camera_row(EntityId camera_handle) const {
+    using Batch = Kernel::StateBatch<CameraSnapshot, CameraPatch>;
+    if (const auto* batch = Kernel::ReadScope::find<Batch>(&camera_snapshot_))
+        return batch->lookup(camera_handle);
     return Kernel::StateQuery<CameraSnapshot>::lookup(camera_snapshot_.read(), camera_handle);
 }
 
@@ -382,6 +386,11 @@ void SharedDataHub::CameraPatch::project(CameraSnapshotRow& row, const CameraPat
 }
 
 CameraSnapshotRow SharedDataHub::camera_view(EntityId camera_handle) const {
+    using Batch = Kernel::StateBatch<CameraSnapshot, CameraPatch>;
+    if (const auto* batch = Kernel::ReadScope::find<Batch>(&camera_snapshot_)) {
+        return batch->view(camera_handle, {}, CameraPatch::project)
+            .value_or(CameraSnapshotRow{.handle = camera_handle});
+    }
     Kernel::StateQuery<CameraSnapshot> query;
     std::optional<CameraPatch> applying;
     std::optional<CameraPatch> pending;
@@ -529,21 +538,18 @@ std::optional<GeometrySceneRow> SharedDataHub::geometry_scene_row(EntityId geome
     if (geometry_handle == 0) {
         return std::nullopt;
     }
-    auto snapshot = geometry_scene_snapshot_.read();
-    if (!snapshot) {
-        return std::nullopt;
-    }
-    for (const auto& row : snapshot->rows) {
-        if (row.handle == geometry_handle) {
-            return row;
-        }
-    }
-    return std::nullopt;
+    using Rows = Kernel::PublishedRows<GeometrySceneSnapshot>;
+    if (const auto* rows = Kernel::ReadScope::find<Rows>(&geometry_scene_snapshot_))
+        return rows->lookup(geometry_handle);
+    return Kernel::StateQuery<GeometrySceneSnapshot>::lookup(geometry_scene_snapshot_.read(), geometry_handle);
 }
 
 
 std::optional<TransformSnapshotRow> SharedDataHub::transform_row(
     EntityId transform_handle) const {
+    using Batch = Kernel::StateBatch<TransformSnapshot, TransformUpdateCommand>;
+    if (const auto* batch = Kernel::ReadScope::find<Batch>(&transform_snapshot_))
+        return batch->lookup(transform_handle);
     return Kernel::StateQuery<TransformSnapshot>::lookup(transform_snapshot_.read(), transform_handle);
 }
 
@@ -553,6 +559,9 @@ std::optional<TransformSnapshotRow> SharedDataHub::transform_view(
         return std::nullopt;
     }
 
+    using Batch = Kernel::StateBatch<TransformSnapshot, TransformUpdateCommand>;
+    if (const auto* batch = Kernel::ReadScope::find<Batch>(&transform_snapshot_))
+        return batch->view(transform_handle, {}, apply_transform_fields<TransformSnapshotRow>);
     Kernel::StateQuery<TransformSnapshot> query;
     std::optional<TransformUpdateCommand> pending;
     {
@@ -566,40 +575,24 @@ std::optional<TransformSnapshotRow> SharedDataHub::transform_view(
                                     pending);
 }
 
-std::vector<std::optional<TransformSnapshotRow>> SharedDataHub::transform_views(
-    const std::vector<EntityId>& handles) const {
-    using Query = Kernel::StateQuery<TransformSnapshot>;
-    std::vector<std::optional<TransformSnapshotRow>> rows(handles.size());
-    if (handles.empty()) return rows;
-    std::vector<std::optional<TransformUpdateCommand>> pending(handles.size());
-    std::shared_ptr<const TransformSnapshot> snapshot;
-    {
-        std::lock_guard lock(transform_update_mutex_);
-        snapshot = transform_snapshot_.read();
-        for (std::size_t i = 0; i < handles.size(); ++i) {
-            const auto it = transform_previews_.find(handles[i]);
-            if (it != transform_previews_.end()) rows[i] = it->second;
-            pending[i] = transform_updates_.peek(handles[i]);
-        }
-    }
-
-    // Index the pinned publication once, outside the producer lock.
-    std::unordered_map<EntityId, const TransformSnapshotRow*> index;
-    if (snapshot) {
-        index.reserve(snapshot->rows.size());
-        for (const auto& row : snapshot->rows) index.emplace(row.handle, &row);
-    }
-    for (std::size_t i = 0; i < handles.size(); ++i) {
-        if (!rows[i]) {
-            const auto it = index.find(handles[i]);
-            if (it != index.end()) rows[i] = *it->second;
-        }
-        Query query;
-        query.preview = std::move(rows[i]);
-        rows[i] = std::move(query).resolve(handles[i], {}, apply_transform_fields<TransformSnapshotRow>,
-                                           pending[i]);
-    }
-    return rows;
+void SharedDataHub::pin_scene_state(Kernel::ReadScope& scope) const {
+    std::scoped_lock lock(transform_update_mutex_, camera_state_update_mutex_);
+    scope.pin(&transform_snapshot_, [&] {
+        Kernel::StateBatch<TransformSnapshot, TransformUpdateCommand> batch(transform_snapshot_.read());
+        batch.previews = transform_previews_;
+        batch.pending = transform_updates_.copy_latest();
+        return batch;
+    });
+    scope.pin(&camera_snapshot_, [&] {
+        Kernel::StateBatch<CameraSnapshot, CameraPatch> batch(camera_snapshot_.read());
+        batch.applying = applying_cameras_;
+        for (const auto& [handle, move] : camera_moves_.copy_latest()) batch.pending[handle].include(move);
+        for (const auto& [handle, state] : pending_camera_state_updates_) batch.pending[handle].include(state);
+        return batch;
+    });
+    scope.pin(&geometry_scene_snapshot_, [&] {
+        return Kernel::PublishedRows<GeometrySceneSnapshot>(geometry_scene_snapshot_.read());
+    });
 }
 
 void SharedDataHub::enqueue_camera_move(CameraMoveCommand command) {

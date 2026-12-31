@@ -275,6 +275,17 @@ def read_with_conflict():
     return rows[0].name
 assert native.read_consistent(read_with_conflict) == "retry" and len(attempts) == 2
 actor.name = "py-box"
+# A camera-only projection must participate without reading world.actors.
+seen = []
+def read_camera():
+    before = camera.fov
+    if not seen:
+        camera.fov = 68.0
+    seen.append((before, camera.pose.fov))
+    return before
+assert native.read_consistent(read_camera) == 68.0
+assert seen == [(65.0, 65.0), (68.0, 68.0)], seen
+camera.fov = 65.0
 def fail_projection():
     _ = world.actors
     raise ValueError("projection error")

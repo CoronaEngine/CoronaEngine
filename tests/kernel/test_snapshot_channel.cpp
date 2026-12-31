@@ -102,6 +102,37 @@ void test_publication_cutoff() {
     CHECK(channel.progress().published() == later && channel.idle());
 }
 
+void test_scoped_read_survives_publication() {
+    using namespace Corona::Kernel;
+    StateChannel<CameraSnapshot, CameraRow, CameraKey> channel;
+    channel.publish({1, {{1, 1, 999}}});
+    channel.push({1, 2, 998});
+    channel.push({2, 4, 996});
+    (void)channel.begin_apply();
+    channel.push({1, 3, 997});
+    {
+        ReadScope outer;
+        { auto lock = channel.pin(outer); }
+        // Publish and enqueue before the first lookup. A lazily cached live
+        // getter would see the replacement here.
+        channel.publish({2, {{1, 2, 998}, {2, 4, 996}}});
+        channel.push({1, 5, 995});
+        channel.push({3, 6, 994});
+        CHECK(channel.row(1)->a == 1);
+        CHECK(channel.view(1)->a == 3);
+        CHECK(!channel.row(2) && channel.view(2)->a == 4);
+        CHECK(!channel.view(3));
+        {
+            ReadScope nested;
+            { auto lock = channel.pin(nested); }
+            CHECK(channel.row(1)->a == 2 && channel.view(1)->a == 5);
+            CHECK(channel.view(3)->a == 6);
+        }
+        CHECK(channel.view(1)->a == 3 && outer.valid());
+    }
+    CHECK(channel.view(1)->a == 5 && channel.pending().size() == 2);
+}
+
 void test_state_handoff() {
     Corona::Kernel::StateChannel<CameraSnapshot, CameraRow, CameraKey> channel;
     channel.push({1, 1, 999});
@@ -297,6 +328,7 @@ int main() {
     std::printf("== SnapshotChannel / ThreadAffinity tests ==\n");
     test_progress_signal();
     test_publication_cutoff();
+    test_scoped_read_survives_publication();
     test_state_handoff();
     test_read_before_publish();
     test_publish_and_revision();

@@ -1,4 +1,6 @@
 #include <CoronaEngine.h>
+#include <kernel/execution/read_scope.h>
+#include <future>
 #include <ecs/structural_commands.h>
 #include <atomic>
 #include <chrono>
@@ -127,6 +129,17 @@ int main() {
     CHECK(near(read_back.sun_intensity, 3.5f));
     CHECK(near(read_back.gravity.y, -3.0f));
     CHECK(near(read_back.floor_y, -1.0f));
+    {
+        Corona::Kernel::ReadScope read;
+        CHECK(near(scene.environment().sun_intensity, 3.5f));
+        auto update = env;
+        update.sun_intensity = 8.0f;
+        auto writer = std::async(std::launch::async, [&] { return scene.set_environment(update); });
+        CHECK(writer.get() == Status::Ok);
+        CHECK(near(scene.environment().sun_intensity, 3.5f));
+        CHECK(!read.valid());
+    }
+    CHECK(near(scene.environment().sun_intensity, 8.0f));
 
     // ---- audio: a missing file fails without minting a handle -------------------------
     SoundDesc missing{};

@@ -6,6 +6,7 @@
 // through the single-writer command channels.
 
 #include <CoronaEngine.h>
+#include <kernel/execution/read_scope.h>
 
 #include <cstdint>
 #include <deque>
@@ -119,6 +120,20 @@ struct SceneState {
     std::deque<SceneChange> changes;
     std::unordered_map<std::uint64_t, AssetState> loading_assets;
     bool alive = true;
+};
+
+void pin_scene(Kernel::ReadScope& scope, const std::shared_ptr<SceneState>& scene);
+
+// Every SDK entry point participates, even when a projection starts with a
+// camera or a single property and never enumerates actors.
+class SceneGuard {
+    std::lock_guard<std::recursive_mutex> lock_;
+
+   public:
+    template<class T>
+    explicit SceneGuard(const std::shared_ptr<T>& scene) : lock_(scene->mutex) {
+        if (auto* scope = Kernel::ReadScope::current()) pin_scene(*scope, scene);
+    }
 };
 
 /// Caller holds the scene lock. Retires only the actor bundles owned by this scene.

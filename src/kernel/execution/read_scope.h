@@ -32,6 +32,14 @@ class ReadScope {
 
     static ReadScope* current() { return current_; }
 
+    template<class T>
+    static const T* find(const void* key) {
+        if (!current_) return nullptr;
+        const auto it = current_->sources_.find(key);
+        if (it == current_->sources_.end()) return nullptr;
+        return &dynamic_cast<const Entry<T>&>(*it->second).value;
+    }
+
     template<class Factory>
     const auto& pin(const void* key, Factory capture) {
         using Item = Entry<decltype(capture())>;
