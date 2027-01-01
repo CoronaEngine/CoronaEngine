@@ -221,11 +221,21 @@ Uint native_jenkins(Uint a) {
     a = (a + 0xfd7046c5u) + (a << 3u);
     return (a ^ 0xb55a4f09u) ^ (a >> 16u);
 }
-Int2 permute(Int2 p, const Uint &random) {
+static void half_rate_history(const Float2 &motion, const Float &roughness, const Float3 &diffuse,
+                              bool relax, const Uint &random, Int &mask, Uint &limit) {
+    // The low four bits offset the permutation. Use an independent bit to
+    // break up correlated matte history without swapping distant cells every frame.
+    Bool slow = dot(motion, motion) < .25f;
+    Bool matte = false;
+    if (relax) matte = slow && roughness >= .999f && (diffuse.x + diffuse.y + diffuse.z) > 3.f * .8f;
+    mask = select(slow && (!matte || (random & 16u) != 0u), 1, 3);
+    limit = select(matte, limit - limit / 4u, limit - limit / 2u);
+}
+Int2 permute(Int2 p, const Uint &random, const Int &mask) {
     Int2 offset = make_int2(cast<int>(random & 3u), cast<int>((random >> 2u) & 3u));
     p += offset;
-    p.x = p.x ^ 3;
-    p.y = p.y ^ 3;
+    p.x = p.x ^ mask;
+    p.y = p.y ^ mask;
     return p - offset;
 }
 Int2 temporal_offset(const Int &sample) {
@@ -384,6 +394,7 @@ void ReSTIRGI::compile_temporal() noexcept {
                     restir_gi::PTSurfaceView history_surface;
                     Interaction old_it{geometry().process_mediums()};
                     Uint history_index = 0u;
+                    Uint history_limit = param.history_limit;
                     Bool found = false, selected_history = false;
                     // Without a fresh draw, keep the validated history up to
                     // its configured limit. A new draw can retire it earlier.
@@ -396,6 +407,12 @@ void ReSTIRGI::compile_temporal() noexcept {
                         const Uint2 packed_motion = restir_gi_prefix_aux_.read(half_resolution() ? sample_index(screen) : index).packed_motion;
                         Float2 motion = make_float2(f16tof32(packed_motion.x & 0xffffu),
                                                    f16tof32(packed_motion.x >> 16u));
+                        Uint uniform = native_jenkins(frame);
+                        Int mask = 3;
+                        if (half_resolution()) {
+                            half_rate_history(motion, surface.roughness.y, surface.diffuse_guide,
+                                              uses_relax(), uniform, mask, history_limit);
+                        }
                         Int2 projected;
                         auto project = [&](const Float2 &film, bool regular) {
                             Float2 prev = previous_reservoir_coord(film, motion);
@@ -425,7 +442,6 @@ void ReSTIRGI::compile_temporal() noexcept {
                         Float depth_motion = f16tof32(packed_motion.y & 0xffffu);
                         Float expected = surface.depth + depth_motion;
                         Int start = cast<int>(reuse.next_1d() * 8.f);
-                        Uint uniform = native_jenkins(frame);
                         // No discarded lane may leave before the group boiling barriers.
                         $for(Uint i = 0u; i < 6u; ++i) {
                             Bool fallback = i == 5u;
@@ -434,7 +450,9 @@ void ReSTIRGI::compile_temporal() noexcept {
                             $if(i > 0u && !fallback) { p += temporal_offset(start + cast<int>(i)); };
                             // The last attempt uses the unpermuted projection. The current pixel
                             // can still point at the previous occluder after camera translation.
-                            $if(!surface.transmission_receiver() && input.M != 0u && param.restir_gi_permutation != 0u && i == 0u) { p = permute(p, uniform); };
+                            $if(!surface.transmission_receiver() && input.M != 0u && param.restir_gi_permutation != 0u && i == 0u) {
+                                p = permute(p, uniform, mask);
+                            };
                             $if(any(p < 0) || any(p >= make_int2(resolution))) { $continue; };
                             Uint n = cast<uint>(p.x) + cast<uint>(p.y) * resolution.x;
                             auto previous = read_pt_surface(n, frame, true);
@@ -453,7 +471,7 @@ void ReSTIRGI::compile_temporal() noexcept {
                         Float J = restir_gi::jacobian(restir_gi::native_offset_origin(it.pos, it.ng), restir_gi::native_offset_origin(old_it.pos, old_it.ng), history.sample.sp->position(), history.sample.sp->normal());
                         found = restir_gi::validate_jacobian(J);
                         history.weight *= J;
-                        history.M = min(history.M, param.history_limit);
+                        history.M = min(history.M, history_limit);
                         history.age += 1u;
                         found &= history.age <= max_age;
                     };
@@ -653,16 +671,9 @@ void ReSTIRGI::compile_spatial(const DirectShading &shade_direct) {
             surface.it.shading = it.shading;
         };
         auto history = pipeline()->bindless_array().buffer_var<ReservoirCodec::storage_type>(reservoirs_.index_var() + 1u);
-        // Keep SDK32 quantization for both current shading and next-frame temporal reuse.
-        // Feeding spatial winners back into history repeatedly diffuses a
-        // bright path across silhouettes. On the full grid, shade with the
-        // spatial result once and retain only the temporal reservoir. Keep
-        // the existing reduced-grid policy, including its glass exception.
-        $if(Bool{!half_resolution()} || surface.transmission_path()) {
-            field2d_view(history).write_at(index, packed_input);
-        } $else {
-            field2d_view(history).write_at(index, packed_result);
-        };
+        // Shade with the spatial winner once. Feeding it back into history
+        // spreads bright paths across silhouettes over successive frames.
+        field2d_view(history).write_at(index, packed_input);
         Float3 radiance = make_float3(0.f);
         if (retain_raw_) radiance = restir_gi_bypass_.read(index).xyz();
         Float3 specular = radiance;
@@ -777,14 +788,17 @@ void ReSTIRGI::compile_spatial(const DirectShading &shade_direct) {
                                                             : "ReSTIR GI spatial resampling and final shading", {.reuse_static_program = true});
     spatial_shader_.prewarm_compute();
     if (half_resolution()) {
-        Kernel resolve = [&](Var<GIParam> param, Uint frame, Uint2 grid) {
+        Kernel resolve = [&](Var<GIParam> param, Uint frame, Uint2 grid, Uint settled) {
             const Uint2 pixel = dispatch_idx().xy();
             const Uint index = dispatch_id();
             initialize(frame, pixel);
-            upsample(pixel, index, frame, grid);
+            upsample(pixel, index, frame, grid, settled != 0u);
             finish(param, frame, pixel, index, Bool{false}, make_float3(0.f), make_float3(0.f), Float{0.f});
         };
-        resolve.function()->set_block_dim(8u, 8u, 1u);
+        // The gather and direct shading share one kernel. Keep adjacent
+        // pixels together in a single warp for the RELAX path.
+        if (preserve_support) resolve.function()->set_block_dim(16u, 2u, 1u);
+        else resolve.function()->set_block_dim(8u, 8u, 1u);
         resolve_shader_ = device().compile(resolve, "ReSTIR GI upsample and DI final shading", {.reuse_static_program = true});
         resolve_shader_.prewarm_compute();
     } else {
@@ -792,9 +806,19 @@ void ReSTIRGI::compile_spatial(const DirectShading &shade_direct) {
     }
 }
 
+static Float glossy_tolerance(const Float &roughness, const Bool &settled) {
+    // Once history has settled, match the normal cone to
+    // the lobe width (1 - cos(alpha) ~ alpha^2 / 2). In motion keep support.
+    Float alpha = roughness * roughness;
+    Float cone = .5f * max(.002f, alpha * alpha);
+    Float tolerance = max(.01f, roughness * .2f);
+    return select(settled, min(cone, tolerance), tolerance);
+}
+
 // Gather from separate GI planes. Reading in-place while adding full-rate DI
 // would race neighboring pixels and count their direct illumination again.
-void ReSTIRGI::upsample(const Uint2 &pixel, const Uint &index, const Uint &frame, const Uint2 &grid) const noexcept {
+void ReSTIRGI::upsample(const Uint2 &pixel, const Uint &index, const Uint &frame, const Uint2 &grid,
+                        const Bool &settled) const noexcept {
     const auto storage = prefix_storage();
     const auto input = half_signals();
     const bool relax = uses_relax();
@@ -808,6 +832,8 @@ void ReSTIRGI::upsample(const Uint2 &pixel, const Uint &index, const Uint &frame
         $if(branch != restir_gi::PrefixInvalid && branch != restir_gi::PrefixQueued) {
             const auto center = storage.read(plane, index);
             Float wd = 0.f, ws = 0.f;
+            Float roughness = center.direction_vertex.w;
+            Float tolerance = glossy_tolerance(roughness, settled);
             $for(Uint tap = 0u; tap < 4u; ++tap) {
                 Uint2 offset = make_uint2(tap & 1u, tap >> 1u);
                 Float weight = select(offset.x == 0u, 1.f - t.x, t.x) *
@@ -828,13 +854,12 @@ void ReSTIRGI::upsample(const Uint2 &pixel, const Uint &index, const Uint &frame
                     Float z = center.virtual_position.w;
                     Float dz = abs(neighbor.virtual_position.w - z) / max(abs(z), 1e-5f);
                     Float cosine = saturate(dot(center.origin_distance.xyz(), neighbor.origin_distance.xyz()));
-                    Float roughness = center.direction_vertex.w;
                     Float dr = abs(roughness - neighbor.direction_vertex.w);
                     weight *= saturate(1.f - 32.f * dz) * saturate(5.f * cosine - 4.f);
                     // For RELAX, use same-surface history instead of a different instance.
                     weight *= select(center.hit_words.x == neighbor.hit_words.x, 1.f, relax ? 0.f : 1e-4f);
                     glossy = saturate(1.f - 4.f * dr) *
-                             saturate(1.f - (1.f - cosine) / max(.01f, roughness * .2f));
+                             saturate(1.f - (1.f - cosine) / tolerance);
                 };
                 Uint address = cell.x + cell.y * grid.x;
                 diffuse += input.read_diffuse(address, plane) * make_float4(diffuse_ratio, 1.f) * weight;
@@ -855,6 +880,7 @@ void ReSTIRGI::upsample(const Uint2 &pixel, const Uint &index, const Uint &frame
 }
 
 void ReSTIRGI::reset_history() noexcept {
+    stationary_frames_ = 0u;
     previous_frame_ = InvalidUI32;
     previous_jitter_ = InvalidUI32;
 }
@@ -1055,7 +1081,10 @@ CommandBatch ReSTIRGI::dispatch_reuse(uint frame, GIParam param) const noexcept 
     CommandBatch batch;
     batch << temporal_shader_(param, frame, extent_).dispatch(padded);
     batch << spatial_shader_(param, frame, extent_).dispatch(padded);
-    if (half_resolution()) batch << resolve_shader_(param, frame, extent_).dispatch(pipeline()->resolution());
+    if (half_resolution()) {
+        const uint settled = uses_relax() && stationary_frames_ >= std::max(1u, max_age_);
+        batch << resolve_shader_(param, frame, extent_, settled).dispatch(pipeline()->resolution());
+    }
     if (pt_validation_pending_ && frame >= 2u) {
         pt_validation_pending_ = false;
         auto host = std::make_shared<vector<float4>>(2048u);
@@ -1848,9 +1877,9 @@ CommandBatch ReSTIRGI::dispatch_build(uint frame_index, bool di_active) const no
         camera.columns[column] = world_to_camera[column];
         camera.columns[4u + column] = camera_to_raster[column];
     }
-    // Only the unfiltered path needs history for non-reconnectible glass
-    // transport. Even subpixel camera motion can change a refracted ray.
-    if (retain_raw_ && !native_reblur_enabled()) {
+    // A zero motion vector on the first stopped frame says nothing about
+    // older reprojected highlights. Use the same continuity check as glass.
+    if ((retain_raw_ && !native_reblur_enabled()) || (half_resolution() && uses_relax())) {
         const auto revision = scene().geometry().gpu_resource()->visibility_revision();
         bool stationary = temporal_.open && !integrator()->jitter_primary_samples() &&
                           history_.valid(frame_index, 0u) && previous_frame_ + 1u == frame_index &&
@@ -1858,6 +1887,8 @@ CommandBatch ReSTIRGI::dispatch_build(uint frame_index, bool di_active) const no
         for (uint i = 0; stationary && i < camera.columns.size(); ++i) {
             stationary = all(camera.columns[i] == previous_camera_.columns[i]);
         }
+        // Wait one reservoir lifetime before relying on narrow-cone history.
+        stationary_frames_ = stationary ? std::min(stationary_frames_ + 1u, max_age_) : 0u;
         transmission_history_limit_ = stationary ? std::min(temporal_.limit, max_age_) : 0u;
         previous_camera_ = camera;
         previous_visibility_ = revision;

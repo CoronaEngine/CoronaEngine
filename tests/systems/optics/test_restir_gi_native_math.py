@@ -433,8 +433,14 @@ struct History {
     class ReservoirHistory __RESERVOIR_HISTORY__;
     ReservoirHistory history_;
     __GI_PARAM__
-    uint previous_frame_ = InvalidUI32, previous_jitter_ = InvalidUI32;
+    uint previous_frame_ = InvalidUI32, previous_jitter_ = InvalidUI32, stationary_frames_ = 0;
     void reset() __RESET_HISTORY__
+    bool update_cone(bool stationary, uint max_age_, bool relax=true) {
+        auto uses_relax=[&]{return relax;};
+        __STATIONARY_COUNT__
+        __SETTLED__
+        return settled!=0;
+    }
     bool dispatch(uint frame_index, bool reuse, uint jitter) {
         GIParam param;
         param.temporal=reuse; param.camera_jitter=jitter;
@@ -443,13 +449,6 @@ struct History {
     }
 };
 using GIParam=History::GIParam;
-uint history_mass(uint limit, uint mass) {
-    GIParam param;
-    param.history_limit=limit;
-    struct {uint M;} history{mass};
-    __HISTORY_CLAMP__
-    return history.M;
-}
 uint search_budget(uint requested, bool spatial=true) {
     GIParam param;
     param.N=requested; param.spatial=spatial;
@@ -461,10 +460,15 @@ struct Float2 {float x,y;};
 struct Int2 {int x,y;bool operator==(const Int2&)const=default;};
 Float2 operator*(Float2 a,float scale){return {a.x*scale,a.y*scale};}
 Int2 operator+(Int2 a,Int2 b){return {a.x+b.x,a.y+b.y};}
+Int2& operator+=(Int2& a,Int2 b){return a=a+b;}
+Int2 operator-(Int2 a,Int2 b){return {a.x-b.x,a.y-b.y};}
+float dot(Float2 a,Float2 b){return a.x*b.x+a.y*b.y;}
 Int2 operator-(Int2 a,int b){return {a.x-b,a.y-b};}
 Int2 make_int2(int v){return {v,v};}
 Int2 make_int2(int x,int y){return {x,y};}
 Int2 make_int2(Int2 v){return v;}
+Int2 min(Int2 a,Int2 b){return {std::min(a.x,b.x),std::min(a.y,b.y)};}
+using std::min;
 Int2 make_int2(Float2 v){return {int(v.x),int(v.y)};}
 Float2 round(Float2 v){return {std::round(v.x),std::round(v.y)};}
 Float2 operator+(Float2 a,Float2 b){return {a.x+b.x,a.y+b.y};}
@@ -475,7 +479,44 @@ Float2 floor(Float2 a){return {std::floor(a.x),std::floor(a.y)};}
 Float2 make_float2(reuse_pixel_test::Uint2 a){return {float(a.x),float(a.y)};}
 using reuse_pixel_test::gi_phase;
 __PREVIOUS_COORD__
+__HALF_RATE_HISTORY__
+__GI_PERMUTE__
+uint history_mass(uint limit, uint mass, bool half=false, bool bright=false) {
+    GIParam param;
+    struct {uint limit;} temporal_{limit};
+    __HISTORY_LIMIT__
+    Uint history_limit=param.history_limit;
+    Int mask=3;
+    if(half) half_rate_history({},1.f,make_float3(bright?1.f:.4f),true,0u,mask,history_limit);
+    struct {uint M;} history{mass};
+    __HISTORY_CLAMP__
+    return history.M;
+}
 void check_projection(){
+    auto policy=[](Float2 motion,float roughness,float albedo,bool relax=true,uint random=0u){
+        Int mask=3;
+        Uint limit=10;
+        half_rate_history(motion,roughness,make_float3(albedo),relax,random,mask,limit);
+        return Int2{mask,int(limit)};
+    };
+    require(policy({},1,1)==Int2{3,8},"decorrelate bright matte receivers");
+    require(policy({},1,1,true,16u)==Int2{1,8},"also keep nearby matte history");
+    require(policy({0,.5f},1,1,true,16u)==Int2{3,5},"ignore permutation bit during motion");
+    require(policy({0,.5f},1,1)==Int2{3,5},"motion must retire history quickly");
+    require(policy({},.3f,1)==Int2{1,5}&&policy({},1,.5f)==Int2{1,5},"protect glossy and darker receivers");
+    require(policy({},1,1,false)==Int2{1,5},"preserve non-RELAX reuse");
+    for(uint seed=0;seed<16;++seed){
+        for(int i=0;i<4;++i){
+            Int2 p{16+i,24+i};
+            int mask=policy({.25f,0.f},.3f,1.f).x;
+            Int2 q=permute(p,seed,mask);
+            require(std::abs(p.x-q.x)==1 && std::abs(p.y-q.y)==1,"half-rate subpixel motion must swap adjacent cells");
+            require(permute(q,seed,mask)==p,"permutation must not collapse neighbors");
+            int dx=seed&3,dy=(seed>>2)&3;
+            Int2 expected{((p.x+dx)^3)-dx,((p.y+dy)^3)-dy};
+            require(permute(p,seed,3)==expected,"full-rate permutation changed");
+        }
+    }
     auto half_resolution=[](){return true;};
     for(uint frame=1;frame<=4;++frame){
         Int2 projected;
@@ -534,10 +575,29 @@ void check(){
     std::cout<<"PASS ReSTIR GI spatial rounding, table wrap and center exclusion\n";
 }
 }
+void check_spatial_history(bool half, bool glass){
+    auto half_resolution=[&]{return half;};
+    struct {bool glass; bool transmission_path() const{return glass;}} surface{glass};
+    struct Target {
+        uint writes=0, pixel=0, value=0;
+        void write_at(uint i,uint v){++writes;pixel=i;value=v;}
+    } history;
+    auto field2d_view=[](Target& t)->Target&{return t;};
+    const uint index=7, packed_input=11, packed_result=42;
+    __SPATIAL_HISTORY__
+    require(history.writes==1 && history.pixel==index && history.value==packed_input,
+            "spatial winners must not feed the next frame's temporal reservoir");
+}
 void history_test(){
+    for(bool half:{false,true})for(bool glass:{false,true})check_spatial_history(half,glass);
+    using neighbor_test::history_mass;
     require(history_mass(10,50)==10,"full-rate GI must retain the configured history limit");
+    require(history_mass(9,50,true,true)==7&&history_mass(9,2,true,true)==2,"never manufacture matte history");
     require(history_mass(6,50)==6&&history_mass(18,50)==18,"honor short and long histories");
     require(history_mass(10,1)==1&&history_mass(10,0)==0,"never create missing history");
+    require(history_mass(10,50,true)==5 && history_mass(9,50,true)==5,"scale the half-rate reuse budget");
+    require(history_mass(1,50,true)==1 && history_mass(0,50,true)==0,"respect small and disabled history limits");
+    require(history_mass(10,2,true)==2,"do not reduce the mass of a young reservoir");
     require(search_budget(4)==4&&search_budget(3)==3,"use the complete spatial budget");
     require(search_budget(40)==32,"spatial neighbor mask has 32 bits");
     require(search_budget(4,false)==0,"spatial off must stay off");
@@ -548,11 +608,51 @@ void history_test(){
     require(!history.dispatch(4,true,1),"changing primary jitter must reject history");
     require(!history.dispatch(5,false,1),"the temporal reuse switch must be respected");
     require(history.dispatch(6,true,1),"consecutive matching frames must resume temporal reuse");
+    require(!history.update_cone(true,2) && !history.update_cone(false,2),"motion must restart settling");
+    require(!history.update_cone(true,2) && history.update_cone(true,2),"wait for a full reservoir lifetime");
+    require(!history.update_cone(true,2,false),"only RELAX reconstructs missing highlights");
     history.reset();
+    require(!history.update_cone(true,2) && !history.update_cone(true,0),"reset or disabled history must keep support");
     require(!history.dispatch(7,true,1),"explicit reset must clear previously accepted history");
     std::cout<<"PASS ReSTIR GI frame continuity, camera sampling lattice, temporal switch and reset\n";
 }
+__GLOSSY_TOLERANCE__
 void half_signal_test(){
+    auto repair_stride=[](bool compact,uint half,float roughness,float age,neighbor_test::Int2 pixel={1919,400}){
+        using namespace neighbor_test;
+        struct {struct {float history_fix_stride;} settings; uint half_resolution_gi; Int2 size;} p{{14.f},half,{1920,1080}};
+        struct {struct {float w;} normal_roughness;} center{{roughness}};
+        struct {float x;} meta{age};
+        using std::floor;
+        __REPAIR_STRIDE__
+        return stride;
+    };
+    for(int age=1;age<=4;++age){
+        int full=repair_stride(true,0,1.f,age);
+        require(repair_stride(true,1,1.f,age)==2*full,"repair matte history in GI cells");
+        int reach=4*14;
+        require(repair_stride(true,1,1.f,age,{500,reach-1})==2*full,"repair the top border too");
+        require(repair_stride(true,1,1.f,age,{reach,500})==full,"preserve interior silhouettes");
+        require(repair_stride(true,1,.3f,age)==full,"preserve glossy repair support");
+        require(repair_stride(false,1,1.f,age)==full,"non-compact repair must keep the configured stride");
+    }
+    require(glossy_tolerance(.3f,true)<.005f && glossy_tolerance(.3f,false)>.05f,
+            "reject off-axis chrome only with stable history");
+    require(glossy_tolerance(1,true)==glossy_tolerance(1,false),"keep rough surfaces unchanged");
+    require(glossy_tolerance(0,true)>0.f,"a perfect mirror must accept the aligned tap");
+    auto weight=[](float cosine){
+        float dr=0.f, glossy=0.f, tolerance=glossy_tolerance(.3f,true);
+        __GLOSSY_WEIGHT__
+        return glossy;
+    };
+    require(weight(1)==1 && weight(.99f)==0 && weight(.999f)>weight(.998f),"normal cone weights");
+    auto normalize_specular=[](float specular,float ws){
+        __SPECULAR_NORMALIZE__
+        return specular;
+    };
+    float ws=weight(1)+weight(.999f);
+    require(std::abs(normalize_specular(2*weight(1)+2*weight(.999f),ws)-2)<1e-6f,"preserve constant radiance");
+    require(normalize_specular(0,0)==0,"missing support must not produce NaNs");
     struct Guide {Float3 throughput_flags;};
     auto transfer=[](Guide center,Guide neighbor){
         Float3 diffuse_ratio{};
@@ -633,6 +733,11 @@ def _binary():
     header = HEADER.read_text(encoding='utf-8-sig')
     program = SHIM.replace('__PRODUCTION_HELPERS__', helpers)
     upsample = body(source, 'void ReSTIRGI::upsample(')[1]
+    program = program.replace('__GLOSSY_TOLERANCE__', ''.join(body(source, 'static Float glossy_tolerance(')))
+    start = upsample.index('glossy = saturate(')
+    program = program.replace('__GLOSSY_WEIGHT__', upsample[start:upsample.index(';', start)+1])
+    start = upsample.index('specular /= max(ws')
+    program = program.replace('__SPECULAR_NORMALIZE__', upsample[start:upsample.index(';', start)+1])
     start = upsample.index('diffuse_ratio = clamp(')
     program = program.replace('__DIFFUSE_RATIO__', upsample[start:upsample.index(';', start)+1].replace('.xyz()', ''))
     for marker, token in [('__GI_SUPPORT__', 'diffuse.w = select(wd'),
@@ -640,6 +745,9 @@ def _binary():
         start = source.index(token)
         program = program.replace(marker, source[start:source.index(';', start)+1])
     relax = (ROOT / 'src/vision/render_core/denoiser/ReLAX/temporal_accumulator.cpp').read_text(encoding='utf-8-sig')
+    fix = (ROOT / 'src/vision/render_core/denoiser/ReLAX/history_fix.cpp').read_text(encoding='utf-8-sig')
+    start = fix.index('constexpr int radius')
+    program = program.replace('__REPAIR_STRIDE__', fix[start:fix.index('$for(Int y', start)])
     program = program.replace('__GI_HISTORY_WEIGHT__', body(relax, 'Float gi_history_weight(')[1])
     start = relax.index('specular_limit = lerp(')
     end = relax.index(';', relax.index('history_length = min(history_length, lerp(', start))
@@ -666,9 +774,16 @@ def _binary():
     program = program.replace('__GI_PARAM__', _struct(header, 'GIParam'))
     temporal = body(source, 'void ReSTIRGI::compile_temporal(')[1]
     program = program.replace('__PREVIOUS_COORD__', ''.join(body(common, 'inline Float2 previous_reservoir_coord(')))
+    program = program.replace('__GI_PERMUTE__', ''.join(body(source, 'Int2 permute(')))
+    program = program.replace('__HALF_RATE_HISTORY__', ''.join(body(source, 'static void half_rate_history(')))
     program = program.replace('__PROJECT__', ''.join(body(temporal, 'auto project =')))
     program = program.replace('__HISTORY_CLAMP__', temporal[temporal.index('history.M = min('):temporal.index('history.age +=')])
+    params = body(source, 'GIParam ReSTIRGI::construct_param(')[1]
+    program = program.replace('__HISTORY_LIMIT__', params[params.index('param.history_limit ='):params.index('param.t_dot =')])
     spatial = body(source, 'void ReSTIRGI::compile_spatial(')[1]
+    start = spatial.index(';', spatial.index('auto history =')) + 1
+    end = spatial.index('Float3 radiance =', start)
+    program = program.replace('__SPATIAL_HISTORY__', spatial[start:end].replace('$else', 'else'))
     program = program.replace('__NEIGHBOR_PIXEL__', ''.join(body(spatial, 'auto neighbor_pixel =')).replace('Float2 offset =', spatial[spatial.index('Float radius ='):spatial.index('auto neighbor_pixel')] + 'Float2 offset ='))
     gate = spatial[spatial.index('Int2 p = neighbor_pixel(i);'):spatial.index('auto neighbor_surface =')]
     program = program.replace('__NEIGHBOR_GATE__', gate.replace('$if', 'if').replace('$continue', 'continue'))
@@ -677,6 +792,10 @@ def _binary():
     end = dispatch.index(';', dispatch.index('previous_jitter_ = param.camera_jitter')) + 1
     program = program.replace('__DISPATCH_HISTORY__', dispatch[dispatch.index('bool history_valid'):end])
     program = program.replace('__RESET_HISTORY__', body(source, 'void ReSTIRGI::reset_history(')[1])
+    for marker, token in [('__STATIONARY_COUNT__', 'stationary_frames_ = stationary ?'),
+                          ('__SETTLED__', 'const uint settled = uses_relax()')]:
+        start = source.index(token)
+        program = program.replace(marker, source[start:source.index(';', start)+1])
     program = program.replace('__STORAGE__', _struct(header, 'ReSTIRGIStorage'))
     program = program.replace('__RESERVOIR__', _struct(header, 'ReSTIRGIReservoir'))
     compiler = shutil.which('g++') or shutil.which('clang++') or shutil.which('cl')
