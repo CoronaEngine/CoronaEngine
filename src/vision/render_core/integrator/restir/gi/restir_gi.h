@@ -150,7 +150,7 @@ public:
         const Uint2 extent = dispatch_dim().xy();
         const Uint slot = restir_gi_prefix_planes_.index_var();
         return {bindings.buffer_var<ReSTIRGIPrefixPlane>(slot),
-                bindings.buffer_var<ReSTIRGICompactPrefix>(slot), compact_prefix(),
+                bindings.buffer_var<ReSTIRGICompactPrefix>(slot), bindings.buffer_var<uint4>(slot), compact_prefix(),
                 {bindings.buffer_var<uint2>(restir_gi_prefix_headers_.index_var())},
                 bindings.buffer_var<float4>(restir_gi_prefix_stable_.index_var()), extent.x * extent.y, native_reblur_storage()};
     }

@@ -1380,7 +1380,7 @@ void ReSTIRGI::compile_initial_samples(const AreaLightPoint &area_point) noexcep
         Float4 stable = restir_gi::build_pt_prefix(storage, *this, di_active, gbuffer,
                                                   skip_aux ? nullptr : &camera, aux, reuse_camera_hit);
         // Both Fill and REBLUR consume the same deterministic emission.
-        field2d_view(storage.stable_radiance).write_at(dispatch_id(), cost_mode == "no-observer" ? make_float4(0.f) : stable);
+        if (open()) field2d_view(storage.stable_radiance).write_at(dispatch_id(), cost_mode == "no-observer" ? make_float4(0.f) : stable);
         restir_gi_prefix_aux_.write(dispatch_id(), aux);
     };
     build.function()->set_block_dim(32u, 1u, 1u);
