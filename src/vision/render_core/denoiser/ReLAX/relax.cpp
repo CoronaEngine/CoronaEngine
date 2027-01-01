@@ -1,3 +1,4 @@
+#include "gpu_runtime/material_compile_batch.h"
 #include "relax.h"
 #include "render_core/integrator/restir/gi/restir_gi_denoiser_prepare.h"
 #include "render_core/denoiser/filter_rotation.h"
@@ -231,7 +232,7 @@ void ReLAX::compile() noexcept {
         };
         p.packed_diffuse.write(i, packed_d); p.packed_specular.write(i, packed_s);
     };
-    prepare_guides_ = device().compile(guides, "RELAX-PrepareGuides");
+    ocarina::gpu::MaterialCompileBatch::submit(device(), prepare_guides_, std::move(guides), "RELAX-PrepareGuides", {}, false);
     // Shared ReSTIR already traced the three planes and evaluated their materials.
     Kernel prefix = [&](Var<PrefixParam> p) {
         ocarina::configure_block(8u, 4u);

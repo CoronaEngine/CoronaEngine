@@ -212,6 +212,12 @@ ReSTIR DI 以运行时参数传递采样条目数（发光三角形、方向光�
 `RT library reuse` 记录设备库复用情况，`RT library link compile_required` 记录 Vulkan 的链接检查结果，
 其中 `unknown` 表示设备不支持该检查。
 
+## 渲染 Kernel 并行编译
+
+ReSTIR 和 ReLAX 在场景线程上构建计算图，按资源就绪顺序分批编译独立的 Kernel。每批任务完成后再使用编译结果。
+默认每批最多使用 4 个线程（含调用线程），可通过 `VISION_MATERIAL_WORKERS=1` 恢复同步串行，
+或指定 2 到 8 个线程。实际并行度受 CPU 线程数和就绪任务数限制。
+
 ## 运行日志
 
 默认情况下，`corona_engine` 控制台显示启动与退出通知、警告和错误。

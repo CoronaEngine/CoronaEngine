@@ -3,6 +3,8 @@
 //
 
 #include "base/integral/integrator.h"
+
+#include "gpu_runtime/material_compile_batch.h"
 #include "base/mgr/pipeline.h"
 #include "core/util/switch_profile.h"
 #include "base/mgr/evaluation_debug.h"
@@ -297,11 +299,13 @@ public:
     void compile() noexcept override {
         ocarina::switch_profile::Scope profile{"integrator.compile", "compile"};
         restir_di_needs_compile_ = true;
+        ocarina::gpu::MaterialCompileBatch batch;
         indirect_->compile(true);
         if (!denoiser_runtime_disabled() && denoiser_ &&
             (denoiser_->enabled() || denoiser_->has_prepared_resources())) {
             denoiser_->compile();
         }
+        batch.run();
         compile_composition();
     }
 
