@@ -27,6 +27,7 @@
  * 约束：**不要在池任务内部 `wait()` 它自己所属的 TaskGroup**（会自锁）。
  */
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -34,11 +35,14 @@
 #include <cstdint>
 #include <cstdlib>
 #include <deque>
+#include <exception>
 #include <future>
 #include <memory>
 #include <mutex>
+#include <stdexcept>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <thread>
 #include <type_traits>
 #include <utility>
@@ -195,7 +199,7 @@ public:
     static ThreadPool& instance();
 
     /// 从环境变量读取配置：
-    ///   CORONA_UTILITY_THREADS            worker 总数，默认 2，范围 1..32
+    ///   CORONA_UTILITY_THREADS            worker 总数，默认 3，范围 1..32
     ///   CORONA_UTILITY_REALTIME_THREADS   专用道数量，默认 1，范围 0..32
     ///   CORONA_UTILITY_AGING             老化阈值，默认 32，范围 1..100000
     [[nodiscard]] static PoolConfig config_from_environment();
@@ -207,10 +211,14 @@ public:
     void start();
 
     /// 停止：置停止标志 → 排空已入队任务 → join。可重复调用。
+    /// 池内调用只请求停止，外部调用负责等待所有线程退出。
     /// 停止后新的 submit 被丢弃并计入 dropped。
     void stop();
 
     [[nodiscard]] bool started() const noexcept { return started_.load(std::memory_order_acquire); }
+
+    /// 当前线程正在执行本池任务（包括参与 parallel_for 的调用线程）。
+    [[nodiscard]] bool executing_here() const noexcept { return active_pool_ == this; }
 
     /// 提交任务并返回 future；异常被捕获并转发到 future。
     template <typename F>
@@ -219,6 +227,12 @@ public:
     /// 提交不关心返回值的任务；返回是否成功入队。
     template <typename F>
     bool submit_void(TaskClass cls, F&& fn);
+
+    /// 同步执行 [0, count)，调用线程计入并发上限。0 表示使用该类别的全部可用线程。
+    /// 回调由各线程共享。池内嵌套调用串行执行。停机后拒绝非空批次并抛出 std::runtime_error。
+    /// 回调异常时停止领取新索引，等已开始的回调结束后在调用线程重抛。
+    template <typename F>
+    void parallel_for(TaskClass cls, std::size_t count, F&& fn, std::size_t max_concurrency = 0);
 
     [[nodiscard]] PoolStats stats() const;
 
@@ -236,6 +250,11 @@ private:
         std::chrono::steady_clock::time_point enqueued{};
     };
 
+    inline static thread_local const ThreadPool* active_pool_ = nullptr;
+    std::size_t active_loops_{0};
+    std::once_flag joined_;
+
+    void push_locked(TaskClass cls, detail::TaskFn fn);
     void ensure_started();
     bool enqueue(TaskClass cls, detail::TaskFn fn);
     void worker_main(std::uint32_t index);
@@ -250,7 +269,6 @@ private:
     std::uint64_t next_seq_{0};
     std::uint64_t dispatched_[kTaskClassCount]{};
     std::atomic<bool> started_{false};
-    std::atomic<bool> stopping_{false};
     std::atomic<bool> terminated_{false};
     std::uint64_t submitted_[kTaskClassCount]{};
     std::uint64_t executed_[kTaskClassCount]{};
@@ -286,20 +304,22 @@ inline std::size_t TaskGroup::pending() const {
 template <typename F>
 bool TaskGroup::submit(TaskClass cls, F&& fn) {
     acquire();
-    auto* group = this;
-    const bool enqueued = ThreadPool::instance().submit_void(
-        cls, [group, callable = std::forward<F>(fn)]() mutable {
-            struct ReleaseOnExit {
-                TaskGroup* group;
-                ~ReleaseOnExit() { group->release(); }
-            } release_on_exit{group};
-            callable();
-        });
-    if (!enqueued) {
-        // 池已停止：调用方可能正卡在 wait()，必须立即归还计数。
+    try {
+        const bool enqueued = ThreadPool::instance().submit_void(
+            cls, [this, callable = std::forward<F>(fn)]() mutable {
+                struct ReleaseOnExit {
+                    TaskGroup* group;
+                    ~ReleaseOnExit() { group->release(); }
+                } release_on_exit{this};
+                callable();
+            });
+        if (!enqueued) release();
+        return enqueued;
+    } catch (...) {
+        // 捕获可调用对象或入队失败时同样归还计数，否则 wait() 永远等不到零。
         release();
+        throw;
     }
-    return enqueued;
 }
 
 // ---------------------------------------------------------------------------
@@ -355,11 +375,17 @@ inline void ThreadPool::ensure_started() {
         config_.realtime_workers = config_.workers > 1 ? config_.workers - 1 : 0;
     }
     workers_.reserve(config_.workers);
-    started_.store(true, std::memory_order_release);
-    // 在锁内起线程：worker 会立刻抢同一把锁，阻塞到本函数返回，不会有竞态。
-    for (std::uint32_t index = 0; index < config_.workers; ++index) {
-        workers_.emplace_back([this, index] { worker_main(index); });
+    // 创建部分成功时仍保留至少一条共享道，保证后台任务能够排空。
+    try {
+        for (std::uint32_t index = 0; index < config_.workers; ++index) {
+            workers_.emplace_back([this, index] { worker_main(index); });
+        }
+    } catch (const std::system_error&) {
+        if (workers_.empty()) throw;
+        config_.workers = static_cast<std::uint32_t>(workers_.size());
+        config_.realtime_workers = (std::min)(config_.realtime_workers, config_.workers - 1);
     }
+    started_.store(true, std::memory_order_release);
 }
 
 inline void ThreadPool::stop() {
@@ -369,48 +395,118 @@ inline void ThreadPool::stop() {
 inline void ThreadPool::stop_workers() {
     {
         std::lock_guard lock(mutex_);
-        if (terminated_.load(std::memory_order_acquire)) return;
-        stopping_.store(true, std::memory_order_release);
         terminated_.store(true, std::memory_order_release);
     }
     cv_.notify_all();
 
-    std::vector<std::thread> workers;
-    {
-        std::lock_guard lock(mutex_);
-        workers.swap(workers_);
-    }
-    for (auto& worker : workers) {
-        // 池线程自己调用 stop() 不能 join 自己（如任务里触发关停）。
-        if (worker.joinable() && worker.get_id() != std::this_thread::get_id()) {
-            worker.join();
-        } else if (worker.joinable()) {
-            worker.detach();
+    // 池内只能请求停止。由外部 stop 或析构负责 join，避免自锁及 detach 后访问已析构的池。
+    if (active_pool_ == this) return;
+    std::call_once(joined_, [this] {
+        std::vector<std::thread> workers;
+        {
+            std::lock_guard lock(mutex_);
+            workers.swap(workers_);
         }
-    }
+        for (auto& worker : workers) worker.join();
+        std::unique_lock lock(mutex_);
+        cv_.wait(lock, [this] { return active_loops_ == 0; });
+    });
+}
+
+inline void ThreadPool::push_locked(TaskClass cls, detail::TaskFn fn) {
+    const auto index = static_cast<std::size_t>(cls);
+    queues_[index].push_back(Task{std::move(fn), cls, ++next_seq_, std::chrono::steady_clock::now()});
+    ++submitted_[index];
 }
 
 inline bool ThreadPool::enqueue(TaskClass cls, detail::TaskFn fn) {
     ensure_started();
-
-    const auto index = static_cast<std::size_t>(cls);
     {
         std::lock_guard lock(mutex_);
-        if (terminated_.load(std::memory_order_acquire) ||
-            stopping_.load(std::memory_order_acquire)) {
-            ++dropped_[index];
+        if (terminated_.load(std::memory_order_acquire)) {
+            ++dropped_[static_cast<std::size_t>(cls)];
             return false;
         }
-        Task task;
-        task.fn = std::move(fn);
-        task.cls = cls;
-        task.seq = ++next_seq_;
-        task.enqueued = std::chrono::steady_clock::now();
-        queues_[index].push_back(std::move(task));
-        ++submitted_[index];
+        push_locked(cls, std::move(fn));
     }
     cv_.notify_all();
     return true;
+}
+
+template <typename F>
+void ThreadPool::parallel_for(TaskClass cls, std::size_t count, F&& fn, std::size_t max_concurrency) {
+    if (count == 0) return;
+    // 池内调用直接串行执行，避免所有 worker 同时等待子任务。
+    if (active_pool_ == this && !terminated_.load(std::memory_order_acquire)) {
+        for (std::size_t i = 0; i < count; ++i) fn(i);
+        return;
+    }
+
+    struct Batch {
+        std::atomic<std::size_t> next{0};
+        std::size_t running{0};  // 以下字段由池的 mutex_ 保护
+        std::condition_variable done;
+        std::exception_ptr error;
+    };
+    auto batch = std::make_shared<Batch>();
+    auto drain = [this, batch, count, &fn] {
+        try {
+            auto i = batch->next.load(std::memory_order_relaxed);
+            while (i < count) {
+                if (batch->next.compare_exchange_weak(i, i + 1, std::memory_order_relaxed)) {
+                    fn(i);
+                    i = batch->next.load(std::memory_order_relaxed);
+                }
+            }
+        } catch (...) {
+            batch->next.store(count, std::memory_order_relaxed);
+            std::lock_guard lock(mutex_);
+            if (!batch->error) batch->error = std::current_exception();
+        }
+    };
+
+    const auto limit = max_concurrency ? (std::min)(count, max_concurrency) : count;
+    if (limit > 1) ensure_started();
+    std::unique_lock lock(mutex_);
+    const auto index = static_cast<std::size_t>(cls);
+    if (terminated_.load(std::memory_order_acquire)) {
+        ++dropped_[index];
+        throw std::runtime_error("ThreadPool stopped");
+    }
+    const auto reserved = cls == TaskClass::Background ? config_.realtime_workers : 0u;
+    const auto helpers = limit == 1 ? 0 : (std::min)(limit - 1, workers_.size() - reserved);
+    const auto before = queues_[index].size();
+    try {
+        for (std::size_t i = 0; i < helpers; ++i) {
+            push_locked(cls, detail::TaskFn([this, batch, count, drain] {
+                std::unique_lock guard(mutex_);
+                // 调用方可能已做完全部工作并返回。迟到的任务不能再访问 fn。
+                if (batch->next.load(std::memory_order_relaxed) == count) return;
+                ++batch->running;
+                guard.unlock();
+                drain();
+                guard.lock();
+                if (--batch->running == 0) batch->done.notify_one();
+            }));
+        }
+    } catch (...) {
+        // 持锁期间尚无任务可见，整批撤回，不能留下对 fn 的引用。
+        while (queues_[index].size() > before) {
+            queues_[index].pop_back();
+            --submitted_[index];
+        }
+        throw;
+    }
+    ++active_loops_;
+    lock.unlock();
+    if (helpers) cv_.notify_all();
+    const auto* previous = std::exchange(active_pool_, this);
+    drain();
+    active_pool_ = previous;
+    lock.lock();
+    batch->done.wait(lock, [&] { return batch->running == 0; });
+    if (--active_loops_ == 0 && terminated_.load(std::memory_order_relaxed)) cv_.notify_all();
+    if (batch->error) std::rethrow_exception(batch->error);
 }
 
 inline int ThreadPool::select_class_locked(bool realtime_lane) {
@@ -448,7 +544,12 @@ inline int ThreadPool::select_class_locked(bool realtime_lane) {
 }
 
 inline void ThreadPool::worker_main(std::uint32_t index) {
-    const bool realtime_lane = index < config_.realtime_workers;
+    active_pool_ = this;
+    bool realtime_lane;
+    {
+        std::lock_guard lock(mutex_);
+        realtime_lane = index < config_.realtime_workers;
+    }
 
     for (;;) {
         Task task;
@@ -464,7 +565,7 @@ inline void ThreadPool::worker_main(std::uint32_t index) {
                     break;
                 }
                 // 停止后不再接收新任务。专用线程无需等待普通线程排空后台队列。
-                if (stopping_.load(std::memory_order_acquire)) return;
+                if (terminated_.load(std::memory_order_acquire)) return;
                 cv_.wait(lock);
             }
         }
