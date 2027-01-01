@@ -2,6 +2,8 @@
 
 #include <core/engine.h>
 #include <core/shared_data_hub.h>
+#include <concurrency/thread_pool.h>
+#include <dsl/compiler/compute.h>
 
 #include <ecs/structural_commands.h>
 #include <systems/geometry/scene_commands.h>
@@ -16,6 +18,30 @@ namespace {
 std::atomic<std::uint64_t> g_tick_boundaries{0};
 
 }  // namespace
+
+void start_utility_pool() {
+    using namespace Concurrency;
+    ThreadPool::instance().start();
+    // These callbacks must run in the host module, which owns the CE singleton.
+    static const ocarina::KernelExecutor executor{
+        [](unsigned workers, const std::function<void()>& consume) {
+            ThreadPool::instance().parallel_for(TaskClass::Compute, workers,
+                [&](std::size_t) { consume(); }, workers);
+        },
+        [](std::function<void()> task) {
+            auto& pool = ThreadPool::instance();
+            // A pool task may immediately wait on its compilation future.
+            if (!pool.executing_here()) return pool.submit_void(TaskClass::Compute, std::move(task));
+            task();
+            return true;
+        }};
+    ocarina::set_kernel_executor(&executor);
+}
+
+void stop_utility_pool() {
+    ocarina::set_kernel_executor(nullptr);
+    Concurrency::ThreadPool::instance().stop();
+}
 
 std::uint64_t tick_boundary_count() noexcept {
     return g_tick_boundaries.load(std::memory_order_acquire);

@@ -1,10 +1,15 @@
+#include <concurrency/thread_pool.h>
 #include <core/engine.h>
 #include <core/engine_extensions.h>
+#include <dsl/compiler/compute.h>
 #include <kernel/system/i_system.h>
 
+#include <array>
+#include <chrono>
 #include <cstdint>
 #include <cstdio>
 #include <memory>
+#include <semaphore>
 #include <string_view>
 
 namespace {
@@ -19,6 +24,44 @@ void check(bool condition, const char* what, int line) {
 }
 
 #define CHECK(expression) check((expression), #expression, __LINE__)
+
+void check_kernel_executor() {
+    using namespace Corona::Concurrency;
+    auto& pool = ThreadPool::instance();
+    constexpr auto compute = static_cast<std::size_t>(TaskClass::Compute);
+    auto submitted = [&] { return pool.stats().submitted[compute]; };
+    ocarina::TargetCapabilities caps{};
+    caps.maxGroupSize = ktm::uvec3(256u, 256u, 64u);
+    caps.maxGroupInvocations = 256u;
+    ocarina::Kernel a = [](ocarina::BufferVar<uint32_t> out) { out.write(ocarina::dispatch_idx().x, 41u); };
+    ocarina::Kernel b = [](ocarina::BufferVar<uint32_t> out) { out.write(ocarina::dispatch_idx().x, 42u); };
+    if (std::thread::hardware_concurrency() > 1) {
+        std::binary_semaphore ready[]{std::binary_semaphore{0}, std::binary_semaphore{0}};
+        bool ok[2]{};
+        auto build = [&](unsigned i, const auto& kernel) {
+            ready[i].release();
+            if (!ready[1 - i].try_acquire_for(std::chrono::seconds(10))) return;
+            auto code = ocarina::compile_kernel(kernel, caps, "ce-pool");
+            ok[i] = pool.executing_here() && !code.variant().compute.spirv.empty();
+        };
+        std::array<std::function<void()>, 2> jobs{[&] { build(0, a); }, [&] { build(1, b); }};
+        auto before = submitted();
+        ocarina::compile_independent_kernels(jobs, 2);
+        CHECK(ok[0] && ok[1]);
+        CHECK(submitted() > before);
+    }
+    const auto before = submitted();
+    auto result = ocarina::async_compile_kernel(ocarina::move(a), caps, "ce-async");
+    CHECK(!result.get().variant().compute.spirv.empty());
+    CHECK(submitted() == before + 1);
+    // With only one worker, queueing a child here and waiting on it would deadlock.
+    auto nested = pool.submit(TaskClass::Compute, [&] {
+        auto child = ocarina::async_compile_kernel(ocarina::move(b), caps, "ce-nested");
+        return !child.get().variant().compute.spirv.empty();
+    });
+    CHECK(nested.get());
+    CHECK(submitted() == before + 2);
+}
 
 class FakeSystem final : public Corona::Kernel::ISystem {
    public:
@@ -103,6 +146,11 @@ int main(int argc, char** argv) {
     EngineRuntime runtime;
     EngineOptions options{.systems = kEngineSystemUi, .tick_rate = 120};
     CHECK(runtime.initialize(options));
+    if (argc == 2 && std::string_view(argv[1]) == "--kernel-compile") {
+        check_kernel_executor();
+        runtime.shutdown();
+        return g_failures == 0 ? 0 : 1;
+    }
     CHECK(!register_engine_system_provider(EngineSystemProvider{
         .bit = kEngineSystemScript, .name = "Late", .create = factory}));
     CHECK(runtime.start());

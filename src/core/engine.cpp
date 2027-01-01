@@ -281,9 +281,8 @@ bool EngineRuntime::initialize(const EngineOptions& options) {
     // 池承担几何/LOD 构建、LOD 落盘、拾取回读、网格运动完成、GPU 预热等任务，
     // HTML 的消息循环由宿主模块管理，不使用辅助任务线程池驱动。
     {
-        auto& pool = Corona::Concurrency::ThreadPool::instance();
-        pool.start();
-        const auto stats = pool.stats();
+        start_utility_pool();
+        const auto stats = Concurrency::ThreadPool::instance().stats();
         CFW_LOG_NOTICE("Utility thread pool started: {} worker(s), {} realtime lane(s)",
                        stats.workers, stats.realtime_workers);
     }
@@ -404,7 +403,7 @@ void EngineRuntime::shutdown() {
 
         // 系统已停，池里不应再有引擎任务；排空并 join，避免 shutdown_all()
         // 析构系统时还有任务在访问它们的成员。
-        Corona::Concurrency::ThreadPool::instance().stop();
+        stop_utility_pool();
 
         sys_mgr->shutdown_all();
     }

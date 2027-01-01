@@ -7,6 +7,10 @@
 
 namespace Corona {
 
+/// 两种运行时都由宿主绑定编译任务，避免渲染插件各自实例化辅助线程池。
+void start_utility_pool();
+void stop_utility_pool();
+
 /// 单调递增的 tick 边界计数；SDK 的 tick()/flush() 用它判断"引擎又推进了一帧"。
 std::uint64_t tick_boundary_count() noexcept;
 

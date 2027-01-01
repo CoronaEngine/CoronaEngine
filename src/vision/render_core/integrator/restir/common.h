@@ -10,7 +10,6 @@
 #include "base/scattering/material.h"
 #include "base/encoded_object.h"
 #include "base/mgr/pipeline.h"
-#include "core/concurrency/thread_pool.h"
 #include "gi/reservoir.h"
 #include "base/using.h"
 

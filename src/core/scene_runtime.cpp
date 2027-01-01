@@ -1,6 +1,5 @@
 #include <core/scene_runtime.h>
 
-#include <concurrency/thread_pool.h>
 #include <ecs/actor_world.h>
 #include <ecs/structural_commands.h>
 #include <ecs/world.h>
@@ -174,7 +173,7 @@ bool SceneRuntime::initialize(const EngineOptions& options) {
         return false;
     }
 
-    Corona::Concurrency::ThreadPool::instance().start();
+    start_utility_pool();
 
     initialized_ = true;
     return true;
@@ -210,8 +209,7 @@ void SceneRuntime::shutdown() {
             manager->shutdown_all();
         }
     }
-    auto& pool = Corona::Concurrency::ThreadPool::instance();
-    if (pool.started()) pool.stop();
+    stop_utility_pool();
     if (kernel_ != nullptr) kernel_->shutdown();
 
     initialized_ = false;
