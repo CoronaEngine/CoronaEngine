@@ -311,11 +311,14 @@ class GameRuntime:
         self._last = now
         dt = min(dt, 0.05)
         if self.controller is not None:
-            keys = frozenset() if self.input.text_active else self.held_keys
             # Closing an absolute pointer overlay must not turn the camera.
             looking = relative_at_start and self.input.mouse.mode == "relative"
             look = self.input.mouse_delta if looking else (0.0, 0.0)
-            self.controller.update(dt, keys, *look)
+            if self.runtime.has_handlers("control"):
+                self.runtime.control(dt, *look)
+            else:
+                keys = frozenset() if self.input.text_active else self.held_keys
+                self.controller.update(dt, keys, *look)
             self._update_interaction()
         self._poll_animation_events()
         self._poll_trigger_events()

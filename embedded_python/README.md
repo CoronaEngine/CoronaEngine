@@ -187,11 +187,11 @@ C++ 只按名字解析这两个入口，别处不再有 C++ → Python 的调用
 |---|---|
 | `main.py`、`host/bootstrap.py` | 两个入口与一次性初始化 |
 | `host/lifecycle.py`、`host/loop.py` | 状态机、看门狗、帧循环 |
-| `host/native.py` | 唯一的 C++ 边界：模块加载、`dynamic_call`、`should_stop` |
-| `host/logging.py` | 把 Python 日志写进引擎日志（`send_log`） |
-| `bridge.py` | 唯一的动态调用出口：`call` / `available`，把原生异常翻成 `BridgeError` |
-| `CoronaEngine`（原生模块） | 运行期把注册表映射成 `scene/actor/camera/model/engine` 命名空间，编辑器脚本直接 `import` |
-| `mcp_server/` | 可选：FastMCP 工具层，经 `bridge.call` 调注册表 |
+| `host/native.py` | 加载原生模块、查询宿主状态 |
+| `host/logging.py` | 把 Python 日志写进引擎日志 |
+| `interface_registry.py` | 从 `CoronaEngine` 反射绑定和 Python 扩展构建蓝图与 MCP 的接口视图 |
+| `blueprint_catalog.py` | 编辑器与生成器共享的节点目录 |
+| `mcp_server/` | FastMCP 服务、自动生成的工具与编辑事务适配器 |
 | `archive/` | 纯数据层：解析、校验、写盘、外部场景导入 |
 | `tests/` | 约 78 个用例（archive + bridge + host + mcp），其中 2 个需要外部资产、默认 skip |
 
@@ -199,11 +199,7 @@ C++ 只按名字解析这两个入口，别处不再有 C++ → Python 的调用
 
 - **Python 不推进帧**：`tick()` / `pump_ui()` 都由宿主线程调用；Python 的写入入队，由 DAG 边界
   落地，Python 只读已发布快照。
-- **只有一份 schema**：`bridge.py` 只按名字调已注册的动态函数，不复制参数形状；桥那一侧
-  （`src/sdk_bridge`）是唯一 owner。编辑器脚本用的 `CoronaEngine.scene.*` 同样由注册表生成。
-- **端到端验证**：`CoronaEngine` 命名空间与 C++ 动态函数表除了静态名字守卫，还有
-  [tests/sdk/test_python_sdk_smoke.cpp](../tests/sdk/test_python_sdk_smoke.cpp) 跑真实引擎 +
-  嵌入式 CPython，用 `CoronaEngine.scene.create(...)` 建场景/建 Actor 并回读。
+- **接口来源**见 [API_OWNERSHIP.md](API_OWNERSHIP.md)。`SdkProjectServiceTests` 使用真实引擎验证反射绑定、蓝图目录和 MCP 工具。
 - **archive 不依赖原生模块**：`archive/` 不 import `host/` 或 `bridge.py`，可单独测试。
 
 ## MCP（可选）
@@ -211,7 +207,8 @@ C++ 只按名字解析这两个入口，别处不再有 C++ → Python 的调用
 打开存档后，在编辑器顶部「助手」旁点击「开启 MCP」或「关闭 MCP」。开关作用于当前引擎进程，
 无需重启，不写入存档。关闭会断开客户端并释放外部 Agent 的编辑占用。重新开启后客户端需要重连。
 默认关闭。需要自动启动的环境可继续设置 `CORONA_MCP=1`（或 `true` / `yes` / `on`）。
-工具清单见 [mcp_server/tools.py](mcp_server/tools.py)。
+通过 `tools/list` 读取当前工具，通过 `blueprint_catalog` 查询蓝图目录。
+游戏 UI 可用 `ui_get_schema`、`ui_create_widget`、`ui_update_widget`、`ui_delete_widget` 和 `ui_render`，详见 [UI 控件与 MCP 编辑](API_OWNERSHIP.md#ui-控件与-mcp-编辑)。
 
 - 默认**HTTP**传输：`http://127.0.0.1:8765/mcp`（`CORONA_MCP_HOST` / `CORONA_MCP_PORT` 可改）。
   编辑器里不用 stdio：宿主把 `sys.stdout` 接管到了日志，C++ 日志也占着控制台，没有干净的协议流；

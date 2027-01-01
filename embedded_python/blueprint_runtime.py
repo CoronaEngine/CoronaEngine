@@ -243,6 +243,9 @@ class BlueprintRuntime:
                     continue
                 self._invoke(module, "tick", handler, dt=dt)
 
+    def control(self, dt, dx, dy):
+        self._dispatch("control", {"dt": dt, "dx": dx, "dy": dy})
+
     def key_down(self, event):
         self._dispatch("key_down", event)
 
@@ -286,7 +289,7 @@ class BlueprintRuntime:
         try:
             if kind == "tick":
                 result = handler(self.ctx, dt)
-            elif kind in ("key_down", "key_up", "interact", "message",
+            elif kind in ("control", "key_down", "key_up", "interact", "message",
                           "mouse_down", "mouse_up", "animation_end", "asset_ready",
                           "trigger_enter", "trigger_exit"):
                 result = handler(self.ctx, event)
@@ -358,6 +361,17 @@ class BlueprintContext:
         self._on_game_state = on_game_state
         self._on_hud = on_hud
         self._on_broadcast = on_broadcast
+        self.recorded_input = ""
+        self.controller = None
+
+    def finish_recording(self):
+        self.recorded_input = json.dumps(self.input.stop_recording(), ensure_ascii=False)
+
+    def play_recording(self, clip, speed):
+        recording = json.loads(clip or self.recorded_input)
+        if not isinstance(recording, dict):
+            raise ValueError("expected an input recording object")
+        self.input.play(recording, speed=speed or None)
 
     def log(self, text):
         logger.info("%s", text)
@@ -419,3 +433,34 @@ class BlueprintContext:
     def broadcast(self, message):
         if self._on_broadcast is not None:
             self._on_broadcast(str(message))
+
+
+def clip_value(clips, index, key, fallback):
+    if key == "count":
+        return len(clips)
+    index = int(index)
+    return getattr(clips[index], key) if 0 <= index < len(clips) else fallback
+
+
+def vector_value(op, a, b, factor, key):
+    import math
+    if key == "length":
+        return math.hypot(*a)
+    if key == "distance":
+        return math.dist(a, b)
+    if key == "dot":
+        return sum(x * y for x, y in zip(a, b))
+    i = "XYZ".index(key)
+    x, y = a[i], b[i]
+    if op == "add":
+        return x + y
+    if op == "subtract":
+        return x - y
+    if op == "scale":
+        return x * factor
+    if op == "lerp":
+        return x + (y - x) * factor
+    if op == "cross" and len(a) == 3:
+        j, k = (i + 1) % 3, (i + 2) % 3
+        return a[j] * b[k] - a[k] * b[j]
+    return x / (math.hypot(*a) or 1.0)

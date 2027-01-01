@@ -21,6 +21,8 @@ def prop(type):
 
 
 class Actor:
+    name = prop("string")
+    animation = prop("AnimationState")
     visible = prop("bool")
     position = prop("Vec3")
     rotation = prop("Rotation")
@@ -46,6 +48,8 @@ class Actor:
 
 
 class Camera:
+    pose = SimpleNamespace(__reflection__=dict(kind="property", owner="Camera", writable=True, type="Pose"))
+
     @method("Camera")
     def activate(self): ...
 

@@ -5,7 +5,7 @@
 | 层 | 负责 | 不负责 |
 |---|---|---|
 | C++ | 场景/Actor/资源的当前内存值、渲染、帧边界 | 存档格式、文档读写 |
-| 场景 SDK 桥（`src/sdk_bridge`） | 把 `Corona::Sdk` 暴露成进程级动态函数，参数校验与 JSON 形状 | 业务编排 |
+| 场景 SDK 反射（`src/sdk/reflection`） | 声明 SDK 对象、属性、方法和调用参数 | 业务编排 |
 | Python | 宿主入口、生命周期、动态函数封装、存档解析/校验/写盘 | 场景事实、帧推进、渲染 |
 
 Python 不持有场景：它调用的每个读操作都回到 C++，每个写操作都入队等宿主线程落地。
@@ -15,31 +15,19 @@ Python 不持有场景：它调用的每个读操作都回到 C++，每个写操
 | 面 | 谁装 | 谁调 |
 |---|---|---|
 | 宿主支持：`send_log`、`python_runtime_phase`、`should_stop` | `host_support_bindings.cpp` | `host/logging.py`、`host/lifecycle.py`、`host/native.py` |
-| 场景接口：`dynamic_call`、`dynamic_functions` + 运行期生成的命名空间 | `dynamic_bindings.cpp`（读 `DynamicFunctionRegistry`，生成 `CoronaEngine.scene/actor/camera/model/engine`） | 编辑器脚本直接 `import CoronaEngine`；MCP 工具经 `bridge.py` |
-
-第三面（`CoronaEngine.script` 引擎对象模型）随脚本运行时删除；没有 submodule。
-
-`src/sdk_bridge` 在宿主初始化时就 `install()`（见
-[examples/engine/main.cpp](../examples/engine/main.cpp)），因此 Python 启动后可见全部
-`scene.*` / `actor.*` / `camera.*` / `model.*`。`dynamic_bindings.cpp` 把这 34 个名字按
-`.` 拆成命名空间，编辑器脚本直接 `import CoronaEngine` 即可调 `CoronaEngine.scene.create(...)`；
-`bridge.py` 是给需要 `BridgeError` 错误码的 Python 代码用的薄出口，没装桥时抛
-`BridgeError("NATIVE_UNAVAILABLE")`，而不是静默失败。
+| 场景接口 | `reflection_bindings.py` 生成 `CoronaEngine` 命名空间与反射对象 | 编辑器、蓝图、MCP |
 
 ## 目录与依赖方向
 
 ```
 main.py → host/bootstrap.py → host/lifecycle.py, host/loop.py, host/native.py
-host/mcp.py → mcp_server/server.py → mcp_server/tools.py → bridge.py → host/native.py
-编辑器脚本 → CoronaEngine.scene/actor/camera/model/engine（dynamic_bindings.cpp 生成）
-archive/*                          （不 import host 或 bridge：纯数据层）
+host/mcp.py → mcp_server/server.py → mcp_server/tools.py → interface_registry.py
+blueprint_codegen.py → blueprint_catalog.py → interface_registry.py
 ```
 
-`mcp_server/` 是可选面：只有从工具栏或通过 `CORONA_MCP` 启用时才被 `host/mcp.py` 导入，且只经
-`bridge.py` 调动态函数，不直接碰原生模块。它不改变宿主入口，也不给 Python 加第三个入口。
-
-宿主不 import `bridge` 或 `archive`：入口只负责起停，不替调用方编排。
-（例外：`host/mcp.py` 在启用 MCP 时会间接导入 `mcp_server/`，它仍然不 import `bridge`。）
+MCP 和蓝图通过 `host/native.py` 加载 SDK，将其传给共享注册表。
+MCP 仅在启用时加载 FastMCP。蓝图和播放器不依赖 MCP 服务。
+详见 [接口注册与使用范围](API_OWNERSHIP.md)。
 
 ## 生命周期
 
@@ -57,9 +45,9 @@ created → initializing → initialized → running → stop_requested → stop
 ## 线程与事实
 
 - 默认只有 script 线程在 Python 里跑（C++ 保证）。启用 MCP 时 `host/mcp.py` 额外起一个
-  `corona-mcp` daemon 线程跑 FastMCP；两个线程都通过 `bridge.py` / `CoronaEngine` 调动态函数，
+  `corona-mcp` daemon 线程跑 FastMCP；两个线程都通过 `CoronaEngine` 调反射接口，
   Python 侧由 GIL 串行。
-- 写操作返回后要等宿主线程下一次 `tick()` 才落地；`scene.create` 返回的 id 立即可用，
+- 写操作返回后要等宿主线程下一次 `tick()` 才落地；`engine.create_scene` 返回的 id 立即可用，
   但读到的是上一次提交值。
 - Python 里的任何缓存都只是任务状态，不是场景事实。
 

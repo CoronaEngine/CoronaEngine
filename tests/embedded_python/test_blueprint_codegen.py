@@ -395,3 +395,87 @@ def test_trigger_events_filter_by_actor():
     ])
     source = compiled["source"]
     assert source.count('if event.get("target") != "g-2":') == 2
+
+
+def test_event_data_must_belong_to_its_execution_chain():
+    compiled = compile_graph(
+        [node("on_start", "s"), node("on_tick", "t"), node("log", "l")],
+        [edge("exec", "s", "then", "l", "exec"), edge("data", "t", "dt", "l", "TEXT")])
+    assert not compiled["ok"]
+    assert any("事件参数" in item["message"] for item in errors(compiled))
+
+
+def _read_value(kind, port, ctx, **fields):
+    compiled = compile_graph(
+        [node("on_start", "s"), node(kind, "v", fields), node("log", "l")],
+        [edge("exec", "s", "then", "l", "exec"), edge("data", "v", port, "l", "TEXT")])
+    assert compiled["ok"], compiled["diagnostics"]
+    scope = {}
+    exec(compiled["source"], scope)
+    values = []
+    ctx.log = values.append
+    scope["HANDLERS"]["start"][0](ctx)
+    return values[0]
+
+
+def test_graph_reads_physical_buttons_mouse_and_vectors():
+    from types import SimpleNamespace
+    from input_state import InputState
+
+    ctx = SimpleNamespace(input=InputState())
+    ctx.input.apply(dict(kind="keyDown", code="KeyZ", scancode="W"))
+    ctx.input.apply(dict(kind="mouse", event="down", button="x2", x=10, y=20))
+    assert _read_value("input_key", "held", ctx, code="KeyZ")
+    assert _read_value("input_scan", "pressed", ctx, code="W")
+    assert _read_value("input_button", "pressed", ctx, code="x2")
+    ctx.input.begin_frame()
+    assert not _read_value("input_scan", "pressed", ctx, code="W")
+    assert _read_value("input_scan", "held", ctx, code="W")
+    assert _read_value("mouse_position", "Y", ctx) == 20
+    assert _read_value("vector2", "X", ctx, AX=3, AY=4) == pytest.approx(0.6)
+    assert _read_value("vector3", "Z", ctx, AX=1, BY=1, OP="cross") == 1
+    assert _read_value("vector3", "X", ctx) == 0
+    assert _read_value("math_lerp", "value", ctx, A=2, B=6, C=0.25) == 3
+
+
+def test_graph_camera_animation_and_clip_boundaries():
+    from types import SimpleNamespace as Obj
+    pose = Obj(position=Obj(x=5), forward=Obj(z=1), fov=60)
+    state = Obj(current_clip="id", clips=[Obj(name="walk")])
+    ctx = Obj(actor=lambda _: Obj(animation=state), camera=lambda _: Obj(pose=pose))
+    assert _read_value("camera_pose", "FZ", ctx) == 1
+    assert _read_value("camera_pose", "FOV", ctx) == 60
+    assert _read_value("animation_state", "current_clip", ctx, ACTOR="wolf") == "id"
+    assert _read_value("animation_clip", "name", ctx, ACTOR="wolf") == "walk"
+    assert _read_value("animation_clip", "name", ctx, ACTOR="wolf", index=-1) == ""
+    ctx.actor = lambda _: None
+    assert _read_value("animation_clip", "count", ctx, ACTOR="missing") == 0
+
+
+def test_record_and_replay_graph_uses_the_input_stream():
+    from blueprint_runtime import BlueprintContext
+    from input_state import InputState
+
+    ctx = BlueprintContext(None, sdk=object())
+    ctx.input = InputState()
+
+    def action(kind, **fields):
+        compiled = compile_graph([node("on_start", "s"), node(kind, "a", fields)],
+                                 [edge("e", "s", "then", "a", "exec")])
+        assert compiled["ok"], compiled["diagnostics"]
+        scope = {}
+        exec(compiled["source"], scope)
+        scope["HANDLERS"]["start"][0](ctx)
+
+    action("set_live_input", active=False)
+    action("set_mouse_mode", value="relative")
+    assert ctx.input.mouse.mode == "relative" and not ctx.input.live_enabled
+    action("input_record")
+    action("inject_key", code="KeyA", scan="A")
+    ctx.input.dispatch_frame(0, list, ctx.input.apply)
+    assert ctx.input.keys.held("KeyA")
+    action("input_record_stop")
+    action("input_play")
+    assert ctx.input.replaying
+    ctx.input.dispatch_frame(1, list, ctx.input.apply)
+    assert ctx.input.keys.pressed("KeyA")

@@ -35,22 +35,143 @@ EXEC = port("exec", "执行", "exec")
 THEN = port("then", "执行", "exec")
 ACTOR = field("ACTOR", "actor", "对象", "0")
 CAMERA = field("CAMERA_INDEX", "number", "相机序号", 0)
-KEYS = [('Space', '空格'), ('Enter', '回车'), ('Escape', 'Esc'), ('KeyW', 'W'), ('KeyA', 'A'), ('KeyS', 'S'), ('KeyD', 'D'), ('ArrowUp', '上'), ('ArrowDown', '下'), ('ArrowLeft', '左'), ('ArrowRight', '右'), ('KeyJ', 'J'), ('KeyK', 'K')]
+KEYS = [("*", "任意键"), ("Space", "空格"), ("Enter", "回车"), ("Escape", "Esc"),
+        *((f"Key{c}", c) for c in "ABCDEFGHIJKLMNOPQRSTUVWXYZ"),
+        *((f"Digit{i}", str(i)) for i in range(10)),
+        *((f"F{i}", f"F{i}") for i in range(1, 25)),
+        *((k, k) for k in "ArrowUp ArrowDown ArrowLeft ArrowRight ShiftLeft ShiftRight ControlLeft ControlRight AltLeft AltRight Tab Backspace Delete Home End PageUp PageDown".split())]
+BUTTONS = [("left", "左键"), ("right", "右键"), ("middle", "中键"), ("x1", "侧键一"), ("x2", "侧键二")]
+KEY_DATA = [port("code", "逻辑键", "text"), port("scancode", "物理键", "text"),
+            port("scancode_id", "扫描码", "number")]
+MOUSE_DATA = [port("x", "横坐标", "number"), port("y", "纵坐标", "number")]
+TARGET = port("target", "对象 ID", "text")
+
+
+def numbers(*names):
+    return [port(name, name, "number", 0) for name in names]
+
+
+def choice(name, label, values):
+    return field(name, "select", label, values[0], [(v, v) for v in values])
+
+
+def outputs(items):
+    return [port(key, label, kind) for key, label, kind in items]
+
+
+INPUT_VALUES = {
+    "input_frame": ("帧输入", [
+        ("frame_id", "输入帧", "number"), ("cancelled", "已取消", "boolean"),
+        ("text", "输入文本", "text"), ("text_active", "正在输入", "boolean")]),
+    "input_modifiers": ("修饰键", [(k, k, "boolean") for k in
+                                   ("ctrl", "shift", "alt", "meta", "caps_lock", "num_lock", "scroll_lock")]),
+    "input_stats": ("输入统计", [(k, k, "number") for k in
+                               ("queue_size", "capacity", "queue_peak", "events_merged", "events_dropped",
+                                "overflow_resets", "latency_ms", "processing_time_ms")]),
+    "mouse_state": ("鼠标状态", [("mode", "模式", "text"), ("visible", "显示", "boolean"),
+                                 ("confined", "限制", "boolean"), ("cursor", "光标", "text"),
+                                 ("inside_viewport", "位于视口", "boolean")]),
+}
+MOUSE_PAIRS = {"position": "窗口坐标", "pixel_position": "像素坐标", "delta": "移动增量",
+               "viewport_position": "视口坐标", "normalized_position": "归一化坐标", "wheel": "滚轮"}
+MATH_FUNCTIONS = {"sin": 1, "cos": 1, "tan": 1, "degrees": 1, "radians": 1, "atan2": 2,
+                  "min": 2, "max": 2, "hypot": 2, "clamp": 3, "lerp": 3}
+ANIMATION_OUTPUTS = [("current_clip", "当前片段", "text"), ("target_clip", "目标片段", "text"),
+                     ("time_seconds", "播放时间", "number"), ("transition_weight", "混合权重", "number"),
+                     ("speed_scale", "速度", "number"), ("paused", "暂停", "boolean"),
+                     ("loop", "循环", "boolean"), ("finished", "结束", "boolean"),
+                     ("load_status", "加载状态", "text"), ("load_error", "错误", "text")]
+
 
 PYTHON_NODES = (
+    node("on_control", "控制器更新前", "events", "接管默认控制器更新；视角增量已排除绝对鼠标模式",
+         [], [THEN, *numbers("dt", "dx", "dy")]),
+    node("update_controller", "更新控制器", "actions", "使用项目按键绑定和指定的时间与视角增量更新控制器",
+         [EXEC, *numbers("dt", "dx", "dy")], [THEN]),
+    node("controller_state", "控制器姿态", "actions", "读取角度（弧度）",
+         [], numbers("yaw", "pitch", "facing_yaw")),
+    *(node(kind, label, "actions", label, [], outputs(items))
+      for kind, (label, items) in INPUT_VALUES.items()),
+    *(node("mouse_" + key, label, "actions", label, [], numbers("X", "Y"))
+      for key, label in MOUSE_PAIRS.items()),
+    node("mouse_viewport", "鼠标视口", "actions", "窗口坐标", [], numbers("X", "Y", "W", "H")),
+    *(node(kind, label, "actions", hint, [port("code", "编码", "text", default)],
+           outputs([("pressed", "刚按下", "boolean"), ("held", "按住", "boolean"),
+                    ("released", "刚松开", "boolean")]))
+      for kind, label, hint, default in [
+          ("input_key", "键盘状态", "逻辑键，如 KeyW", "KeyW"),
+          ("input_scan", "物理键状态", "扫描码名称，如 W", "W"),
+          ("input_button", "鼠标按键状态", "left/right/middle/x1/x2", "left")]),
+    *(node("set_mouse_" + prop, label, "actions", hint,
+           [EXEC, port("value", label, kind, default)], [THEN])
+      for prop, label, hint, kind, default in [
+          ("mode", "鼠标模式", "absolute 或 relative", "text", "relative"),
+          ("cursor", "光标样式", "default、pointer 等", "text", "default"),
+          ("visible", "显示光标", "控制光标显示", "boolean", "true"),
+          ("confined", "限制光标", "限制在窗口内", "boolean", "false")]),
+    node("set_mouse_position", "设置鼠标位置", "actions", "窗口坐标", [EXEC, *numbers("X", "Y")], [THEN]),
+    node("set_mouse_viewport", "设置鼠标视口", "actions", "设置视口范围", [EXEC, *numbers("X", "Y", "W", "H")], [THEN]),
+    node("reset_mouse_viewport", "重置鼠标视口", "actions", "恢复窗口范围", [EXEC], [THEN]),
+    node("set_cursor_rgba", "自定义光标", "actions", "逐像素 RGBA8 十六进制，尺寸不超过 256",
+         [EXEC, port("width", "宽", "number", 1), port("height", "高", "number", 1),
+          port("rgba", "像素", "text", "FFFFFFFF"), *numbers("hot_x", "hot_y")], [THEN]),
+    node("inject_key", "注入按键", "actions", "在下一输入帧派发按键",
+         [EXEC, port("code", "逻辑键", "text", "KeyW"), port("scan", "物理键", "text", ""),
+          port("down", "按下", "boolean", "true")], [THEN]),
+    node("inject_mouse", "注入鼠标", "actions", "滚轮使用 dx、dy，按键使用 button",
+         [EXEC, port("button", "鼠标键", "text", "left"), *numbers("x", "y", "dx", "dy")],
+         [THEN], [choice("action", "动作", ["move", "wheel", "down", "up"])]),
+    node("inject_text", "注入输入文本", "actions", "需要开启文本输入",
+         [EXEC, port("text", "文本", "text", "")], [THEN]),
+    node("input_record", "开始录制输入", "actions", "从当前输入状态开始录制", [EXEC], [THEN]),
+    node("input_record_stop", "结束录制输入", "actions", "记录保留在本次游戏会话中", [EXEC], [THEN]),
+    node("input_recording", "输入录制状态", "actions", "获取最新一次录制的 JSON 和当前状态", [],
+         outputs([("recording", "录制中", "boolean"), ("replaying", "回放中", "boolean"),
+                  ("clip", "录制内容", "text")])),
+    node("input_play", "回放输入", "actions", "留空使用会话内最近一次录制，速度 0 按帧回放",
+         [EXEC, port("clip", "录制 JSON", "text", ""), port("speed", "速度", "number", 0)], [THEN]),
+    node("input_replay", "控制回放", "actions", "暂停、继续、单步或停止回放", [EXEC], [THEN],
+         [choice("action", "操作", ["pause", "resume", "step", "stop"])]),
+    node("set_live_input", "实时输入开关", "actions", "控制是否接收真实设备输入",
+         [EXEC, port("active", "开启", "boolean", "true")], [THEN]),
+    node("text_input", "文本输入开关", "actions", "开启或关闭文本输入",
+         [EXEC, port("active", "开启", "boolean", "true")], [THEN]),
+    node("bit_test", "测试二进制位", "math", "按从零开始的索引读取整数的一位",
+         numbers("value", "index"), [port("set", "已设置", "boolean")]),
+    node("bit_count", "统计置位数", "math", "计算整数中值为一的位数",
+         numbers("A"), [port("value", "数量", "number")]),
+    node("select_value", "选择值", "logic", "按条件返回一个值",
+         [port("COND", "条件", "boolean"), port("A", "真", "any"), port("B", "假", "any")],
+         [port("value", "结果", "any")]),
+    node("equals", "值相等", "logic", "比较文本、数字或布尔值",
+         [port("A", "A", "any"), port("B", "B", "any")], [port("value", "结果", "boolean")]),
+    node("format_text", "文本模板", "text", "使用 $A 到 $F 插入数据，$$ 表示美元符号",
+         [port(k, k, "any") for k in "ABCDEF"], [port("value", "文本", "text")],
+         [field("TEMPLATE", "text", "模板", "$A")]),
+    node("json_value", "转 JSON", "text", "将值转为 JSON 文本",
+         [port("A", "值", "any")], [port("value", "文本", "text")]),
+    *(node("math_" + key, key, "math", "弧度制，clamp(A, 下限, 上限)，lerp(起点, 终点, 比例)",
+           numbers(*"ABC"[:count]), [port("value", "结果", "number")])
+      for key, count in MATH_FUNCTIONS.items()),
+    *(node("vector" + str(dim), f"{dim}D 向量运算", "math", "按分量输入输出，零向量归一化返回零",
+           numbers(*("A" + c for c in "XYZ"[:dim]), *("B" + c for c in "XYZ"[:dim]), "factor"),
+           numbers(*"XYZ"[:dim], "length", "dot", "distance"),
+           [choice("OP", "分量运算", ["normalize", "add", "subtract", "scale", "lerp"] +
+                   (["cross"] if dim == 3 else []))]) for dim in (2, 3)),
+
     node('on_start', '当游戏开始', 'events', '游戏开始后执行一次',
          [],
          [port('then', '开始', 'exec')]),
     node('on_tick', '每帧执行', 'events', '每一帧执行一次',
          [],
-         [port('then', '每帧', 'exec')]),
-    node('on_key_down', '当按下键', 'events', '按下指定键时执行；按住不放会重复触发',
+         [THEN, port('dt', '帧时间（秒）', 'number')]),
+    node('on_key_down', '当按下键', 'events', '按键按下时执行一次',
          [],
-         [port('then', '按下', 'exec')],
+         [THEN, *KEY_DATA],
          [field('KEY', 'key', '按键', 'Space', KEYS)]),
     node('on_key_up', '当松开键', 'events', '松开指定键时执行一次',
          [],
-         [port('then', '松开', 'exec')],
+         [THEN, *KEY_DATA],
          [field('KEY', 'key', '按键', 'Space', KEYS)]),
     node('log', '打印日志', 'actions', '把内容输出到运行日志',
          [EXEC, port('TEXT', '内容', 'any', '你好')],
@@ -130,7 +251,7 @@ PYTHON_NODES = (
          [port('value', '结果', 'boolean')]),
     node('on_interact', '当交互', 'events', '靠近可交互对象并按 E 时执行',
          [],
-         [port('then', '交互', 'exec')]),
+         [THEN, TARGET]),
     node('win', '胜利', 'actions', '宣布胜利并结束本关',
          [EXEC],
          [THEN]),
@@ -143,12 +264,12 @@ PYTHON_NODES = (
          [field('MESSAGE', 'text', '消息', 'ping')]),
     node('on_mouse_down', '当鼠标按下', 'events', '按下鼠标键时执行',
          [],
-         [port('then', '按下', 'exec')],
-         [field('BUTTON', 'select', '鼠标键', 'left', [('left', '左键'), ('right', '右键'), ('middle', '中键')])]),
+         [THEN, *MOUSE_DATA],
+         [field('BUTTON', 'select', '鼠标键', 'left', BUTTONS)]),
     node('on_mouse_up', '当鼠标松开', 'events', '松开鼠标键时执行',
          [],
-         [port('then', '松开', 'exec')],
-         [field('BUTTON', 'select', '鼠标键', 'left', [('left', '左键'), ('right', '右键'), ('middle', '中键')])]),
+         [THEN, *MOUSE_DATA],
+         [field('BUTTON', 'select', '鼠标键', 'left', BUTTONS)]),
     node('set_hud', '设置界面文字', 'actions', '把文字写进界面槽位；分数/血量用变量拼',
          [EXEC, port('SLOT', '槽位', 'text', '分数'), port('TEXT', '内容', 'any', '')],
          [THEN]),
@@ -157,19 +278,19 @@ PYTHON_NODES = (
          [THEN]),
     node('on_animation_end', '当动画结束', 'events', '非循环动画播放到结尾时执行一次',
          [],
-         [THEN],
+         [THEN, TARGET, port('clip', '片段 ID', 'text')],
          [ACTOR]),
     node('on_asset_ready', '当对象就绪', 'events', '对象的模型和动画加载完成时执行一次',
          [],
-         [THEN],
+         [THEN, TARGET],
          [ACTOR]),
     node('on_trigger_enter', '当进入区域', 'events', '对象进入 game.json 配置的触发区域时执行一次',
          [],
-         [THEN],
+         [THEN, TARGET],
          [ACTOR]),
     node('on_trigger_exit', '当离开区域', 'events', '对象离开触发区域时执行一次',
          [],
-         [THEN],
+         [THEN, TARGET],
          [ACTOR]),
 )
 
@@ -210,9 +331,9 @@ SDK_ADAPTERS = (
          [THEN],
          [CAMERA]),
     node('play_animation', '播放动画', 'actions', '让对象播放模型自带的动画片段',
-         [EXEC, port('BLEND', '过渡秒数', 'number', 0.2)],
+         [EXEC, port('CLIP', '动画名或 ID', 'text', ''), port('BLEND', '过渡秒数', 'number', 0.2)],
          [THEN],
-         [ACTOR, field('CLIP', 'text', '动画名', '')]),
+         [ACTOR]),
     node('play_sound', '播放音效', 'actions', '播放一个音频文件；来源对象留空表示场景音',
          [EXEC, port('VOLUME', '音量', 'number', 1)],
          [THEN],
@@ -222,9 +343,7 @@ SDK_ADAPTERS = (
          [port('X', 'x', 'number'), port('Y', 'y', 'number'), port('Z', 'z', 'number')],
          [ACTOR]),
     node('pause_animation', '暂停/继续动画', 'actions', '冻结或恢复对象的动画播放',
-         [EXEC],
-         [THEN],
-         [ACTOR, field('PAUSED', 'select', '暂停', 'true', [('true', '真'), ('false', '假')])]),
+         [EXEC, port("PAUSED", "暂停", "boolean", "true")], [THEN], [ACTOR]),
     node('stop_animation', '停止动画', 'actions', '停止播放并回到绑定姿态',
          [EXEC],
          [THEN],
@@ -234,9 +353,7 @@ SDK_ADAPTERS = (
          [THEN],
          [ACTOR]),
     node('set_animation_loop', '设置动画循环', 'actions', '关闭循环后播完会触发「当动画结束」',
-         [EXEC],
-         [THEN],
-         [ACTOR, field('LOOP', 'select', '循环', 'true', [('true', '真'), ('false', '假')])]),
+         [EXEC, port("LOOP", "循环", "boolean", "true")], [THEN], [ACTOR]),
 )
 
 # The left side is a persisted graph ID. Only the reflected member can
@@ -321,6 +438,23 @@ def build_catalog(sdk):
                     yield entry
         elif member.kind == "property":
             writable = meta.get("writable")
+            if path == "Actor.animation" and meta["type"] == "AnimationState":
+                yield node("animation_state", "动画状态", "actions", "读取当前播放快照",
+                           [], outputs(ANIMATION_OUTPUTS), fields)
+                yield node("animation_clip", "动画片段", "actions", "按索引读取，越界返回空值",
+                           numbers("index"), outputs([("count", "数量", "number"), ("id", "ID", "text"),
+                           ("name", "名称", "text"), ("duration_seconds", "时长", "number")]), fields)
+            if path == "Camera.pose" and meta["type"] == "Pose":
+                axes = numbers("X", "Y", "Z", "FX", "FY", "FZ", "FOV")
+                yield node("camera_pose", "相机姿态", "actions", "位置、前向及视场角", [], axes, fields)
+                if writable and constructor("vec3"):
+                    yield node("set_camera_pose", "设置相机姿态", "actions", "位置、前向及视场角",
+                               [EXEC, *numbers("X", "Y", "Z", "FX", "FY"), port("FZ", "FZ", "number", 1),
+                                port("FOV", "视场角", "number", 45)], [THEN], fields)
+            if path == "Actor.rotation" and meta["type"] == "Rotation":
+                yield node("get_rotation", "对象旋转", "actions", "弧度", [], numbers("pitch", "yaw", "roll"), fields)
+            if path == "Actor.transform" and meta["type"] == "Transform":
+                yield node("get_scale", "对象缩放", "actions", "读取缩放", [], numbers("X", "Y", "Z"), fields)
             if owner == "Actor":
                 for key, (prop, typ, ctor) in _PROPERTIES.items():
                     if (name == prop and meta["type"] == typ and (not ctor or constructor(ctor))

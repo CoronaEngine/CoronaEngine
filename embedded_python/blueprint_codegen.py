@@ -256,6 +256,83 @@ class _Generator:
             return self.input_expr(node, port, stack)
 
         node_type = node.get("type")
+        fallback = self._fallback_for_output(node, port_id)
+        if node_type in EVENT_NODE_KIND:
+            if node["id"] != self.event_id:
+                self.report_once("event:" + node["id"], "error", "事件参数只能在当前事件流中使用", node["id"])
+                return fallback
+            if node_type == "on_tick":
+                return "dt"
+            return f"event.get({py_string(port_id)}, {fallback})"
+        if node_type == "input_recording":
+            return "ctx.recorded_input" if port_id == "clip" else f"ctx.input.{port_id}"
+        if node_type in blueprint_catalog.INPUT_VALUES:
+            prop = {"input_frame": "", "mouse_state": ".mouse", "input_stats": ".stats",
+                    "input_modifiers": ".modifiers"}[node_type]
+            return f"ctx.input{prop}.{port_id}"
+        if node_type in ("input_key", "input_scan", "input_button"):
+            device = {"input_key": "keys", "input_scan": "scancodes", "input_button": "buttons"}[node_type]
+            return f"ctx.input.{device}.{port_id}({read('code')})"
+        if node_type == "mouse_viewport":
+            return f"ctx.input.mouse.viewport[{'XYWH'.index(port_id)}]"
+        pair = node_type.removeprefix("mouse_")
+        if node_type.startswith("mouse_") and pair in blueprint_catalog.MOUSE_PAIRS:
+            value = "ctx.input.wheel" if pair == "wheel" else "ctx.input.mouse." + pair
+            return f"({value} or (0, 0))[{'XY'.index(port_id)}]"
+        if node_type == "controller_state":
+            return f"(ctx.controller.{port_id} if ctx.controller is not None else 0.0)"
+        if node_type == "bit_test":
+            return f"bool((int({read('value')}) >> max(0, int({read('index')}))) & 1)"
+        if node_type == "bit_count":
+            return f"int({read('A')}).bit_count()"
+        if node_type == "select_value":
+            return f"(({read('A')}) if ({read('COND')}) else ({read('B')}))"
+        if node_type == "equals":
+            return f"(({read('A')}) == ({read('B')}))"
+        if node_type == "format_text":
+            self.flags["string"] = True
+            args = ", ".join(f"{key}={read(key)}" for key in "ABCDEF")
+            return f"{self._prefix}string.Template({py_string(fields.get('TEMPLATE', '$A'))}).safe_substitute({args})"
+        if node_type == "json_value":
+            self.flags["json"] = True
+            return f"{self._prefix}json.dumps({read('A')}, ensure_ascii=False)"
+        fn = node_type.removeprefix("math_")
+        if node_type.startswith("math_") and fn in blueprint_catalog.MATH_FUNCTIONS:
+            args = [read(k) for k in "ABC"[:blueprint_catalog.MATH_FUNCTIONS[fn]]]
+            if fn == "clamp":
+                return f"max({args[1]}, min({args[2]}, {args[0]}))"
+            if fn == "lerp":
+                return f"(lambda a,b,t: a+(b-a)*t)({', '.join(args)})"
+            if fn not in ("min", "max"):
+                self.flags["math"] = True
+                fn = "math." + fn
+            return f"{fn}({', '.join(args)})"
+        if node_type in ("vector2", "vector3"):
+            self.flags["blueprint_runtime"] = True
+            axes = "XYZ"[:int(node_type[-1])]
+            a, b = (", ".join(read(prefix + k) for k in axes) for prefix in "AB")
+            op = py_string(fields.get("OP", "normalize"))
+            return (f"{self._prefix}blueprint_runtime.vector_value({op}, ({a}), ({b}), "
+                    f"{read('factor')}, {py_string(port_id)})")
+        if node_type in ("animation_state", "animation_clip", "get_rotation", "get_scale", "camera_pose"):
+            source = self._prefix + "source"
+            lookup = f'ctx.actor({py_string(fields.get("ACTOR"))})'
+            if node_type == "camera_pose":
+                lookup = f'ctx.camera({py_number(fields.get("CAMERA_INDEX"))})'
+                path = "fov" if port_id == "FOV" else (
+                    ("forward." if port_id.startswith("F") else "position.") + port_id[-1].lower())
+                value = f"{source}.pose.{path}"
+            elif node_type == "animation_clip":
+                self.flags["blueprint_runtime"] = True
+                value = (f"{self._prefix}blueprint_runtime.clip_value({source}.animation.clips, "
+                         f"{read('index')}, {py_string(port_id)}, {fallback})")
+            elif node_type == "animation_state":
+                value = f"{source}.animation.{port_id}"
+            elif node_type == "get_rotation":
+                value = f"{source}.rotation.{port_id}"
+            else:
+                value = f"{source}.transform.scale.{port_id.lower()}"
+            return f"({value} if ({source} := {lookup}) is not None else {fallback})"
         if node_type.startswith("sdk.get."):
             owner, prop = definition["member"].split(".")
             if owner == "Scene":
@@ -353,7 +430,60 @@ class _Generator:
         def vector(x, y, z):
             return f"ctx.sdk.vec3({read(x)}, {read(y)}, {read(z)})"
 
-        if "call" in definition or node_type.startswith("sdk.set."):
+        if node_type == "update_controller":
+            if self.nodes[self.event_id]["type"] != "on_control":
+                self.diag("error", "更新控制器只能接在控制器更新前事件下", node_id)
+                return
+            emit("if ctx.controller is not None:")
+            pad += INDENT
+            emit(f"ctx.controller.update({read('dt')}, frozenset() if ctx.input.text_active else "
+                 f"ctx.input.held_keys, {read('dx')}, {read('dy')})")
+        elif node_type == "set_camera_pose":
+            camera = self._prefix + "camera"
+            pose = self._prefix + "pose"
+            emit(f'{camera} = ctx.camera({py_number(fields.get("CAMERA_INDEX"))})')
+            emit(f"if {camera} is not None:")
+            pad += INDENT
+            emit(f"{pose} = {camera}.pose")
+            emit(f"{pose}.position = " + vector("X", "Y", "Z"))
+            emit(f"{pose}.forward = " + vector("FX", "FY", "FZ"))
+            emit(f"{pose}.fov = {read('FOV')}")
+            emit(f"{camera}.pose = {pose}")
+        elif node_type in ("set_mouse_position", "set_mouse_viewport", "reset_mouse_viewport"):
+            method = node_type.replace("mouse_", "")
+            args = ", ".join(read(p["id"]) for p in definition["inputs"][1:])
+            emit(f"ctx.input.mouse.{method}({args})")
+        elif node_type.startswith("set_mouse_"):
+            emit(f"ctx.input.mouse.{node_type[10:]} = {read('value')}")
+        elif node_type == "set_cursor_rgba":
+            emit(f"ctx.input.mouse.set_cursor_rgba(int({read('width')}), int({read('height')}), "
+                 f"bytes.fromhex({read('rgba')}), int({read('hot_x')}), int({read('hot_y')}))")
+        elif node_type == "inject_key":
+            emit(f"ctx.input.inject(dict(kind='keyDown' if {read('down')} else 'keyUp', "
+                 f"code={read('code')}, scancode={read('scan')}))")
+        elif node_type == "inject_mouse":
+            action = py_string(fields.get("action", "move"))
+            emit(f"ctx.input.inject(dict(kind='mouse', event={action}, button={read('button')}, "
+                 f"x={read('x')}, y={read('y')}, dx={read('dx')}, dy={read('dy')}))")
+        elif node_type == "inject_text":
+            emit(f"ctx.input.inject(dict(kind='text', text={read('text')}))")
+        elif node_type == "input_record":
+            emit("ctx.input.start_recording()")
+        elif node_type == "input_record_stop":
+            emit("ctx.finish_recording()")
+        elif node_type == "input_play":
+            emit(f"ctx.play_recording({read('clip')}, {read('speed')})")
+        elif node_type == "input_replay":
+            action = fields.get("action", "pause")
+            if action in ("pause", "resume", "step", "stop"):
+                emit(f"ctx.input.{action}_replay()")
+            else:
+                self.diag("error", "未知的回放操作", node_id)
+        elif node_type == "set_live_input":
+            emit(f"ctx.input.live_enabled = {read('active')}")
+        elif node_type == "text_input":
+            emit(f"ctx.input.start_text_input() if {read('active')} else ctx.input.stop_text_input()")
+        elif "call" in definition or node_type.startswith("sdk.set."):
             owner, member = definition["member"].split(".")
             target = "ctx.scene"
             if owner != "Scene":
@@ -567,7 +697,10 @@ class _Generator:
         counters = {kind: 0 for kind in EVENT_KINDS}
         emitted_handlers = 0
         for node in event_nodes:
+            self.event_id = node["id"]
             kind = EVENT_NODE_KIND[node.get("type")]
+            if kind == "control" and not self.next_of(self.event_id, "then"):
+                continue
             definition = self.catalog.get(node.get("type"))
             counters[kind] += 1
             name = f"{kind}_{counters[kind]}"
@@ -575,7 +708,7 @@ class _Generator:
 
             if kind == "tick":
                 signature = "(ctx, dt)"
-            elif kind in ("key_down", "key_up", "interact", "message",
+            elif kind in ("control", "key_down", "key_up", "interact", "message",
                           "mouse_down", "mouse_up", "animation_end", "asset_ready",
                           "trigger_enter", "trigger_exit"):
                 signature = "(ctx, event)"
@@ -592,7 +725,7 @@ class _Generator:
 
             prefix = 0
             fields = node.get("fields") or {}
-            if kind in ("key_down", "key_up"):
+            if kind in ("key_down", "key_up") and fields.get("KEY") != "*":
                 key = fields.get("KEY", "")
                 self.push(f"{INDENT}if event.get(\"code\") != {py_string(key)}:")
                 self.push(f"{INDENT}{INDENT}return")
@@ -622,6 +755,8 @@ class _Generator:
         self.push("")
         self.push("HANDLERS = {")
         for kind in EVENT_KINDS:
+            if kind == "control" and not handler_names[kind]:
+                continue  # Preserve existing generated modules unless control is explicitly taken over.
             self.push(f'    "{kind}": [{", ".join(handler_names[kind])}],')
         self.push("}")
 
@@ -630,6 +765,9 @@ class _Generator:
             imports.append("import math")
         if self.flags["random"]:
             imports.append("import random")
+        for module in ("string", "json", "blueprint_runtime"):
+            if self.flags.get(module):
+                imports.append(f"import {module} as {self._prefix}{module}")
         import_block = imports + [""] if imports else []
 
         header_line_count = 8 + len(import_block)
