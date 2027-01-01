@@ -17,6 +17,7 @@
 #include <filesystem>
 #include <fstream>
 #include <string>
+#include <string_view>
 #include <system_error>
 #include <thread>
 #include <vector>
@@ -439,6 +440,69 @@ CefRefPtr<CefBrowser> OffscreenCefClient::GetBrowser() {
     return browser_;
 }
 
+#if defined(_WIN32)
+namespace {
+// Windowless views have no owner HWND. Only inspect visible Chromium widgets
+// on the CEF thread, excluding windows already open for other views.
+bool is_chromium_widget(HWND window) {
+    wchar_t name[64]{};
+    return IsWindowVisible(window) && GetClassNameW(window, name, 64) &&
+           std::wstring_view(name) == L"Chrome_WidgetWin_1";
+}
+
+std::vector<HWND> chromium_windows() {
+    std::vector<HWND> windows;
+    EnumThreadWindows(GetCurrentThreadId(), [](HWND window, LPARAM data) -> BOOL {
+        if (is_chromium_widget(window)) {
+            reinterpret_cast<std::vector<HWND>*>(data)->push_back(window);
+        }
+        return TRUE;
+    }, reinterpret_cast<LPARAM>(&windows));
+    return windows;
+}
+}  // namespace
+
+bool OffscreenCefClient::OnJSDialog(CefRefPtr<CefBrowser>, const CefString&, JSDialogType,
+                                    const CefString&, const CefString&,
+                                    CefRefPtr<CefJSDialogCallback>, bool& suppress) {
+    CEF_REQUIRE_UI_THREAD();
+    {
+        std::lock_guard lock(browser_mutex_);
+        if (close_requested_ || finding_dialog_ || dialog_) {
+            suppress = true;
+            return false;
+        }
+    }
+    // CEF creates the native dialog after this callback returns.
+    finding_dialog_ = CefPostTask(TID_UI, base::BindOnce(&OffscreenCefClient::FindDialog,
+        CefRefPtr<OffscreenCefClient>(this), ++dialog_id_, chromium_windows()));
+    return false;
+}
+
+void OffscreenCefClient::FindDialog(std::uint64_t id, std::vector<HWND> previous) {
+    CEF_REQUIRE_UI_THREAD();
+    if (id != dialog_id_) return;
+    finding_dialog_ = false;
+    for (auto window : chromium_windows()) {
+        if (std::find(previous.begin(), previous.end(), window) == previous.end()) {
+            dialog_ = window;
+            break;
+        }
+    }
+}
+
+void OffscreenCefClient::OnResetDialogState(CefRefPtr<CefBrowser>) {
+    CEF_REQUIRE_UI_THREAD();
+    ++dialog_id_;
+    finding_dialog_ = false;
+    dialog_ = nullptr;
+}
+
+void OffscreenCefClient::OnDialogClosed(CefRefPtr<CefBrowser> browser) {
+    OnResetDialogState(browser);
+}
+#endif
+
 bool OffscreenCefClient::OnBeforeUnloadDialog(CefRefPtr<CefBrowser>, const CefString&,
                                              bool is_reload, CefRefPtr<CefJSDialogCallback> callback) {
     CEF_REQUIRE_UI_THREAD();
@@ -460,6 +524,23 @@ void OffscreenCefClient::RequestClose() {
         browser = browser_;
     }
     if (browser) {
+#if defined(_WIN32)
+        if (CefCurrentlyOn(TID_UI)) {
+            if (finding_dialog_) {
+                DeferClose();
+                return;
+            }
+            // Closing the OSR browser with a live modal widget can crash
+            // Chromium. Cancel the prompt before retiring its WebContents.
+            if (HWND dialog = std::exchange(dialog_, nullptr);
+                dialog && GetWindowThreadProcessId(dialog, nullptr) == GetCurrentThreadId() &&
+                is_chromium_widget(dialog)) {
+                SendMessageW(dialog, WM_CLOSE, 0, 0);
+                DeferClose();
+                return;
+            }
+        }
+#endif
         browser->GetHost()->CloseBrowser(true);
     }
 }
@@ -891,6 +972,19 @@ static void pump_on_owner() {
     static thread_local bool pumping = false;
     if (pumping) return;
     pumping = true;
+#if defined(_WIN32)
+    // The external pump also owns Chromium's native windows on this thread.
+    // Bound each batch so continuous input doesn't starve scheduled CEF tasks.
+    MSG message{};
+    for (int i = 0; i < 64 && PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE); ++i) {
+        if (message.message == WM_QUIT) {
+            PostQuitMessage(static_cast<int>(message.wParam));
+            break;
+        }
+        TranslateMessage(&message);
+        DispatchMessageW(&message);
+    }
+#endif
     CefDoMessageLoopWork();
     pumping = false;
 }

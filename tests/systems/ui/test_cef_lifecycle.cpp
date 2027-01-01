@@ -4,6 +4,7 @@
 #include <atomic>
 #include <chrono>
 #include <iostream>
+#include <string_view>
 #include <thread>
 
 #include <include/cef_command_line.h>
@@ -26,8 +27,54 @@ class ShutdownTestClient final : public Corona::Html::OffscreenCefClient {
         }
     }
 
+    void OnTitleChange(CefRefPtr<CefBrowser>, const CefString& value) override {
+        title = value.ToString();
+    }
+
+    std::string title;
     std::atomic<bool> loaded{false};
 };
+
+#if defined(_WIN32)
+HWND find_test_confirm() {
+    HWND found = nullptr;
+    EnumThreadWindows(GetCurrentThreadId(), [](HWND window, LPARAM result) -> BOOL {
+        if (!IsWindowVisible(window)) return TRUE;
+        wchar_t name[64]{};
+        GetClassNameW(window, name, 64);
+        if (std::wstring_view(name) != L"Chrome_WidgetWin_1") return TRUE;
+        *reinterpret_cast<HWND*>(result) = window;
+        return FALSE;
+    }, reinterpret_cast<LPARAM>(&found));
+    return found;
+}
+
+bool test_confirm(ShutdownTestClient& client) {
+    using namespace std::chrono_literals;
+    auto wait = [](auto ready) {
+        auto until = std::chrono::steady_clock::now() + 5s;
+        do {
+            Corona::Html::do_cef_message_loop_work();
+            if (ready()) return true;
+            std::this_thread::sleep_for(5ms);
+        } while (std::chrono::steady_clock::now() < until);
+        return false;
+    };
+    auto frame = client.GetBrowser()->GetMainFrame();
+    for (int key : {VK_ESCAPE, VK_RETURN, 0}) {
+        frame->ExecuteJavaScript("document.title = confirm('test') ? 'accepted' : 'cancelled'", "", 1);
+        HWND dialog = nullptr;
+        if (!wait([&] { return (dialog = find_test_confirm()) != nullptr; })) return false;
+        if (!key) return true;  // RequestClose must dismiss this one without input.
+        const auto scan = MapVirtualKeyW(key, MAPVK_VK_TO_VSC) << 16;
+        PostMessageW(dialog, WM_KEYDOWN, key, scan | 1);
+        PostMessageW(dialog, WM_KEYUP, key, scan | 0xc0000001);
+        if (!wait([&] { return client.title == (key == VK_RETURN ? "accepted" : "cancelled"); }))
+            return false;
+    }
+    return false;
+}
+#endif
 
 }  // namespace
 
@@ -79,6 +126,10 @@ int run_cef_lifecycle_test(bool close_before_created) {
         std::cerr << "CEF lifecycle: browser loading failed\n";
     }
 #if defined(_WIN32)
+    if (passed && !close_before_created && !test_confirm(*clients[1])) {
+        std::cerr << "CEF lifecycle: confirmation failed\n";
+        passed = false;
+    }
     if (cef_renderer_idle()) {
         std::cerr << "CEF lifecycle: loaded page missing from renderer tracking\n";
         passed = false;
@@ -98,6 +149,10 @@ int run_cef_lifecycle_test(bool close_before_created) {
     shutdown_cef();
     std::cout << "CEF lifecycle: CefShutdown complete" << std::endl;
 #if defined(_WIN32)
+    if (find_test_confirm()) {
+        std::cerr << "CEF lifecycle: confirmation survived shutdown\n";
+        passed = false;
+    }
     if (!cef_renderer_idle()) {
         std::cerr << "CEF lifecycle: renderer references survived shutdown\n";
         passed = false;

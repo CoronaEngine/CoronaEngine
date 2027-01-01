@@ -16,6 +16,7 @@
 #include <mutex>
 #include <memory>
 #include <utility>
+#include <vector>
 
 #include "horizon/core/logging.h"
 
@@ -101,6 +102,13 @@ class OffscreenCefClient : public CefClient,
     CefRefPtr<CefRenderHandler> GetRenderHandler() override;
     CefRefPtr<CefLifeSpanHandler> GetLifeSpanHandler() override { return this; }
     CefRefPtr<CefJSDialogHandler> GetJSDialogHandler() override { return this; }
+#if defined(_WIN32)
+    bool OnJSDialog(CefRefPtr<CefBrowser>, const CefString&, JSDialogType,
+                    const CefString&, const CefString&, CefRefPtr<CefJSDialogCallback>,
+                    bool& suppress) override;
+    void OnResetDialogState(CefRefPtr<CefBrowser>) override;
+    void OnDialogClosed(CefRefPtr<CefBrowser>) override;
+#endif
     bool OnBeforeUnloadDialog(CefRefPtr<CefBrowser> browser, const CefString& message,
                               bool is_reload, CefRefPtr<CefJSDialogCallback> callback) override;
     CefRefPtr<CefLoadHandler> GetLoadHandler() override { return this; }
@@ -172,6 +180,12 @@ class OffscreenCefClient : public CefClient,
                                 CefRefPtr<CefFrame> frame) override;
 
    private:
+#if defined(_WIN32)
+    void FindDialog(std::uint64_t id, std::vector<HWND> previous);
+    std::uint64_t dialog_id_ = 0;
+    HWND dialog_ = nullptr;
+    bool finding_dialog_ = false;
+#endif
     void DeferClose();
     std::function<void()> notify_;
     std::shared_ptr<CefView> view_;
