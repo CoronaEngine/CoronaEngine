@@ -2,7 +2,9 @@
 
 #include "resources.h"
 #include "core/runtime/dynamic_module.h"
+#include <functional>
 #include <tuple>
+#include <vector>
 
 namespace ocarina {
 namespace gpu {
@@ -107,4 +109,36 @@ public:
         return Shader<Signature>{compile_kernel(kernel, caps_, name, options), name, compute_cache_.get()};
     }
 };
+
+namespace gpu {
+// Build each graph under the owner's scene context. Only independent, complete
+// kernels may enter this batch. Destinations must stay put until run() joins.
+class KernelCompileBatch {
+    // ReSTIR and the denoiser live in different DLLs. Share only the owner's
+    // pending batch through the GPU runtime, never through a process-global queue.
+    static CORONA_GPU_API KernelCompileBatch *&current() noexcept;
+    KernelCompileBatch *previous_;
+    unsigned workers_;
+    std::vector<std::function<void()>> jobs_;
+
+public:
+    CORONA_GPU_API KernelCompileBatch() noexcept;
+    KernelCompileBatch(const KernelCompileBatch &) = delete;
+    KernelCompileBatch &operator=(const KernelCompileBatch &) = delete;
+    CORONA_GPU_API ~KernelCompileBatch();
+
+    template<class Signature>
+    static void submit(const Device &device, Shader<Signature> &out, Kernel<Signature> &&kernel,
+                       const string &name, ShaderCompileOptions options, bool prewarm = true) {
+        auto compile = [&device, &out, kernel = std::move(kernel), name, options, prewarm] {
+            out = device.compile(kernel, name, options);
+            if (prewarm) out.prewarm_compute();
+        };
+        if (auto *batch = current()) batch->jobs_.emplace_back(std::move(compile));
+        else compile();
+    }
+
+    CORONA_GPU_API void run();
+};
+} // namespace gpu
 } // namespace ocarina

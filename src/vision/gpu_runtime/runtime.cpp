@@ -1,9 +1,12 @@
 #include "runtime.h"
 #include "core/runtime/platform.h"
+#include <algorithm>
+#include <charconv>
 #include <cstdlib>
 #include <future>
 #include <list>
 #include <map>
+#include <string_view>
 
 bool ocarina::gpu_pass_profiling_enabled() noexcept {
     const char *stage = std::getenv("VISION_STAGE_PROFILE");
@@ -13,6 +16,39 @@ bool ocarina::gpu_pass_profiling_enabled() noexcept {
 }
 
 namespace ocarina::gpu {
+KernelCompileBatch *&KernelCompileBatch::current() noexcept {
+    static thread_local KernelCompileBatch *active = nullptr;
+    return active;
+}
+
+static unsigned kernel_compile_workers() noexcept {
+    if (const char *value = std::getenv("VISION_MATERIAL_WORKERS")) {
+        std::string_view text{value};
+        unsigned count{};
+        const auto end = text.data() + text.size();
+        auto result = std::from_chars(text.data(), end, count);
+        if (result.ec == std::errc{} && result.ptr == end && count > 0)
+            return std::min(count, 8u);
+    }
+    return 4;
+}
+
+KernelCompileBatch::KernelCompileBatch() noexcept : previous_(current()), workers_(kernel_compile_workers()) {
+    current() = workers_ > 1 ? this : nullptr;
+}
+
+KernelCompileBatch::~KernelCompileBatch() {
+    current() = previous_;
+}
+
+void KernelCompileBatch::run() {
+    // The fused spatial/final shading graph is recorded last and dominates
+    // generation time. Start it first so it overlaps all the shorter jobs.
+    std::reverse(jobs_.begin(), jobs_.end());
+    compile_independent_kernels(jobs_, workers_);
+    jobs_.clear();
+}
+
 struct PipelineCache {
     string name;
     std::mutex mutex;

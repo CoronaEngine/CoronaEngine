@@ -1,3 +1,4 @@
+#include "gpu_runtime/runtime.h"
 #include "restir_gi.h"
 #include "base/scattering/pt_material_callable.h"
 #include "base/sensor/primary_jitter.h"
@@ -474,8 +475,7 @@ void ReSTIRGI::compile_temporal() noexcept {
         $if(inside) { write(index, 0u, result); };
     };
     kernel.function()->set_block_dim(8u, 8u, 1u);
-    temporal_shader_ = device().compile(kernel, "ReSTIR GI temporal resampling", {.reuse_static_program = true});
-    temporal_shader_.prewarm_compute();
+    ocarina::gpu::KernelCompileBatch::submit(device(), temporal_shader_, std::move(kernel), "ReSTIR GI temporal resampling", {.reuse_static_program = true});
 }
 
 void ReSTIRGI::compile_spatial(const DirectShading &shade_direct) {
@@ -725,9 +725,8 @@ void ReSTIRGI::compile_spatial(const DirectShading &shade_direct) {
         }
     };
     kernel.function()->set_block_dim(8u, 8u, 1u);
-    spatial_shader_ = device().compile(kernel, native_reblur ? "ReSTIR GI spatial resampling and DI + GI final shading"
+    ocarina::gpu::KernelCompileBatch::submit(device(), spatial_shader_, std::move(kernel), native_reblur ? "ReSTIR GI spatial resampling and DI + GI final shading"
                                                             : "ReSTIR GI spatial resampling and final shading", {.reuse_static_program = true});
-    spatial_shader_.prewarm_compute();
 }
 
 void ReSTIRGI::reset_history() noexcept {
@@ -1222,8 +1221,7 @@ void ReSTIRGI::compile_initial_samples(const AreaLightPoint &area_point) noexcep
         restir_gi_prefix_aux_.write(dispatch_id(), aux);
     };
     build.function()->set_block_dim(32u, 1u, 1u);
-    restir_gi_prefix_build_ = device().compile(build, "ReSTIR GI stable plane build", {.reuse_static_program = true});
-    restir_gi_prefix_build_.prewarm_compute();
+    ocarina::gpu::KernelCompileBatch::submit(device(), restir_gi_prefix_build_, std::move(build), "ReSTIR GI stable plane build", {.reuse_static_program = true});
     // Specialize the same PT loop for pixels that cannot change stable planes.
     // Both dispatches read the immutable Build header and own disjoint pixels.
     auto fill = [&](const Uint &frame_index, const Uint &di_active, const Float &gi_factor,
@@ -1671,20 +1669,24 @@ void ReSTIRGI::compile_initial_samples(const AreaLightPoint &area_point) noexcep
             fill(frame_index, di_active, gi_factor, history_limit, camera_only);
         };
         kernel.function()->set_block_dim(camera_only ? 16u : 8u, camera_only ? 2u : 4u, 1u);
-        auto shader = device().compile(kernel, camera_only ? "ReSTIR GI camera PT initial candidates"
-                                                           : "ReSTIR GI shared PT initial candidates",
-                                       {.reuse_static_program = true});
-        if (!inline_only) shader.prewarm_compute();
-        return shader;
+        const auto *label = camera_only ? "ReSTIR GI camera PT initial candidates"
+                                        : "ReSTIR GI shared PT initial candidates";
+        if (inline_only) {
+            (void)device().compile(kernel, label, {.reuse_static_program = true});
+            return;
+        }
+        auto &out = camera_only ? restir_gi_camera_samples_.emplace() : restir_gi_initial_samples_;
+        ocarina::gpu::KernelCompileBatch::submit(device(), out, std::move(kernel), label,
+                                                   {.reuse_static_program = true});
     };
     // Only the offline package builder needs both implementations.
     if (!material_source.empty() && std::getenv("CORONA_BAKE_PT_VARIANTS")) {
-        (void)compile_fill(false, true);
-        if (reuse_camera_hit) (void)compile_fill(true, true);
+        compile_fill(false, true);
+        if (reuse_camera_hit) compile_fill(true, true);
     }
-    restir_gi_initial_samples_ = compile_fill(false);
     restir_gi_camera_samples_.reset();
-    if (reuse_camera_hit) restir_gi_camera_samples_.emplace(compile_fill(true));
+    compile_fill(false);
+    if (reuse_camera_hit) compile_fill(true);
 }
 
 GIParam ReSTIRGI::construct_param() const noexcept {

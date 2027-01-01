@@ -1,5 +1,6 @@
 #pragma once
 
+#include "gpu_runtime/runtime.h"
 #include "di_radiance.h"
 #include "di_settings.h"
 #include "base/color/spectrum.h"
@@ -349,8 +350,7 @@ class ReSTIRDI final : private Toolkit {
         // Neighboring pixels draw from the same light tile. Keep a warp
         // local to that tile without changing pixel seeds or reservoir slots.
         candidates.function()->set_block_dim(8u, 4u);
-        candidates_ = device().compile(candidates, "ReSTIR DI initial candidates", {.reuse_static_program = true});
-        candidates_.prewarm_compute();
+        ocarina::gpu::KernelCompileBatch::submit(device(), candidates_, std::move(candidates), "ReSTIR DI initial candidates", {.reuse_static_program = true});
 
         const bool use_temporal = settings.temporal_enabled();
         const bool use_spatial = settings.spatial_enabled();
@@ -385,8 +385,7 @@ class ReSTIRDI final : private Toolkit {
             restir_di::store_reservoir(ctx, pixel, slices.z, reservoir);
         };
         reuse.function()->set_block_dim(32u, 1u);
-        reuse_ = device().compile(reuse, "ReSTIR DI visibility and spatiotemporal reuse", {.reuse_static_program = true});
-        reuse_.prewarm_compute();
+        ocarina::gpu::KernelCompileBatch::submit(device(), reuse_, std::move(reuse), "ReSTIR DI visibility and spatiotemporal reuse", {.reuse_static_program = true});
 
         auto shade_pixel = [&](const Uint &frame, const Uint2 &pixel, const Uint &i) {
             const auto ctx = context(frame, Bool{false});
@@ -567,7 +566,9 @@ public:
         prepare_lights();
         bind_screen_buffers(settings);
         prepare_sampling_buffers();
+        ocarina::gpu::KernelCompileBatch batch;
         compile(settings, radiance, bias_mode);
+        batch.run();
         OC_INFO_FORMAT("ReSTIR DI receiver: {}", shared_gi_ ? "shared dominant stable plane" : "physical primary");
         if (lobe_signals_)
             OC_INFO("ReSTIR DI denoiser outputs active: original BSDF lobe split, camera emission/sky bypass");
