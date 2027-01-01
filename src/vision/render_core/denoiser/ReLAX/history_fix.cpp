@@ -37,8 +37,16 @@ static Shader<void(FilterParam)> compile_fix(Device &device, bool compact) {
             Float3 view = safe_normalize(eye - center.position.xyz());
             Float2 normal_params = atrous_normal_params(center.normal_roughness.w, 5.f, 1.f, 0.f,
                                                        p.settings.lobe_fraction, p.settings.specular_lobe_slack);
-            Int stride = cast<int>(floor(p.settings.history_fix_stride / (1.f + meta.x) + .5f));
             constexpr int radius = 2;
+            Int stride = cast<int>(floor(p.settings.history_fix_stride / (1.f + meta.x) + .5f));
+            if (compact) {
+                // New screen borders lack reprojected history. Space the same taps in
+                // GI cells there, keeping the finer footprint at interior silhouettes.
+                Int2 edge = min(pixel, make_int2(p.size) - 1 - pixel);
+                Int reach = cast<int>(2.f * radius * p.settings.history_fix_stride);
+                Bool half_rate_matte = p.half_resolution_gi != 0u && center.normal_roughness.w > .98f;
+                stride = select(half_rate_matte && min(edge.x, edge.y) < reach, 2 * stride, stride);
+            }
             $for(Int y = -radius; y <= radius; ++y) {
                 $for(Int x = -radius; x <= radius; ++x) {
                     Int2 pixel_tap = pixel + make_int2(x, y) * stride;

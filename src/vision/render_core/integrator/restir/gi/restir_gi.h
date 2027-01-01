@@ -94,14 +94,15 @@ class ReSTIRGI final : public ReSTIR {
     [[nodiscard]] uint2 sampling_extent(uint2 full) const noexcept {
         return half_resolution() ? make_uint2((full.x + 1u) / 2u, (full.y + 1u) / 2u) : full;
     }
-    void upsample(const Uint2 &pixel, const Uint &index, const Uint &frame, const Uint2 &grid) const noexcept;
+    void upsample(const Uint2 &pixel, const Uint &index, const Uint &frame, const Uint2 &grid,
+                  const Bool &settled) const noexcept;
     void allocate_samples() noexcept;
     void resize_sampling_grid() noexcept;
     [[nodiscard]] Uint2 sample_pixel(const Uint2 &cell, const Uint &frame) const noexcept;
     [[nodiscard]] Uint sample_index(const Uint2 &pixel) const noexcept;
     [[nodiscard]] restir_gi::NativeReblurStorage half_signals() const noexcept;
     mutable restir::ScreenField<float4> half_diffuse_, half_specular_;
-    Shader<void(GIParam, uint, uint2)> resolve_shader_;
+    Shader<void(GIParam, uint, uint2, uint)> resolve_shader_;
     std::string unsupported_backend_;
     // Endpoint position or miss direction in xyz, proposal PDF in w.
     restir::RegisteredField<float4> restir_gi_proposals_{pipeline()->bindless_array()};
@@ -135,6 +136,7 @@ class ReSTIRGI final : public ReSTIR {
     mutable ReSTIRGICameraParam previous_camera_{};
     mutable uint64_t previous_visibility_{};
     mutable uint transmission_history_limit_{};
+    mutable uint stationary_frames_{};
     mutable uint previous_frame_{InvalidUI32}, previous_jitter_{InvalidUI32};
 
 public:
