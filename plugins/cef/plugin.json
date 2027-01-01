@@ -1,0 +1,22 @@
+{
+  "name": "cef",
+  "target": "corona_cef_plugin",
+  "binary_sdk": {
+    "version": "143.0.14.gdd46a37.chromium143.0.7499.193",
+    "url": "https://cef-builds.spotifycdn.com/cef_binary_143.0.14+gdd46a37+chromium-143.0.7499.193_{asset}.tar.bz2",
+    "assets": {
+      "Windows-AMD64": {
+        "name": "windows64",
+        "sha256": "0fa946d0f3834165632483fa3a3c2744aaa2d69862697953766293100d2d8b1d"
+      },
+      "Linux-AMD64": {
+        "name": "linux64",
+        "sha256": "2cfc308db5cfe4d27137f298f0e6a7c2a6dab4dca652e639a2d9af42e372d4ae"
+      },
+      "Darwin-ARM64": {
+        "name": "macosarm64",
+        "sha256": "ae5f87645a077179ea209e33148f7db75c991d774da1a1087eb266d0b7cf4b2b"
+      }
+    }
+  }
+}

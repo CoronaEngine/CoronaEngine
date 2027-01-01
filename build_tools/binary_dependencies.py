@@ -1,6 +1,6 @@
 """Fetch the pinned binary SDKs that do not ship as Git source dependencies.
 
-CEF, Slang and the Windows FFmpeg build are released as platform archives by
+Plugin SDKs, Slang and the Windows FFmpeg build are released as platform archives by
 upstream. They cannot be built from their source checkouts in this project, so
 they are downloaded into the git-ignored ``.workspace/cache/dependencies``
 directory and verified with the same SHA-256 digests the old Conan recipes used.
@@ -8,6 +8,8 @@ directory and verified with the same SHA-256 digests the old Conan recipes used.
 from __future__ import annotations
 
 import hashlib
+import json
+import re
 import os
 from pathlib import Path
 import platform
@@ -23,23 +25,6 @@ import zipfile
 
 
 CACHE_RELATIVE = Path(".workspace/cache/dependencies")
-
-CEF_VERSION = "143.0.14.gdd46a37.chromium143.0.7499.193"
-CEF_LABEL = "143.0.14+gdd46a37+chromium-143.0.7499.193"
-CEF_ASSETS = {
-    ("Windows", "AMD64"): (
-        "windows64",
-        "0fa946d0f3834165632483fa3a3c2744aaa2d69862697953766293100d2d8b1d",
-    ),
-    ("Linux", "AMD64"): (
-        "linux64",
-        "2cfc308db5cfe4d27137f298f0e6a7c2a6dab4dca652e639a2d9af42e372d4ae",
-    ),
-    ("Darwin", "ARM64"): (
-        "macosarm64",
-        "ae5f87645a077179ea209e33148f7db75c991d774da1a1087eb266d0b7cf4b2b",
-    ),
-}
 
 SLANG_VERSION = "2026.11"
 SLANG_ASSETS = {
@@ -87,11 +72,6 @@ def _platform_key() -> tuple[str, str]:
 
 def cache_root(repo_root: Path) -> Path:
     return Path(repo_root).resolve() / CACHE_RELATIVE
-
-
-def cef_root(repo_root: Path) -> Path:
-    asset = CEF_ASSETS[_platform_key()][0]
-    return cache_root(repo_root) / "cef-binary" / CEF_VERSION / asset
 
 
 def slang_root(repo_root: Path) -> Path:
@@ -209,36 +189,42 @@ def _materialize_sdk_aliases(lib_dir: Path) -> None:
                 shutil.copy2(resolved, path)
 
 
-def _prepare_cef(repo_root: Path) -> None:
-    key = _platform_key()
-    if key not in CEF_ASSETS:
-        raise RuntimeError(f"cef-binary/{CEF_VERSION} has no binary distribution for {key[0]}/{key[1]}")
-    asset, sha256 = CEF_ASSETS[key]
-    root = cef_root(repo_root)
+def _prepare_plugin_sdk(repo_root: Path, name: str, sdk: dict) -> None:
+    key = "-".join(_platform_key())
+    try:
+        asset = sdk["assets"][key]
+        version, label, digest = sdk["version"], asset["name"], asset["sha256"]
+        url = sdk["url"].replace("{asset}", label)
+    except (AttributeError, KeyError, TypeError) as error:
+        raise RuntimeError(f"{name}: invalid or missing binary_sdk for {key}") from error
+    filename = url.rsplit("/", 1)[-1]
+    if (not all(isinstance(part, str) and re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._+-]*", part)
+                for part in (version, label, filename))
+            or not url.startswith("https://") or not isinstance(digest, str)
+            or not re.fullmatch("[0-9a-f]{64}", digest)):
+        raise RuntimeError(f"{name}: invalid SDK path, URL or SHA-256 for {key}")
+    root = cache_root(repo_root) / f"{name}-binary" / version / label
     if (root / ".ready").is_file():
         return
-    archive_name = f"cef_binary_{CEF_LABEL}_{asset}.tar.bz2"
-    archive = cache_root(repo_root) / "downloads" / archive_name
-    _download(archive, f"https://cef-builds.spotifycdn.com/{archive_name}", sha256)
+    archive = cache_root(repo_root) / "downloads" / filename
+    _download(archive, url, digest)
     if root.exists():
         shutil.rmtree(root)
     _extract(archive, root)
-    # Mirror icudtl.dat and the small locale subset beside libcef, as the old
-    # cef-binary Conan recipe did; Chromium resolves them relative to the DLL.
-    resources = root / "Resources"
-    if resources.is_dir():
-        for config in ("Release", "Debug"):
-            target = root / config
-            if not target.is_dir():
-                continue
-            for pattern in ("*.pak", "icudtl.dat"):
-                for source in resources.glob(pattern):
-                    shutil.copy2(source, target / source.name)
-            for locale in ("zh-CN", "en-US"):
-                source = resources / "locales" / f"{locale}.pak"
-                if source.is_file():
-                    (target / "locales").mkdir(exist_ok=True)
-                    shutil.copy2(source, target / "locales" / source.name)
+
+
+def _prepare_plugin_sdks(repo_root: Path) -> None:
+    plugins = Path(os.environ.get("CORONA_PLUGIN_ROOT") or repo_root / "plugins")
+    disabled = set(os.environ.get("CORONA_DISABLED_PLUGINS", "").upper().split(","))
+    for path in sorted(plugins.glob("*/plugin.json")):
+        name = path.parent.name
+        if name.upper() in disabled or os.environ.get(f"CORONA_SKIP_{name.upper()}_SDK") == "1":
+            continue
+        manifest = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(manifest, dict) or manifest.get("name") != name or not re.fullmatch("[A-Za-z][A-Za-z0-9_]*", name):
+            raise RuntimeError(f"Invalid plugin manifest: {path}")
+        if "binary_sdk" in manifest:
+            _prepare_plugin_sdk(repo_root, name, manifest["binary_sdk"])
 
 
 def _prepare_slang(repo_root: Path) -> None:
@@ -386,7 +372,7 @@ def ensure_binary_dependencies(repo_root: Path) -> None:
     repo_root = Path(repo_root).resolve()
     _prepare_slang(repo_root)
     _prepare_ffmpeg(repo_root)
-    _prepare_cef(repo_root)
+    _prepare_plugin_sdks(repo_root)
 
 
 if __name__ == "__main__":

@@ -1,11 +1,8 @@
 #!/usr/bin/env python3
 """Seed or merge the default plugin list into CoronaEngine.json.
 
-The build copies the tracked default configuration next to the host on first
-deployment.  A later build may add plugin defaults only when the existing
-configuration has no `plugins` field; user-authored plugin lists are never
-rewritten.  This helper is also used by tests so the migration rules live in
-one place.
+A manifest may opt into upgrading an exact older generated plugin list.
+Empty, disabled and customized lists are preserved.
 """
 
 from __future__ import annotations
@@ -14,6 +11,7 @@ import argparse
 import copy
 import json
 import sys
+import tempfile
 from pathlib import Path
 
 
@@ -57,11 +55,50 @@ def _read_object(path: Path) -> dict:
 
 def _write_json(path: Path, data: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as tmp:
+        staged = Path(tmp.name)
+    try:
+        staged.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        staged.replace(path)
+    finally:
+        staged.unlink(missing_ok=True)
 
 
-def seed(source: Path, destination: Path, plugin_specs: list[str]) -> None:
+def manifest_default(path: Path, binary: str) -> dict:
+    return _startup_entry(path, binary, _read_object(path))
+
+
+def _startup_entry(path: Path, binary: str, manifest: dict) -> dict:
+    name = manifest.get("name")
+    if name != path.parent.name or not binary or "/" in binary or "\\" in binary:
+        raise ValueError(f"invalid plugin identity in {path}")
+    config = manifest.get("startup", {})
+    if not isinstance(config, dict) or set(config) - {"enabled", "required", "dependencies", "options"}:
+        raise ValueError(f"invalid startup fields in {path}")
+    for flag in ("enabled", "required"):
+        if flag in config and not isinstance(config[flag], bool):
+            raise ValueError(f"{flag} must be boolean in {path}")
+    deps = config.get("dependencies", [])
+    if not isinstance(deps, list) or not all(isinstance(d, str) and d for d in deps):
+        raise ValueError(f"invalid dependencies in {path}")
+    if not isinstance(config.get("options", {}), dict):
+        raise ValueError(f"invalid options in {path}")
+    return {"name": name, "path": f"plugins/{name}/{binary}", "enabled": True, "options": {}, **config}
+
+
+def seed(source: Path, destination: Path, plugin_specs: list[str], manifests=()) -> None:
     plugins = [parse_plugin_spec(spec) for spec in plugin_specs]
+    migrations = []
+    for path, binary in manifests:
+        manifest = _read_object(Path(path))
+        entry = _startup_entry(Path(path), binary, manifest)
+        plugins.append(entry)
+        if "migrate_from_defaults" in manifest:
+            legacy = manifest["migrate_from_defaults"]
+            if not isinstance(legacy, list) or not legacy or not all(isinstance(n, str) and n for n in legacy):
+                raise ValueError(f"invalid migrate_from_defaults in {path}")
+            if entry["enabled"]:
+                migrations.append((entry, legacy))
     source_data = _read_object(source)
 
     if not destination.exists():
@@ -79,8 +116,20 @@ def seed(source: Path, destination: Path, plugin_specs: list[str]) -> None:
         return
 
     destination_data = _read_object(destination)
-    if "plugins" in destination_data or not plugins:
+    if not plugins:
         return
+    if "plugins" in destination_data:
+        previous = destination_data["plugins"]
+        if not previous:
+            return
+        for new, legacy in migrations:
+            defaults = [p for p in plugins if p is not new]
+            if (legacy == [p["name"] for p in defaults] and previous == defaults
+                    and all(p["enabled"] is True for p in previous)):
+                print(f"[Corona:Startup] Migrating old defaults in {destination}: adding {new['name']}")
+                break
+        else:
+            return
 
     destination_data["plugins"] = plugins
     _write_json(destination, destination_data)
@@ -90,6 +139,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Seed or merge CoronaEngine startup configuration")
     parser.add_argument("--source", required=True, type=Path)
     parser.add_argument("--destination", required=True, type=Path)
+    parser.add_argument("--manifest", action="append", nargs=2, default=[], metavar=("FILE", "BINARY"))
     parser.add_argument(
         "--plugin",
         action="append",
@@ -99,7 +149,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
     try:
-        seed(args.source, args.destination, args.plugin)
+        seed(args.source, args.destination, args.plugin, args.manifest)
     except ValueError as error:
         print(f"[Corona:Startup] {error}", file=sys.stderr)
         return 1

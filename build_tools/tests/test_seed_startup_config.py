@@ -105,3 +105,52 @@ def test_invalid_source_is_reported(tmp_path: Path):
 
     assert result.returncode != 0
     assert not destination.exists()
+
+
+def test_cef_and_python_defaults_can_be_enabled_independently(tmp_path: Path):
+    source, destination = tmp_path / "defaults.json", tmp_path / "CoronaEngine.json"
+    _write(source, {})
+    cef = "name=cef,path=plugins/cef/corona_cef_plugin"
+    python = "name=python,path=plugins/python/corona_python_plugin"
+    assert _seed(source, destination, cef, python).returncode == 0
+    data = json.loads(destination.read_text(encoding="utf-8"))
+    assert [item["name"] for item in data["plugins"]] == ["cef", "python"]
+    data["plugins"][0]["enabled"] = False
+    _write(destination, data)
+    assert _seed(source, destination, cef, python).returncode == 0
+    assert json.loads(destination.read_text(encoding="utf-8")) == data
+
+
+def test_cmake_seeds_built_plugins(tmp_path: Path):
+    seed = SCRIPT.parents[1] / "cmake/corona_seed_startup_config.cmake"
+    source = tmp_path / "defaults.json"
+    _write(source, {})
+    for plugins in (["cef"], ["python"], ["cef", "python"]):
+        destination = tmp_path / f"config-{'-'.join(plugins)}.json"
+        args = ["cmake", f"-DSTARTUP_CONFIG_SOURCE={source}",
+                f"-DSTARTUP_CONFIG_DESTINATION={destination}", f"-DPYTHON_EXECUTABLE={sys.executable}"]
+        args.append("-DPLUGIN_ARGS=" + ";".join(
+            f"name={name},path=plugins/{name}/corona_{name}_plugin" for name in plugins))
+        subprocess.run([*args, "-P", str(seed)], check=True)
+        result = json.loads(destination.read_text(encoding="utf-8"))
+        assert [item["name"] for item in result["plugins"] if item["enabled"]] == plugins
+
+
+def test_plugin_manifest_defaults_and_local_overrides(tmp_path: Path):
+    source, dest = tmp_path / "default.json", tmp_path / "CoronaEngine.json"
+    manifest = tmp_path / "plugins/telemetry/plugin.json"
+    _write(source, {})
+    startup = {"required": False, "dependencies": ["clock"], "options": {"period": 3}}
+    _write(manifest, {"name": "telemetry", "target": "telemetry_module", "startup": startup})
+    command = [sys.executable, str(SCRIPT), "--source", str(source), "--destination", str(dest),
+               "--manifest", str(manifest), "telemetry_bin"]
+    subprocess.run(command, check=True)
+    assert json.loads(dest.read_text(encoding="utf-8")) == {"plugins": [
+        {"name": "telemetry", "enabled": True, "path": "plugins/telemetry/telemetry_bin", **startup}
+    ]}
+    _write(dest, {"plugins": []})
+    subprocess.run(command, check=True)
+    assert json.loads(dest.read_text(encoding="utf-8")) == {"plugins": []}
+    for invalid in ({"path": "outside"}, {"required": 1}, {"dependencies": "clock"}):
+        _write(manifest, {"name": "telemetry", "startup": invalid})
+        assert subprocess.run(command, capture_output=True).returncode != 0
