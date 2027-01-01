@@ -236,3 +236,55 @@ int main() {
 }
 """
     compile_run(program.replace("__SCHEDULE__", schedule), "restir-di-spatial-slices")
+
+
+def test_restir_di_only_terminal_roundtrip_preserves_split_queue():
+    src = (ROOT / "src/vision/render_core/integrator/restir/gi/restir_gi_prefix_storage.h").read_text(encoding="utf-8")
+    methods = "".join(body(src, "void write_di_receiver(")) + "".join(body(src, "ReSTIRGIPrefixPlaneVar read_di_receiver("))
+    program = r"""
+#include <array>
+#include <bit>
+#include <iostream>
+using Uint = unsigned;
+using Uint4 = std::array<unsigned, 4>;
+struct Float4 {
+    float x, y, z, w;
+    Float4 xyz() const { return *this; }
+};
+Float4 make_float4(Float4 a, float w) { a.w = w; return a; }
+using uint4 = Uint4;
+using float4 = Float4;
+template<class T, class S> T as(S s) { return std::bit_cast<T>(s); }
+struct ReSTIRGIPrefixPlaneVar {
+    Uint4 hit_words;
+    Float4 direction_vertex, virtual_position;
+};
+struct View {
+    std::array<Uint4, 36> words{};
+    void write_at(Uint i, Uint4 v) { words.at(i) = v; }
+    Uint4 read_at(Uint i) { return words.at(i); }
+};
+View &field2d_view(View &v) { return v; }
+struct Storage {
+    mutable View di_words;
+    __METHODS__
+};
+int main() {
+    Storage storage;
+    // Two pixels, six uint4 words per full plane. Children start at word 12.
+    for (Uint i = 0; i < 36; ++i) storage.di_words.words[i].fill(i);
+    for (Uint i : {1u, 0u}) {
+        ReSTIRGIPrefixPlaneVar n{{i, 8u, 0x7fc00001u, 7u}, {-.25f, .75f, .125f, 3.f}, {0, 0, 0, 5.25f + i}};
+        storage.write_di_receiver(i, n);
+    }
+    for (Uint i : {0u, 1u}) {
+        auto n = storage.read_di_receiver(i);
+        if (n.hit_words != Uint4{i, 8u, 0x7fc00001u, 7u} || n.virtual_position.w != 5.25f+i ||
+            n.direction_vertex.x != -.25f || n.direction_vertex.y != .75f || n.direction_vertex.z != .125f) return 1;
+    }
+    for (Uint i = 4; i < 36; ++i)
+        if (storage.di_words.words[i] != Uint4{i,i,i,i}) return 2;
+    std::cout << "PASS standalone DI receiver";
+}
+"""
+    compile_run(program.replace("__METHODS__", methods), "restir-di-terminal")

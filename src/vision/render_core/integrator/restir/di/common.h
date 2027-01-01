@@ -197,7 +197,7 @@ struct Receiver {
         const Uint plane = header.w & 3u;
         receiver.hit.inst_id = InvalidUI32;
         $if(plane != 3u) {
-            const auto node = storage.read(plane, index);
+            const auto node = ctx.shared_gi->open() ? storage.read(plane, index) : storage.read_di_receiver(index);
             receiver.set_hit(node.hit_words);
             receiver.wo = normalize(-node.direction_vertex.xyz());
             receiver.depth = node.virtual_position.w;

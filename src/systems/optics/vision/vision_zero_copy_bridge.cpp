@@ -4,6 +4,7 @@
 
 #include <cstdint>
 #include <exception>
+#include <type_traits>
 #include <core/shared_data_hub.h>
 #include <horizon/core/logging.h>
 
@@ -34,14 +35,20 @@ Float3 linear_to_srgb(const Float3& color) {
     return select(c >= 0.0031308f, 1.055f * pow(c, make_float3(1.f / 2.4f)) - 0.055f, c * 12.92f);
 }
 
+template<typename Source>
 auto make_display_resolve_kernel() {
-    return ocarina::Kernel{[](BufferVar<float4> hdr, BufferVar<uint2> bloom, BufferVar<float> meter,
+    return ocarina::Kernel{[](Source hdr, BufferVar<uint2> bloom, BufferVar<float> meter,
                               Texture2DVar output, Uint2 extent, Uint2 bloom_extent, Float intensity,
                               Float exposure, Uint mode) {
         configure_block(8u, 8u);
         const Uint2 pixel = dispatch_idx().xy();
         $if(any(pixel >= extent)) { $return(); };
-        Float3 color = display_detail::load_hdr(hdr, extent, pixel);
+        Float3 color;
+        if constexpr (std::is_same_v<Source, Texture2DVar>) {
+            color = hdr.template read<float4>(pixel).xyz();
+        } else {
+            color = display_detail::load_hdr(hdr, extent, pixel);
+        }
         $if((mode == kLegacy) || (mode == kLegacyAuto)) {
             Float gain = exposure;
             $if(mode == kLegacyAuto) {
@@ -71,7 +78,10 @@ struct VisionZeroCopyBridge::Shared {
     ocarina::GpuBuffer<float> exposure_gain;
     ocarina::Shader<void(Buffer<float4>, Buffer<uint2>, Buffer<uint2>, uint2, uint2, uint)> bloom_shader;
     ocarina::Shader<void(Buffer<float4>, Buffer<uint2>, Buffer<float>, uint2, uint2, float, float, float)> exposure_shader;
-    ocarina::Shader<void(Buffer<float4>, Buffer<uint2>, Buffer<float>, Texture2D, uint2, uint2, float, float, uint)> resolve_shader;
+    template<typename Source>
+    using Resolve = ocarina::Shader<void(Source, Buffer<uint2>, Buffer<float>, Texture2D, uint2, uint2, float, float, uint)>;
+    Resolve<Buffer<float4>> resolve_shader;
+    Resolve<Texture2D> resolve_texture;
 };
 
 VisionZeroCopyBridge::VisionZeroCopyBridge() : shared_(std::make_unique<Shared>()) {}
@@ -115,8 +125,9 @@ bool VisionZeroCopyBridge::render_display(::vision::Pipeline& pipeline, const Ha
         return fail("Vision framebuffer is unavailable");
     }
 
-    // Use the framebuffer-selected display source. Normal framebuffers return
-    // accumulation/rt; lightfield framebuffers return pixel-sized encoded data.
+    // A texture can also exist for screenshots. Only use it when this frame
+    // actually produced linear HDR there.
+    const bool texture = pipeline.linear_texture_written();
     auto src = fb->display_source_buffer();
     auto extent = fb->resolution();
     if (shared_->papers && shared_->papers->presented) {
@@ -127,7 +138,8 @@ bool VisionZeroCopyBridge::render_display(::vision::Pipeline& pipeline, const Ha
 
     const auto info = target.viewInfo();
     const uint64_t pixel_count = uint64_t(extent.x) * extent.y;
-    if (extent.x != info.width || extent.y != info.height || src.size() < pixel_count ||
+    if (extent.x != info.width || extent.y != info.height ||
+        (texture ? !fb->view_texture().valid() : src.size() < pixel_count) ||
         pixel_count == 0 || pixel_count > UINT32_MAX || info.format != HardwareImage::Format::RGBA16_FLOAT) {
         return fail("Vision display requires a matching RGBA16F target");
     }
@@ -165,9 +177,13 @@ bool VisionZeroCopyBridge::render_display(::vision::Pipeline& pipeline, const Ha
         if (auto_exposure && !display.exposure_shader.has_function()) {
             display.exposure_shader = device.compile(make_vision_auto_exposure_kernel(), "Corona-Vision-Exposure");
         }
-        if (!display.resolve_shader.has_function()) {
+        if (texture && (auto_exposure || bloom)) return fail("Display filters require a linear buffer");
+        if (texture && !display.resolve_texture.has_function()) {
+            CFW_LOG_INFO("Vision output: direct Horizon image {}x{} (linear HDR texture)", extent.x, extent.y);
+            display.resolve_texture = device.compile(make_display_resolve_kernel<Texture2DVar>(), "Corona-Vision-ResolveTexture");
+        } else if (!texture && !display.resolve_shader.has_function()) {
             CFW_LOG_INFO("Vision output: direct Horizon image {}x{}", extent.x, extent.y);
-            display.resolve_shader = device.compile(make_display_resolve_kernel(), "Corona-Vision-ResolveImage");
+            display.resolve_shader = device.compile(make_display_resolve_kernel<BufferVar<float4>>(), "Corona-Vision-ResolveImage");
         }
 
         auto& stream = pipeline.stream();
@@ -184,10 +200,13 @@ bool VisionZeroCopyBridge::render_display(::vision::Pipeline& pipeline, const Ha
                                               profile ? profile->minimum_auto_gain : 0.f,
                                               profile ? profile->maximum_auto_gain : 1.f).dispatch(64u);
         }
-        stream << display.resolve_shader(src, display.bloom_quarter, display.exposure_gain,
-                                         Texture2D{target, PixelStorage::HALF4}, extent, bloom_extent,
-                                         intensity, exposure, mode).dispatch(extent)
-               << commit();
+        const auto resolve = [&](auto &shader, const auto &source) {
+            stream << shader(source, display.bloom_quarter, display.exposure_gain,
+                             Texture2D{target, PixelStorage::HALF4}, extent, bloom_extent,
+                             intensity, exposure, mode).dispatch(extent) << commit();
+        };
+        if (texture) resolve(display.resolve_texture, fb->view_texture());
+        else resolve(display.resolve_shader, src);
         ready_ = stream.last_submission();
         if (!ready_.data) return fail("Vision display did not submit the resolve pass");
 

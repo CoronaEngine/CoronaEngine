@@ -2404,6 +2404,12 @@ void OpticsSystem::run_vision_frame(uint64_t frame_index,
                     }
                     pipeline->invalidate();
                 }
+                // Postprocessing, interpolation and capture still consume a linear buffer.
+                const auto& display = environment.vision_display_profile;
+                const bool accept_texture = image_view && runtime.mode == CameraVisionRenderMode::ReSTIR &&
+                    !upscale && !paired && !capture &&
+                    (!display || (!display->auto_exposure && display->bloom_intensity <= 0.f)) &&
+                    Vision::vision_lighting_mode(environment) != Vision::VisionLightingMode::Atmosphere;
                 const auto render_frames = capture ? capture->render_frames : 1u;
                 // BEGIN GI guide-reuse camera sequence parser
                 struct DiagnosticCaptureCameraPose {
@@ -2510,7 +2516,7 @@ void OpticsSystem::run_vision_frame(uint64_t frame_index,
                     pipeline->upload_data();
                     // The editor bridge applies its own display transform to linear HDR.
                     if (camera.window && !screenshot_pending && !std::getenv("VISION_EVAL_DEBUG_DIR")) {
-                        pipeline->display_linear(1.0 / 60.0);
+                        pipeline->display_linear(1.0 / 60.0, accept_texture);
                     } else {
                         pipeline->display(1.0 / 60.0);
                     }
@@ -2604,7 +2610,6 @@ void OpticsSystem::run_vision_frame(uint64_t frame_index,
                 }
 
                 const auto target_end = profile_now();
-                const auto& display = environment.vision_display_profile;
                 if (!bridge->render_display(*pipeline, target.final_output, environment.exposure,
                                             display ? &*display : nullptr)) return;
                 const auto display_end = profile_now();

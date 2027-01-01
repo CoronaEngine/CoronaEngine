@@ -60,6 +60,7 @@ class ReLAX : public Denoiser {
     Shader<void(PrefixParam)> prepare_prefix_, prepare_compact_prefix_;
     Shader<void(struct PublishParam)> publish_;
     Shader<void(Buffer<float4>, Buffer<float4>, uint, uint, float)> resolve_edges_;
+    Shader<void(Buffer<float4>, Texture2D, uint, uint, float)> resolve_texture_;
     Shader<void(GuideParam)> compile_guides();
     Shader<void(PrefixParam)> compile_prefix(bool compact);
 public:

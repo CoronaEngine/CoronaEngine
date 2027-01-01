@@ -207,6 +207,10 @@ CompactTerminals(const Buffer &) -> CompactTerminals<Buffer>;
 struct PrefixStorage {
     mutable ocarina::BindlessArrayBuffer<ReSTIRGIPrefixPlane> planes;
     mutable ocarina::BindlessArrayBuffer<ReSTIRGICompactPrefix> compact_planes;
+    // With GI off, plane zero has no Fill consumer. Keep just the dominant
+    // DI terminal in its first two words per pixel. Split children still
+    // queue in planes one and two, even when the dominant terminal changes.
+    mutable ocarina::BindlessArrayBuffer<uint4> di_words;
     bool compact;
     mutable PrefixHeaders<ocarina::BindlessArrayBuffer<uint2>> headers;
     mutable ocarina::BindlessArrayBuffer<float4> stable_radiance;
@@ -228,6 +232,18 @@ struct PrefixStorage {
         p.throughput_flags = value.throughput_flags;
         p.controls = value.interiors_branch;
         field2d_view(compact_planes).write_at(plane * pixel_count + dispatch_id(), p);
+    }
+    void write_di_receiver(const Uint &index, const ReSTIRGIPrefixPlaneVar &node) const noexcept {
+        field2d_view(di_words).write_at(index * 2u, node.hit_words);
+        const Float4 view = make_float4(node.direction_vertex.xyz(), node.virtual_position.w);
+        field2d_view(di_words).write_at(index * 2u + 1u, as<uint4>(view));
+    }
+    [[nodiscard]] ReSTIRGIPrefixPlaneVar read_di_receiver(const Uint &index) const noexcept {
+        ReSTIRGIPrefixPlaneVar node;
+        node.hit_words = field2d_view(di_words).read_at(index * 2u);
+        node.direction_vertex = as<float4>(field2d_view(di_words).read_at(index * 2u + 1u));
+        node.virtual_position.w = node.direction_vertex.w;
+        return node;
     }
     void enqueue(const Uint &plane, const ReSTIRGIPrefixPlaneVar &node) const noexcept;
     [[nodiscard]] ReSTIRGIPrefixPlaneVar dequeue(const Uint &plane) const noexcept;
