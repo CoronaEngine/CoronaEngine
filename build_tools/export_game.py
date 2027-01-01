@@ -99,12 +99,100 @@ def _legacy_plugins(platform_name: str) -> list[dict]:
     return result
 
 
-def _plugin_requirements(manifest: dict, platform_name: str) -> list[str]:
+def _validate_startup_plugins(runtime: Path, modules: dict[str, str], providers: set[str],
+                              platform_name: str, legacy: bool) -> None:
+    """Resolve the exported launch configuration without loading any native code."""
+    config_path = runtime / "CoronaEngine.json"
+    if legacy and not config_path.exists():
+        return
+    config = _read_json(config_path)
+    # Keep the preflight in sync with read_startup_config. The host rejects
+    # invalid sections before it attempts to load even the first plugin.
+    unknown = set(config) - {"plugins", "display", "profiling"}
+    if unknown:
+        raise ExportError(f"CoronaEngine.json 存在未知配置项 {', '.join(sorted(unknown))}")
+    display = config.get("display", {})
+    if (not isinstance(display, dict) or set(display) - {"width", "height"}
+            or any(type(value) is not int or not 320 <= value <= 16384 for value in display.values())):
+        raise ExportError("CoronaEngine.json 的 display 配置无效")
+    profiling = config.get("profiling", {})
+    if (not isinstance(profiling, dict) or set(profiling) - {"switch_profile"}
+            or not isinstance(profiling.get("switch_profile", False), bool)):
+        raise ExportError("CoronaEngine.json 的 profiling 配置无效")
+    entries = config.get("plugins")
+    if not isinstance(entries, list):
+        raise ExportError("CoronaEngine.json 缺少 plugins 数组")
+
+    windows = platform_name.startswith("windows-")
+    suffixes = (".dll",) if windows else ((".dylib", ".so") if platform_name.startswith("macos-") else (".so",))
+
+    def matches_module(name: str, path: str) -> bool:
+        relative = PurePosixPath(path.replace("\\", "/") if windows else path)
+        if relative.is_absolute() or ".." in relative.parts or ":" in path or "\0" in path:
+            return False
+        candidates = [relative.as_posix()]
+        if not relative.suffix:
+            candidates.extend(relative.as_posix() + ext for ext in suffixes)
+        actual = next((p for p in candidates if (runtime / p).is_file()), None)
+        if not actual:
+            return False
+        expected = modules.get(name)
+        if not expected:
+            return legacy  # Old manifests did not enumerate auxiliary modules.
+        return actual.casefold() == expected.casefold() if windows else actual == expected
+
+    seen = set()
+    enabled = {}
+    required = set()
+    failures = {}
+    for index, item in enumerate(entries):
+        label = f"CoronaEngine.json plugins[{index}]"
+        if not isinstance(item, dict) or set(item) - {"name", "path", "enabled", "required", "dependencies", "options"}:
+            raise ExportError(f"{label} 插件配置无效")
+        name, path = item.get("name"), item.get("path")
+        deps = item.get("dependencies", [])
+        if (not isinstance(name, str) or not name or name in seen
+                or not isinstance(path, str) or not path
+                or not isinstance(item.get("options", {}), dict)
+                or not isinstance(item.get("enabled", True), bool)
+                or not isinstance(item.get("required", True), bool)
+                or not isinstance(deps, list) or not all(isinstance(d, str) and d for d in deps)):
+            raise ExportError(f"{label} 插件名称重复或字段无效")
+        seen.add(name)
+        if not item.get("enabled", True):
+            continue
+        if len(deps) != len(set(deps)):
+            raise ExportError(f"{label} 插件 {name} 重复声明依赖")
+        enabled[name] = set(deps)
+        if item.get("required", True):
+            required.add(name)
+        if not matches_module(name, path):
+            failures[name] = f"模块缺失或与清单不匹配 ({path})"
+
+    # Only reachable, usable modules satisfy a dependency. Optional failed
+    # branches, including cycles, need not prevent an independent game running.
+    ready = set()
+    while batch := {name for name, deps in enabled.items()
+                    if name not in failures and name not in ready and deps <= ready}:
+        ready.update(batch)
+    if required - ready or not providers.intersection(ready):
+        reasons = []
+        for name, deps in enabled.items():
+            if name not in ready:
+                reason = failures.get(name) or "依赖不可用或成环 " + ", ".join(sorted(deps - ready))
+                reasons.append(f"{name}: {reason}")
+        if not providers.intersection(ready):
+            reasons.append(f"没有启用可运行 {PROJECT_SCHEMA} 的插件 ({', '.join(sorted(providers))})")
+        raise ExportError("CoronaEngine.json " + "；".join(reasons))
+
+
+def _validate_plugin_payload(runtime: Path, manifest: dict, platform_name: str) -> None:
     plugins = manifest["plugins"] if "plugins" in manifest else _legacy_plugins(platform_name)
     if not isinstance(plugins, list):
         raise ExportError("runtime-manifest.json 的 plugins 必须是数组")
     required = []
     providers = set()
+    modules = {}
     for item in plugins:
         if not isinstance(item, dict):
             raise ExportError("无效的运行时插件声明")
@@ -112,6 +200,9 @@ def _plugin_requirements(manifest: dict, platform_name: str) -> list[str]:
         if (not isinstance(name, str) or not re.fullmatch("[A-Za-z][A-Za-z0-9_]*", name)
                 or not isinstance(module, str) or not module.startswith(f"plugins/{name}/")):
             raise ExportError("无效的运行时插件名称或模块路径")
+        if name in modules:
+            raise ExportError(f"runtime-manifest.json 插件名称重复: {name}")
+        modules[name] = module
         required.append(module)
         if "player" not in item:
             continue
@@ -122,14 +213,20 @@ def _plugin_requirements(manifest: dict, platform_name: str) -> list[str]:
         if not isinstance(files, list):
             raise ExportError(f"无效的 Player 文件清单 {name}")
         required.extend(files)
-        providers.add(player["project"])
+        if player["project"] == PROJECT_SCHEMA:
+            providers.add(name)
     for path in required:
         if (not isinstance(path, str) or "\\" in path or ":" in path or "\0" in path
                 or any(part in {"", ".", ".."} for part in path.split("/"))):
             raise ExportError(f"无效的运行时文件路径 {path!r}")
-    if PROJECT_SCHEMA not in providers:
+    if not providers:
         raise ExportError(f"Player Runtime 缺少支持 {PROJECT_SCHEMA} 的游戏插件")
-    return required
+    missing = [name for name in (*runtime_required(platform_name), *required) if not (runtime / name).is_file()]
+    if missing:
+        raise ExportError(
+            "Player Runtime 不完整，缺少: " + ", ".join(missing) +
+            "\n请先构建 package-player 并解压运行时 ZIP。")
+    _validate_startup_plugins(runtime, modules, providers, platform_name, "plugins" not in manifest)
 
 
 def _slug(value: str, fallback: str = "game") -> str:
@@ -191,12 +288,7 @@ def validate_runtime(runtime: Path) -> dict:
         raise ExportError(
             f"不支持的运行时平台: {manifest.get('platform')!r}"
             f"（当前主机为 {expected_platform!r}）")
-    required = (*runtime_required(expected_platform), *_plugin_requirements(manifest, expected_platform))
-    missing = [name for name in required if not (runtime / name).is_file()]
-    if missing:
-        raise ExportError(
-            "Player Runtime 不完整，缺少: " + ", ".join(missing) +
-            "\n请先构建 package-player 并解压运行时 ZIP。")
+    _validate_plugin_payload(runtime, manifest, expected_platform)
     listed = manifest.get("files")
     if not isinstance(listed, list):
         raise ExportError("runtime-manifest.json 缺少 files 列表")

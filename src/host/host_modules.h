@@ -30,7 +30,7 @@ bool has_plugin_system(std::uint32_t systems, std::string_view provider = {});
 void shutdown_modules();
 
 /// Shut down loaded plugins after engine.shutdown(). Modules remain loaded.
-void shutdown_plugins();
+bool shutdown_plugins(std::uint32_t required_systems = 0);
 
 /// The SDK system bitmask the selected host composition needs. Optional bits
 /// are derived from the providers that host modules and plugins registered.

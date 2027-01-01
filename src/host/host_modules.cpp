@@ -82,13 +82,15 @@ PluginFaults poll_plugin_failures() {
     return faults;
 }
 
-void shutdown_plugins() {
+bool shutdown_plugins(std::uint32_t required_systems) {
     // The engine has stopped all clients. Keep borrowed service tables alive
     // through the final plugin shutdown callback and registry destruction.
+    const bool success = !process_plugins || process_plugins->shutdown(required_systems);
     process_plugins.reset();
     release_presentation();
     presentation_requested = false;
     shutdown_modules();
+    return success;
 }
 
 std::uint32_t engine_system_mask() {

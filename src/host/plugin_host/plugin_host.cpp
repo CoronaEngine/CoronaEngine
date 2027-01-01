@@ -4,6 +4,7 @@
 #include <core/engine_extensions.h>
 #include <horizon/core/logging.h>
 #include <kernel/system/system_base.h>
+#include <kernel/system/lifecycle_dependencies.h>
 #include <services/reflection/api.h>
 #include <services/host_services/host_commands.h>
 #include <services/host_services/input_queue.h>
@@ -13,6 +14,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -38,9 +40,30 @@
 #    include <windows.h>
 #else
 #    include <dlfcn.h>
+#    include <unistd.h>
 #endif
 
 namespace Corona::Host {
+
+PluginShutdownGuard::PluginShutdownGuard(std::string_view name, std::string_view phase)
+    : watchdog_([message = "[PluginHost] " + std::string(name) + " " + std::string(phase) +
+                           " timed out after 10 seconds\n"](std::stop_token stop) {
+          std::mutex mutex;
+          std::unique_lock lock(mutex);
+          std::condition_variable_any wake;
+          wake.wait_for(lock, stop, std::chrono::seconds(10), [] { return false; });
+          if (stop.stop_requested()) return;
+          // The stalled thread may hold the logger or the CRT stream lock.
+#if defined(_WIN32)
+          DWORD written{};
+          ::WriteFile(::GetStdHandle(STD_ERROR_HANDLE), message.data(),
+                      static_cast<DWORD>(message.size()), &written, nullptr);
+          ::TerminateProcess(::GetCurrentProcess(), EXIT_FAILURE);
+#else
+          (void)::write(STDERR_FILENO, message.data(), message.size());
+#endif
+          std::_Exit(EXIT_FAILURE);
+      }) {}
 
 bool PluginSession::fail_startup(std::string message) {
     startup_error = std::move(message);
@@ -160,7 +183,7 @@ const std::string* name_from(const PluginHostToken* token) {
 
 }  // namespace
 
-class PluginSystemAdapter final : public Kernel::SystemBase {
+class PluginSystemAdapter final : public Kernel::SystemBase, public Kernel::LifecycleDependencies {
    public:
     PluginSystemAdapter(system_provider provider, void* state, std::string name,
                         std::shared_ptr<PluginSession> session)
@@ -170,12 +193,17 @@ class PluginSystemAdapter final : public Kernel::SystemBase {
 
     ~PluginSystemAdapter() override {
         if (provider_.destroy != nullptr) {
+            PluginShutdownGuard guard(name_, "system.destroy");
             provider_.destroy(state_);
         }
     }
 
     std::string_view get_name() const override {
         return name_;
+    }
+
+    std::span<const std::string> initialize_after() const override {
+        return session_->prerequisite_systems;
     }
 
     int get_priority() const override {
@@ -211,6 +239,7 @@ class PluginSystemAdapter final : public Kernel::SystemBase {
 
     void stop() override {
         if (skipped_ || get_state() == Kernel::SystemState::stopped) return;
+        PluginShutdownGuard guard(name_, "system.stop");
         if (provider_.stop != nullptr) {
             provider_.stop(state_);
         }
@@ -237,6 +266,7 @@ class PluginSystemAdapter final : public Kernel::SystemBase {
 
     void shutdown() override {
         if (!skipped_ && provider_.shutdown != nullptr) {
+            PluginShutdownGuard guard(name_, "system.shutdown");
             provider_.shutdown(state_);
         }
     }
@@ -368,6 +398,7 @@ extern "C" abi_status ABI_CALL host_register_system_provider(
         engine_provider.pump.stop = [copy, binding]() {
             auto adapter = adapter_from(binding);
             if (adapter != nullptr && copy.pump_stop != nullptr) {
+                PluginShutdownGuard guard(adapter->get_name(), "pump.stop");
                 copy.pump_stop(adapter->raw_state());
             }
         };
@@ -909,6 +940,19 @@ bool PluginHost::load(const std::vector<Corona::Startup::PluginConfig>& plugins,
             return false;
         }
     }
+    // Carry ordering through service-only plugins as well. The load order is
+    // topological, so each provider's transitive system set is already known.
+    std::map<std::string, std::set<std::string>> systems;
+    for (const auto& loaded : impl_->loaded) {
+        auto& token = *loaded.context->token_;
+        auto& names = systems[token.name];
+        for (const auto& dep : token.dependencies) {
+            const auto& inherited = systems.at(dep);
+            names.insert(inherited.begin(), inherited.end());
+        }
+        token.session->prerequisite_systems.assign(names.begin(), names.end());
+        for (const auto& [bit, name] : token.systems) names.insert(name);
+    }
     // Mandatory consumers also need all their providers during system startup.
     for (auto it = impl_->loaded.rbegin(); it != impl_->loaded.rend(); ++it) {
         auto& token = *it->context->token_;
@@ -981,6 +1025,7 @@ bool PluginHost::load_one(const Corona::Startup::PluginConfig& config, std::stri
 
     auto context = std::make_unique<PluginContext>(config.name);
     context->token_->registry = &impl_->registry;
+    context->token_->session->name = config.name;
     context->token_->dependencies = config.dependencies;
     const auto resolved_directory = resolved.parent_path();
     const auto executable_directory = Corona::Utils::executable_directory();
@@ -1086,9 +1131,26 @@ void PluginHost::collect_failures(std::vector<PluginFailure>* output) {
     }
 }
 
-void PluginHost::shutdown() {
-    if (!impl_) return;
-    collect_failures(nullptr);
+bool PluginHost::shutdown(std::uint32_t required_systems) {
+    if (!impl_) return true;
+    bool success = true;
+    std::vector<PluginFailure> pending;
+    collect_failures(&pending);
+    // A game can require a provider even when the configuration marks it
+    // optional. Carry that requirement to its dependencies before teardown.
+    std::set<std::string> required;
+    for (auto it = impl_->loaded.rbegin(); it != impl_->loaded.rend(); ++it) {
+        const auto& status = impl_->info.at(it->context->name());
+        if (status.required.value_or(true) || (status.systems & required_systems) ||
+            required.contains(status.name)) {
+            required.insert(status.name);
+            required.insert(status.dependencies.begin(), status.dependencies.end());
+        }
+    }
+    for (const auto& failure : pending) {
+        CFW_LOG_ERROR("[Plugin:{}] failure before shutdown: {}", failure.name, failure.message);
+        if (required.contains(failure.name)) success = false;
+    }
     // Destroy each context immediately after its callback, while all of its
     // dependencies are still available.
     while (!impl_->loaded.empty()) {
@@ -1096,6 +1158,7 @@ void PluginHost::shutdown() {
         auto& status = impl_->info.at(loaded.context->name());
         abi_status shutdown_status = ABI_OK;
         if (loaded.plugin.shutdown != nullptr) {
+            PluginShutdownGuard guard(status.name, "plugin.shutdown");
             shutdown_status = loaded.plugin.shutdown(
                 loaded.plugin.state, loaded.context->api(), loaded.context->token());
             if (shutdown_status != ABI_OK) {
@@ -1106,14 +1169,20 @@ void PluginHost::shutdown() {
         // A custom host may shut down without a final poll. At this point
         // the plugin has joined all reporters and its message is immutable.
         auto& token = *loaded.context->token_;
-        if (token.failure_pending.load(std::memory_order_acquire) && status.error.empty())
-            status.error = std::move(token.failure);
+        const bool reported = token.failure_pending.load(std::memory_order_acquire);
+        if (reported) {
+            CFW_LOG_ERROR("[Plugin:{}] failure during shutdown: {}", token.name, token.failure);
+            if (status.error.empty()) status.error = std::move(token.failure);
+        }
+        if ((reported || shutdown_status != ABI_OK) && required.contains(token.name))
+            success = false;
         if (shutdown_status != ABI_OK && status.error.empty())
             status.error = "shutdown failed (status " + std::to_string(shutdown_status) + ")";
         if (status.state == PluginState::Active)
             status.state = status.error.empty() ? PluginState::Stopped : PluginState::Failed;
         impl_->loaded.pop_back();
     }
+    return success;
 }
 
 const PluginInfo* PluginHost::find_plugin(std::string_view name) const {

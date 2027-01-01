@@ -2,9 +2,24 @@
 
 import argparse
 import json
+import os
 import subprocess
 import tempfile
 from pathlib import Path
+
+
+def verify_game_requires_script(executable: Path):
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory)
+        (root / "project.json").write_text("{}", encoding="utf-8")
+        for plugins in ([], [{"name": "disabled", "path": "unused", "enabled": False}],
+                        [{"name": "missing", "path": "absent", "required": False}]):
+            (root / "CoronaEngine.json").write_text(json.dumps({"plugins": plugins}), encoding="utf-8")
+            result = subprocess.run([str(executable), "--game", str(root)], cwd=root,
+                                    env=dict(os.environ, CORONA_GAME_USER_DIR=str(root / "user")),
+                                    capture_output=True, timeout=12)
+            if result.returncode != 1 or b"requires a script provider" not in result.stderr:
+                raise RuntimeError((result.returncode, result.stderr[-500:]))
 
 
 def verify(executable: Path, editor: bool):
@@ -24,6 +39,7 @@ def verify(executable: Path, editor: bool):
     run("--smoke-test", "--game", "absent", expected=2)
     assert "headless passed: ticks=2" in run("--headless", "--frames=2")
     assert "smoke-test passed: ticks=3" in run("--smoke-test", "--frames", "3")
+    verify_game_requires_script(executable)
     if not editor:
         return
     assert isinstance(json.loads(run("--mcp-status")), list)

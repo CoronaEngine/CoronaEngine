@@ -127,6 +127,7 @@ struct Client {
         prepared = false;
         for (auto& [key, slot] : windows.slots)
             if (slot.owner == this) unbind(this, encode(key));
+        PluginShutdownGuard guard(session ? session->name : "client", "presentation.stop");
         api.stop(api.user);
         for (auto& [key, ticket] : retiring) ticket.succeed();
         retiring.clear();
@@ -278,7 +279,9 @@ class Presentation final : public Kernel::ISystem, private WindowObserver {
         if (it->second.owner) Client::unbind(it->second.owner, encode(key));
         windows_.slots.erase(it);
         for (auto& c : clients_) {
-            if (c.ready() && c.api.closing && !c.api.closing(c.api.user, encode(key)))
+            if (!c.ready() || !c.api.closing) continue;
+            PluginShutdownGuard guard(c.session ? c.session->name : "client", "presentation.closing");
+            if (!c.api.closing(c.api.user, encode(key)))
                 c.retiring.emplace(key, close.participate());
         }
     }

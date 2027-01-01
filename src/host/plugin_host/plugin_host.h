@@ -10,9 +10,20 @@
 #include <string_view>
 #include <memory>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace Corona::Host {
+
+// Teardown runs on the owning thread. Never detach a stuck callback and
+// unload its DLL while it can still access host state.
+class PluginShutdownGuard {
+   public:
+    PluginShutdownGuard(std::string_view name, std::string_view phase);
+
+   private:
+    std::jthread watchdog_;
+};
 
 struct PluginHostToken;
 
@@ -34,10 +45,12 @@ struct PluginService {
 // Shared by host-owned adapters and subscriptions. Only the lifecycle thread
 // changes availability. Workers can check it without touching loader state.
 struct PluginSession {
+    std::string name;
     std::atomic<bool> active{true};
     bool required_for_startup{true};
     std::string startup_error;
     std::vector<std::weak_ptr<PluginSession>> consumers;
+    std::vector<std::string> prerequisite_systems;
     bool fail_startup(std::string message);
 };
 
@@ -94,7 +107,9 @@ class PluginHost {
     /// Lifecycle thread only. Consume each terminal report once and mark the
     /// owning plugin Failed. The module stays loaded for orderly shutdown.
     std::vector<PluginFailure> take_failures();
-    void shutdown();
+    /// Finish every callback in reverse order, even when a required plugin
+    /// fails. Returns false on a required shutdown error or a late report.
+    bool shutdown(std::uint32_t required_systems = 0);
     /// Startup/shutdown and these queries run on the host's lifecycle thread.
     /// The returned pointer is invalidated by the next load or shutdown.
     const PluginInfo* find_plugin(std::string_view name) const;

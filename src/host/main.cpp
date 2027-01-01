@@ -161,6 +161,7 @@ int main(int argc, char* argv[]) {
         std::error_code ec;
         const auto candidate = game_data / "logs";
         std::filesystem::create_directories(candidate, ec);
+        if (ec) std::fprintf(stderr, "CoronaEngine: cannot create log directory: %s\n", ec.message().c_str());
         if (!ec) {
             log_directory = candidate;
         }
@@ -170,7 +171,13 @@ int main(int argc, char* argv[]) {
     logging_options.install_signal_handlers = true;
     logging_options.configure_utf8_console = true;
     logging_options.level = horizon::core::LogLevel::Debug;
-    horizon::core::initialize_logging(logging_options);
+    try {
+        horizon::core::initialize_logging(logging_options);
+    } catch (const std::exception& error) {
+        std::fprintf(stderr, "CoronaEngine: cannot open log file: %s\n", error.what());
+        logging_options.file_path.clear();
+        horizon::core::initialize_logging(logging_options);
+    }
     // Keep renderer compilation and cache diagnostics in the file. Only the
     // interactive console needs a higher threshold during normal operation.
     if (!Corona::Diagnostics::verbose_logging_enabled()) {
@@ -246,7 +253,10 @@ int main(int argc, char* argv[]) {
     }
 
     desc.systems = Corona::Host::engine_system_mask();
-    if (cli.needs_plugin() &&
+    // Keep --game configuration relative to its working directory. Both
+    // explicit game launches and packaged projects need a live script system.
+    const bool game_session = cli.game || !Corona::GameLaunch::game_project_directory().empty();
+    if ((cli.needs_plugin() || game_session) &&
         !Corona::Host::has_plugin_system(Corona::Sdk::kSystemScript, cli.provider)) {
         std::fprintf(stderr, "CoronaEngine: this option requires a script provider\n");
         Corona::Host::shutdown_plugins();
@@ -298,8 +308,7 @@ int main(int argc, char* argv[]) {
     CFW_LOG_INFO("[Main] Starting single-process host loop");
     int result = 0;
     // Only the graphical editor can remain interactive without its script loop.
-    const bool script_required = !CORONA_CLI_EDITOR || cli.headless || cli.game ||
-        !Corona::GameLaunch::game_project_directory().empty() ||
+    const bool script_required = !CORONA_CLI_EDITOR || cli.headless || game_session ||
         !(desc.systems & Corona::Sdk::kSystemUi);
     auto consume_failures = [&] {
         const auto failed = Corona::Host::poll_plugin_failures();
@@ -343,7 +352,8 @@ int main(int argc, char* argv[]) {
     if (cli.script_command() && !command_succeeded.load()) result = EXIT_FAILURE;
     std::fflush(nullptr);
     g_engine = nullptr;
-    Corona::Host::shutdown_plugins();
+    const auto required_systems = script_required || cli.needs_plugin() ? Corona::Sdk::kSystemScript : 0u;
+    if (!Corona::Host::shutdown_plugins(required_systems)) result = EXIT_FAILURE;
 
     CFW_LOG_NOTICE(
         "[Main] Engine shutdown complete\n"

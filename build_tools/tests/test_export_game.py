@@ -347,6 +347,8 @@ def test_runtime_uses_packaged_plugin_declarations(tmp_path):
     with pytest.raises(export_game.ExportError, match="config.ini"):
         export_game.validate_runtime(root)
     (module.parent / "config.ini").touch()
+    (root / "CoronaEngine.json").write_text(json.dumps({
+        "plugins": [{"name": "custom", "path": "plugins/custom/runner.dll"}]}))
     assert export_game.validate_runtime(root)["plugins"] == data["plugins"]
     module.unlink()
     with pytest.raises(export_game.ExportError, match="runner.dll"):
@@ -356,3 +358,51 @@ def test_runtime_uses_packaged_plugin_declarations(tmp_path):
         manifest.write_text(json.dumps(data))
         with pytest.raises(export_game.ExportError, match="路径"):
             export_game.validate_runtime(root)
+
+
+def test_runtime_checks_effective_plugin_config_before_export(tmp_path):
+    root = make_runtime(tmp_path)
+    project = make_project(tmp_path)
+    manifest = root / "runtime-manifest.json"
+    data = json.loads(manifest.read_text())
+    module = next((root / "plugins/python").glob("corona_python_plugin.*"))
+    script = {"name": "python", "path": module.relative_to(root).with_suffix("").as_posix()}
+    data["plugins"] = [{"name": "python", "module": module.relative_to(root).as_posix(),
+                        "player": {"project": export_game.PROJECT_SCHEMA}}]
+    config = root / "CoronaEngine.json"
+    manifest.write_text(json.dumps(data))
+    with pytest.raises(export_game.ExportError, match="CoronaEngine.json"):
+        export_game.validate_runtime(root)
+    for invalid in ({"plugin": []}, {"display": {"width": 0}},
+                    {"profiling": {"switch_profile": "false"}}):
+        config.write_text(json.dumps({"plugins": [script], **invalid}))
+        with pytest.raises(export_game.ExportError, match="CoronaEngine.json"):
+            export_game.validate_runtime(root)
+    for entries in ([], [dict(script, enabled=False)], [dict(script, dependencies=["missing"])],
+                    [dict(script, dependencies=["python"])], [dict(script, path="wrong")],
+                    [dict(script, enabled="false")], [script, script],
+                    [script, {"name": "missing", "path": "absent"}]):
+        config.write_text(json.dumps({"plugins": entries}))
+        with pytest.raises(export_game.ExportError, match="CoronaEngine.json"):
+            export_game.export_game(project, root, tmp_path / "bad", version="1.0", make_zip=False)
+        assert not (tmp_path / "bad").exists()
+
+    # Missing optional branches must not invalidate an independent provider.
+    config.write_text(json.dumps({"plugins": [script, {"name": "extra", "path": "absent",
+                                                        "required": False}]}))
+    assert export_game.validate_runtime(root) == data
+    for name in ("clock", "base"):
+        path = root / f"plugins/{name}/{name}{module.suffix}"
+        path.parent.mkdir()
+        path.touch()
+        data["plugins"].append({"name": name, "module": path.relative_to(root).as_posix()})
+    manifest.write_text(json.dumps(data))
+    entries = [dict(script, dependencies=["clock"]),
+               {"name": "clock", "path": "plugins/clock/clock", "dependencies": ["base"]},
+               {"name": "base", "path": "plugins/base/base"}]
+    config.write_text(json.dumps({"plugins": entries}))
+    assert export_game.validate_runtime(root) == data
+    entries[-1]["enabled"] = False
+    config.write_text(json.dumps({"plugins": entries}))
+    with pytest.raises(export_game.ExportError, match="base"):
+        export_game.validate_runtime(root)

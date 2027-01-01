@@ -5,6 +5,7 @@
 #include <core/engine.h>
 #include <core/engine_extensions.h>
 #include <kernel/system/system_base.h>
+#include <kernel/system/i_system_manager.h>
 #include "../reflection_ping.h"
 #include <services/host_services/host_commands.h>
 #include <services/host_services/input_queue.h>
@@ -285,8 +286,26 @@ system_provider make_trace_provider(ProviderTrace* trace) {
 
 }  // namespace
 
-int main() {
+int main(int argc, char** argv) {
     using namespace Corona::Host;
+    const std::string_view mode = argc == 2 ? argv[1] : "";
+    if (mode == "--stall-shutdown" || mode == "--stall-legacy-stop") {
+        PluginHost host;
+        std::string error;
+        auto config = make_config("test_ok", "corona_test_plugin_ok", {});
+        config.options = mode == "--stall-shutdown"
+            ? R"({"stall_shutdown":true})"
+            : R"({"register_provider":true,"stall_legacy_stop":true})";
+        if (!host.load({config}, &error)) return 2;
+        if (mode == "--stall-legacy-stop") {
+            auto system = Corona::create_engine_system(SYSTEM_SCRIPT, nullptr);
+            if (!system || !system->initialize(nullptr)) return 2;
+            system->start();
+            system->stop();
+        }
+        host.shutdown();
+        return 0;
+    }
 
     // The context exposes a well-formed host API table even before any plugin is loaded.
     {
@@ -858,7 +877,7 @@ int main() {
         auto late = Corona::create_engine_system(SYSTEM_SCRIPT, nullptr);
         if (late) late->update();
         late.reset();
-        host.shutdown();
+        check(!host.shutdown(), "unpolled mandatory failures affect shutdown");
         check(host.find_plugin("test_ok")->state == PluginState::Failed &&
               host.find_plugin("test_ok")->error == "fixture worker stopped",
               "shutdown preserves a report even without a final poll");
@@ -941,6 +960,34 @@ int main() {
         check(host.plugin_count() == 0, "failed initialize is not counted");
     }
 
+    // The consumer has higher priority and is registered first. Dependencies
+    // still govern initialization and shutdown, without any frame DAG.
+    {
+        std::filesystem::remove(log_path, ec);
+        PluginHost host;
+        std::string error;
+        const int marker = 7;
+        host.provide_service("host.value", 2, &marker, sizeof(marker));
+        auto producer = make_config("test_ok", "corona_test_plugin_ok", log_path);
+        auto consumer = make_config("consumer", "corona_test_plugin_consumer", log_path);
+        consumer.dependencies = {"test_ok"};
+        auto options = nlohmann::json::parse(producer.options);
+        options["register_provider"] = true;
+        options["trace_system"] = true;
+        producer.options = consumer.options = options.dump();
+        check(host.load({consumer, producer}, &error), "load lifecycle order fixtures");
+        auto manager = Corona::Kernel::create_system_manager();
+        for (const auto& provider : Corona::engine_extension_providers())
+            manager->register_system(provider.create());
+        if (auto system = Corona::create_engine_system(SYSTEM_SCRIPT, nullptr))
+            manager->register_system(system);
+        check(manager->initialize_all(), "initialize plugin systems");
+        manager->shutdown_all();
+        check(read_log(log_path) == "init\nconsumer.init\ntest_ok\nconsumer\nconsumer\ntest_ok\n",
+              "system order respects plugin dependencies ahead of priority");
+    }
+    std::filesystem::remove(log_path, ec);
+
     // A plugin shutdown failure is reported but must not prevent host cleanup.
     {
         PluginHost host;
@@ -949,12 +996,32 @@ int main() {
         auto options = nlohmann::json::parse(config.options);
         options["fail_shutdown"] = true;
         config.options = options.dump();
+        config.required = true;
         check(host.load({config}, &error), "shutdown-failure fixture loads");
-        host.shutdown();
+        check(!host.shutdown(), "mandatory shutdown errors reach the host");
         check(host.plugin_count() == 0, "shutdown failure still clears the loaded plugin");
         check(host.find_plugin("test_ok")->state == PluginState::Failed &&
               host.find_plugin("test_ok")->error.starts_with("shutdown failed"),
               "shutdown failure is queryable");
+
+        config.required = false;
+        check(host.load({config}, &error) && host.shutdown(), "optional shutdown keeps a successful exit");
+        config.options = R"({"register_provider":true,"fail_shutdown":true})";
+        check(host.load({config}, &error) && !host.shutdown(SYSTEM_SCRIPT),
+              "game mode requires clean shutdown of an optional script provider");
+        config.required = true;
+        config.options = R"({"report_shutdown":true})";
+        check(host.load({config}, &error) && !host.shutdown(), "late failure reports affect shutdown");
+        check(host.find_plugin("test_ok")->error == "shutdown report", "late failure message retained");
+
+        const int marker = 7;
+        host.provide_service("host.value", 2, &marker, sizeof(marker));
+        auto consumer = make_config("consumer", "corona_test_plugin_consumer", log_path);
+        consumer.required = true;
+        consumer.dependencies = {"test_ok"};
+        config.required = false;
+        check(host.load({consumer, config}, &error) && !host.shutdown(),
+              "mandatory consumer requires clean shutdown of its provider");
     }
 
     Corona::clear_engine_system_providers();

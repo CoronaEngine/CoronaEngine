@@ -4,10 +4,13 @@
 
 #include <nlohmann/json.hpp>
 
+#include <chrono>
+#include <cstddef>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <string>
+#include <thread>
 
 namespace {
 
@@ -15,6 +18,11 @@ std::filesystem::path g_log_path;
 bool g_fail_init = false;
 bool g_fail_system = false;
 bool g_fail_shutdown = false;
+bool g_stall_shutdown = false;
+bool g_stall_legacy_stop = false;
+bool g_report_shutdown = false;
+bool g_trace_system = false;
+void append_event(const char* event);
 struct ProviderState {
     const plugin_host_api* host{};
     void* token{};
@@ -37,6 +45,7 @@ extern "C" void ABI_CALL fixture_provider_destroy(void* state) {
 
 extern "C" abi_status ABI_CALL fixture_provider_initialize(void* state) {
     (void)state;
+    if (g_trace_system) append_event(plugin_name);
     return g_fail_system ? ABI_INTERNAL : ABI_OK;
 }
 
@@ -50,10 +59,12 @@ extern "C" void ABI_CALL fixture_provider_update(void* state) {
 
 extern "C" void ABI_CALL fixture_provider_stop(void* state) {
     (void)state;
+    if (g_stall_legacy_stop) std::this_thread::sleep_for(std::chrono::seconds(40));
 }
 
 extern "C" void ABI_CALL fixture_provider_shutdown(void* state) {
     (void)state;
+    if (g_trace_system) append_event(plugin_name);
 }
 
 void append_event(const char* event) {
@@ -80,6 +91,10 @@ extern "C" abi_status ABI_CALL test_plugin_initialize(
             g_fail_system = options.value("fail_system", false);
             fail_prepare = options.value("fail_prepare", false);
             g_fail_shutdown = options.value("fail_shutdown", false);
+            g_stall_shutdown = options.value("stall_shutdown", false);
+            g_stall_legacy_stop = options.value("stall_legacy_stop", false);
+            g_report_shutdown = options.value("report_shutdown", false);
+            g_trace_system = options.value("trace_system", false);
             register_provider = options.value("register_provider", false);
         } catch (const std::exception&) {
             return ABI_INTERNAL;
@@ -120,11 +135,19 @@ extern "C" abi_status ABI_CALL test_plugin_initialize(
         }
         g_provider_state = {host, plugin_token};
         system_provider provider{};
-        provider.header.size = sizeof(system_provider);
+        provider.header.size = g_stall_legacy_stop ? offsetof(system_provider, on_stop_timeout)
+                                                   : sizeof(system_provider);
         provider.header.version = ABI_VERSION;
         provider.bit = SYSTEM_SCRIPT;
         provider.name = "FixtureScript";
         provider.priority = 60;
+#ifdef CORONA_TEST_CONSUMER
+        if (g_trace_system) {
+            provider.bit = SYSTEM_EXTENSION;
+            provider.name = "FixtureConsumer";
+            provider.priority = 200;
+        }
+#endif
         provider.target_fps = 60;
         provider.create = &fixture_provider_create;
         provider.destroy = &fixture_provider_destroy;
@@ -148,6 +171,8 @@ extern "C" abi_status ABI_CALL test_plugin_shutdown(
 #else
     if (!host->plugin_version(plugin_token, "consumer")) append_event("shutdown");
 #endif
+    if (g_stall_shutdown) std::this_thread::sleep_for(std::chrono::seconds(40));
+    if (g_report_shutdown) host->report_failure(plugin_token, "shutdown report");
     return g_fail_shutdown ? ABI_INTERNAL : ABI_OK;
 }
 

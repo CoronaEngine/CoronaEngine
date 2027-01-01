@@ -11,6 +11,7 @@
 #include "kernel/event/i_event_stream.h"
 #include "kernel/system/i_system_context.h"
 #include "kernel/system/i_system_manager.h"
+#include "kernel/system/lifecycle_dependencies.h"
 #include "kernel/system/frame_parallel.h"
 #include "kernel/system/system_base.h"
 #include "kernel/system/systems_thread.h"
@@ -86,7 +87,8 @@ class SystemManager : public ISystemManager {
     }
 
     bool initialize_all() override {
-        auto systems = snapshot_systems(true);
+        if (!order_systems()) return false;
+        auto systems = snapshot_systems();
         for (std::size_t index = 0; index < systems.size(); ++index) {
             auto& system = systems[index];
             if (!system->initialize(context_.get())) {
@@ -352,15 +354,38 @@ class SystemManager : public ISystemManager {
     }
 
    private:
-    std::vector<std::shared_ptr<ISystem>> snapshot_systems(bool ensure_sorted = false) {
+    bool order_systems() {
         std::lock_guard<std::mutex> lock(mutex_);
-        if (ensure_sorted && !systems_sorted_) {
-            std::sort(systems_.begin(), systems_.end(),
-                      [](const auto& a, const auto& b) {
-                          return a->get_priority() > b->get_priority();
-                      });
-            systems_sorted_ = true;
+        if (systems_sorted_) return true;
+        // Pick the highest-priority ready system, breaking ties by registration
+        // order. Keep this same order for start and reverse it for shutdown.
+        std::stable_sort(systems_.begin(), systems_.end(), [](const auto& a, const auto& b) {
+            return a->get_priority() > b->get_priority();
+        });
+        std::unordered_set<std::string_view> pending;
+        for (const auto& system : systems_) pending.insert(system->get_name());
+        for (auto next = systems_.begin(); next != systems_.end(); ++next) {
+            auto ready = std::find_if(next, systems_.end(), [&](const auto& system) {
+                auto* constraints = dynamic_cast<const LifecycleDependencies*>(system.get());
+                if (!constraints) return true;
+                for (const auto& name : constraints->initialize_after())
+                    if (pending.contains(name)) return false;
+                return true;
+            });
+            if (ready == systems_.end()) {
+                CFW_LOG_ERROR("System initialization dependency cycle at {}", (*next)->get_name());
+                for (const auto& system : systems_) failed_systems_.insert(system.get());
+                return false;
+            }
+            std::rotate(next, ready, ready + 1);
+            pending.erase((*next)->get_name());
         }
+        systems_sorted_ = true;
+        return true;
+    }
+
+    std::vector<std::shared_ptr<ISystem>> snapshot_systems() {
+        std::lock_guard<std::mutex> lock(mutex_);
         return systems_;
     }
 

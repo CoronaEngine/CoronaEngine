@@ -59,6 +59,9 @@ add_dependencies(corona_plugin_host_tests
 )
 add_test(NAME PluginHostTests COMMAND corona_plugin_host_tests)
 set_tests_properties(PluginHostTests PROPERTIES TIMEOUT 60)
+add_test(NAME PluginShutdownTimeout COMMAND "${Python_EXECUTABLE}"
+    "${PROJECT_SOURCE_DIR}/tests/tools/plugin_shutdown_smoke.py" "$<TARGET_FILE:corona_plugin_host_tests>")
+set_tests_properties(PluginShutdownTimeout PROPERTIES TIMEOUT 45)
 corona_tests_use_local_temp()
 
 if(WIN32 AND CORONA_ENABLE_PYTHON AND TARGET corona_python_plugin)
