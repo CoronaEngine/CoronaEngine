@@ -83,6 +83,14 @@ class VisionPaperPass {
         up_ = ktm::normalize(camera.world_up);
         pending_ = {};
 
+        // Don't reuse an old interpolation endpoint across frames that bypass MobFGSR.
+        const bool use_mob = input != size || paired;
+        if (!use_mob) mob_.reset();
+        if (pipeline.linear_texture_written()) {
+            presented = {};
+            has_atmosphere = false;
+            return;
+        }
         const auto source = fb->display_source_buffer();
         auto guides = fb->prepare_screen_storage(::vision::FrameBuffer::motion_guides,
                                                  ocarina::make_uint2(1u), sizeof(ocarina::float4));
@@ -114,12 +122,9 @@ class VisionPaperPass {
             frame.color = aerial_;
         }
         presented = frame.color;
-        if (input != size || paired) {
+        if (use_mob) {
             if (!mob_) mob_ = std::make_unique<MobFGSR>();
             presented = mob_->push(commands, frame, size, cut);
-        } else {
-            // No missed real frame may become the previous endpoint after re-enabling FG.
-            mob_.reset();
         }
         if (paired && mob_->ready()) {
             if (!generated_) {

@@ -366,21 +366,31 @@ void Pipeline::commit_command() noexcept {
     stream_ << commit();
 }
 
-void Pipeline::display_linear(double dt) noexcept {
+void Pipeline::display_linear(double dt, bool accept_texture) noexcept {
     linear_display_only_ = !output_desc_.spp &&
                            !frame_buffer()->has_custom_post_processing();
+    accept_linear_texture_ = accept_texture && linear_display_only_ && !frame_buffer()->enable_accumulation();
     display(dt);
+    accept_linear_texture_ = false;
     linear_display_only_ = false;
 }
 
+GpuTexture2D *Pipeline::claim_linear_texture() noexcept {
+    if (!accept_linear_texture_) return nullptr;
+    auto *fb = frame_buffer();
+    if (!fb->view_texture().valid()) fb->prepare_view_texture();
+    linear_texture_written_ = true;
+    return &fb->view_texture();
+}
+
 void Pipeline::display(double dt) noexcept {
+    linear_texture_written_ = false;
     activate_global_context();
     if (active_renderer_ != &renderer_) {
-        // The editor reads the linear buffer directly. The previous display
-        // completed in commit_command before we can retire its screenshot image.
+        // Only buffer-only views can retire the previous frame's display texture.
         auto &image = frame_buffer()->view_texture();
         if (linear_display_only_) {
-            if (image.valid()) image = {};
+            if (!accept_linear_texture_ && image.valid()) image = {};
         } else if (!image.valid()) {
             frame_buffer()->prepare_view_texture();
         }

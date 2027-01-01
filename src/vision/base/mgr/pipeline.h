@@ -39,6 +39,8 @@ protected:
     ocarina::gpu::PrinterCounter printer_counter_;
     mutable Stream stream_;
     bool linear_display_only_{false};
+    bool accept_linear_texture_{};
+    bool linear_texture_written_{};
     OutputDesc output_desc_{};
     float4 light_world_sphere_{};
 
@@ -118,9 +120,11 @@ public:
         frame_buffer()->compile();
     }
     virtual void display(double dt) noexcept;
-    // The external presenter consumes FrameBuffer::display_source_buffer().
-    // Embedded views may release their texture here. Call display() before final_picture().
-    void display_linear(double dt) noexcept;
+    // Buffer consumers remain the default. An opted-in presenter must use
+    // view_texture() only if the renderer actually wrote this frame there.
+    void display_linear(double dt, bool accept_texture = false) noexcept;
+    [[nodiscard]] GpuTexture2D *claim_linear_texture() noexcept;
+    [[nodiscard]] bool linear_texture_written() const noexcept { return linear_texture_written_; }
     [[nodiscard]] bool linear_display_only() const noexcept { return linear_display_only_; }
     virtual void render(double dt) noexcept = 0;
     virtual void commit_command() noexcept;

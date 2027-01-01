@@ -135,6 +135,7 @@ private:
     SP<ReSTIRGI> indirect_;
     DataWrap scene_restir_settings_;
     Shader<void(uint, float, float, uint)> combine_;
+    Shader<void(Texture2D, float, float)> combine_texture_;
     Shader<void(float, float)> prepare_denoiser_;
     Shader<void(ReSTIRDILobeStageParam)> stage_restir_di_lobes_;
     Shader<void()> compose_denoiser_;
@@ -307,15 +308,24 @@ public:
 
     void compile_composition() noexcept {
         TSensor &camera = scene().sensor();
+        auto radiance = [&](const Float &di, const Float &ii) {
+            Float3 direct = di_radiance_->read_radiance(dispatch_id()).xyz();
+            Float3 indirect = indirect_->read_radiance(dispatch_id()).xyz();
+            return direct * di + indirect * ii;
+        };
+        Kernel texture = [&](Texture2DVar output, Float di, Float ii) {
+            camera->load_data();
+            const Float4 color = make_float4(radiance(di, ii), 1.f);
+            output.write(dispatch_idx().xy(), ocarina::Env::instance().zero_if_nan_inf(color));
+        };
+        combine_texture_ = device().compile(texture, "combine-texture");
         Kernel kernel = [&](Uint frame_index, Float di, Float ii, Uint resolved_lobes) {
             camera->load_data();
             Float3 L;
             $if(resolved_lobes != 0u) {
                 L = frame_buffer().rt_buffer().read(dispatch_id()).xyz();
             } $else {
-                Float3 direct = di_radiance_->read_radiance(dispatch_id()).xyz();
-                Float3 indirect = indirect_->read_radiance(dispatch_id()).xyz();
-                L = direct * di + indirect * ii;
+                L = radiance(di, ii);
             };
             frame_buffer().add_sample(dispatch_idx().xy(), L, frame_index);
         };
@@ -720,10 +730,18 @@ public:
             end_denoise_timing(stream);
         }
         }
-        // Raw ownership is unchanged. Filtered output resolves that same sum
-        // before channel factors are applied exactly once in presentation.
-        submit(combine_(frame_index_, denoiser ? 1.f : di_settings_->factor(), denoiser ? 1.f : indirect_->factor(), uint(denoiser))
-                   .dispatch(pipeline()->resolution()), &IntegratorStageProfile::combine_ms);
+        // ReLAX can finish directly in the presenter's linear texture.
+        // Raw lighting still needs its channel factors applied exactly once.
+        if (!rp->linear_texture_written()) {
+            auto *target = denoiser ? nullptr : pipeline()->claim_linear_texture();
+            if (target) {
+                submit(combine_texture_(*target, factors.x, factors.y).dispatch(rp->resolution()),
+                       &IntegratorStageProfile::combine_ms);
+            } else {
+                submit(combine_(frame_index_, factors.x, factors.y, uint(denoiser)).dispatch(rp->resolution()),
+                       &IntegratorStageProfile::combine_ms);
+            }
+        }
         submit(frame_buffer().post_path_tracing(frame_index_), &IntegratorStageProfile::postprocess_ms);
         submit(frame_buffer().render_final(frame_index_), &IntegratorStageProfile::render_final_ms);
         increase_frame_index();
