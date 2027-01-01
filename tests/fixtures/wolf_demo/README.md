@@ -1,6 +1,6 @@
 # WolfDemo · 松林寻星
 
-使用已有的狼模型和自制低多边形松林，演示同一个项目中手写 Python 与编辑器蓝图的协作。
+使用已有的狼模型和自制低多边形松林，演示如何用两张编辑器蓝图完成角色控制、动画切换与任务。游戏脚本由蓝图编译生成，界面继续使用 ui/index.html。
 
 ## 玩法
 
@@ -48,8 +48,10 @@ python tests/tools/wolf_smoke.py build/examples/release/src/Release/corona_engin
 
 ## 修改示例
 
-- blueprints/quest.py 是手写玩法脚本。公开的标量变量保存拾取位图、剩余时间和计时状态。
-- bp-demo-000001.json 负责狼的动画、长老区域事件和交互日志。相邻的同名 Python 文件由蓝图生成。
+- 在蓝图编辑器中修改两张图并保存。同名 Python 文件由编辑器生成。回归测试逐个重新编译文档、比对源码和摘要，防止手改生成文件产生偏差。
+- [Wolf Demo](blueprints/bp-demo-000001.json) 从「控制器更新前」连接到「更新控制器」，传入帧间隔和经过鼠标模式过滤的视角增量。移动与相机参数来自 game.json。角色就绪后，根据 WASD 与 Shift 切换待机、行走和奔跑。修改移动键绑定时也需要同步调整动画和计时的按键节点。
+- [星晶任务与地图](blueprints/bp-demo-000002.json) 通过「更新任务」「切换地图」「选择」「同步」等广播组织事件流。公开变量 collected、remaining、running、tracked 分别保存拾取位图、剩余时间、计时状态和导航目标。下划线开头的变量只在当前会话生效。
+- 从手写脚本版本升级时，请移除旧项目中的 blueprints/quest.py，避免重复处理输入与任务。旧版存档以 quest 为变量分组，新版使用 bp-demo-000002，旧任务进度需要重新开始。
 - game.json 中的 interactables 仅允许长老接收 E 键交互。省略此字段保留原有全场景选择行为。
 - ui/index.html 由项目和发布包共用。修改具体检查点时请同步更新原生测试路线。
 

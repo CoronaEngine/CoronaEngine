@@ -1,0 +1,7930 @@
+{
+  "format": "corona.blueprint/1",
+  "id": "bp-demo-000002",
+  "name": "星晶任务与地图",
+  "scene": "260fb8790ff5462ca183ec2a7fd60dc1",
+  "updated_at": 1796974776084,
+  "graph": {
+    "version": 1,
+    "nodes": [
+      {
+        "id": "n1",
+        "type": "on_start",
+        "fields": {},
+        "position": {
+          "x": 40,
+          "y": 40
+        }
+      },
+      {
+        "id": "n2",
+        "type": "broadcast",
+        "fields": {
+          "MESSAGE": "更新任务"
+        },
+        "position": {
+          "x": 376,
+          "y": 40
+        }
+      },
+      {
+        "id": "n3",
+        "type": "on_message",
+        "fields": {
+          "MESSAGE": "更新任务"
+        },
+        "position": {
+          "x": 1048,
+          "y": 40
+        }
+      },
+      {
+        "id": "n4",
+        "type": "get_var",
+        "fields": {
+          "VAR": "_expanded"
+        },
+        "position": {
+          "x": 712,
+          "y": 346
+        }
+      },
+      {
+        "id": "n5",
+        "type": "select_value",
+        "fields": {
+          "A": "1",
+          "B": "0"
+        },
+        "position": {
+          "x": 1048,
+          "y": 346
+        }
+      },
+      {
+        "id": "n6",
+        "type": "set_hud",
+        "fields": {
+          "SLOT": "展开"
+        },
+        "position": {
+          "x": 1384,
+          "y": 40
+        }
+      },
+      {
+        "id": "n7",
+        "type": "get_var",
+        "fields": {
+          "VAR": "_debug"
+        },
+        "position": {
+          "x": 1048,
+          "y": 652
+        }
+      },
+      {
+        "id": "n8",
+        "type": "select_value",
+        "fields": {
+          "A": "1",
+          "B": "0"
+        },
+        "position": {
+          "x": 1384,
+          "y": 346
+        }
+      },
+      {
+        "id": "n9",
+        "type": "set_hud",
+        "fields": {
+          "SLOT": "调试"
+        },
+        "position": {
+          "x": 1720,
+          "y": 40
+        }
+      },
+      {
+        "id": "n10",
+        "type": "get_var",
+        "fields": {
+          "VAR": "tracked"
+        },
+        "position": {
+          "x": 1720,
+          "y": 346
+        }
+      },
+      {
+        "id": "n11",
+        "type": "set_hud",
+        "fields": {
+          "SLOT": "追踪"
+        },
+        "position": {
+          "x": 2056,
+          "y": 40
+        }
+      },
+      {
+        "id": "n12",
+        "type": "get_var",
+        "fields": {
+          "VAR": "remaining"
+        },
+        "position": {
+          "x": 1720,
+          "y": 610
+        }
+      },
+      {
+        "id": "n13",
+        "type": "math_round",
+        "fields": {
+          "OP": "CEIL"
+        },
+        "position": {
+          "x": 2056,
+          "y": 346
+        }
+      },
+      {
+        "id": "n14",
+        "type": "set_hud",
+        "fields": {
+          "SLOT": "倒计时"
+        },
+        "position": {
+          "x": 2392,
+          "y": 40
+        }
+      },
+      {
+        "id": "n15",
+        "type": "get_var",
+        "fields": {
+          "VAR": "running"
+        },
+        "position": {
+          "x": 2056,
+          "y": 610
+        }
+      },
+      {
+        "id": "n16",
+        "type": "get_var",
+        "fields": {
+          "VAR": "collected"
+        },
+        "position": {
+          "x": 1384,
+          "y": 874
+        }
+      },
+      {
+        "id": "n17",
+        "type": "compare",
+        "fields": {
+          "OP": "EQ",
+          "B": 7
+        },
+        "position": {
+          "x": 1720,
+          "y": 874
+        }
+      },
+      {
+        "id": "n18",
+        "type": "select_value",
+        "fields": {
+          "A": "前往北方，面向长老按 E",
+          "B": "集齐三枚星晶，送到北方的长老身边"
+        },
+        "position": {
+          "x": 2056,
+          "y": 874
+        }
+      },
+      {
+        "id": "n19",
+        "type": "select_value",
+        "fields": {
+          "B": "移动开始 · 靠近金色星晶自动收集"
+        },
+        "position": {
+          "x": 2392,
+          "y": 346
+        }
+      },
+      {
+        "id": "n20",
+        "type": "set_hud",
+        "fields": {
+          "SLOT": "目标"
+        },
+        "position": {
+          "x": 2728,
+          "y": 40
+        }
+      },
+      {
+        "id": "n21",
+        "type": "get_var",
+        "fields": {
+          "VAR": "_shown"
+        },
+        "position": {
+          "x": 2056,
+          "y": 1180
+        }
+      },
+      {
+        "id": "n22",
+        "type": "get_var",
+        "fields": {
+          "VAR": "collected"
+        },
+        "position": {
+          "x": 2056,
+          "y": 1444
+        }
+      },
+      {
+        "id": "n23",
+        "type": "equals",
+        "fields": {},
+        "position": {
+          "x": 2392,
+          "y": 652
+        }
+      },
+      {
+        "id": "n24",
+        "type": "not",
+        "fields": {},
+        "position": {
+          "x": 2728,
+          "y": 346
+        }
+      },
+      {
+        "id": "n25",
+        "type": "branch",
+        "fields": {},
+        "position": {
+          "x": 3064,
+          "y": 40
+        }
+      },
+      {
+        "id": "n26",
+        "type": "get_var",
+        "fields": {
+          "VAR": "collected"
+        },
+        "position": {
+          "x": 3064,
+          "y": 348
+        }
+      },
+      {
+        "id": "n27",
+        "type": "set_var",
+        "fields": {
+          "VAR": "_shown"
+        },
+        "position": {
+          "x": 3400,
+          "y": 40
+        }
+      },
+      {
+        "id": "n28",
+        "type": "get_var",
+        "fields": {
+          "VAR": "collected"
+        },
+        "position": {
+          "x": 3064,
+          "y": 612
+        }
+      },
+      {
+        "id": "n29",
+        "type": "bit_count",
+        "fields": {},
+        "position": {
+          "x": 3400,
+          "y": 348
+        }
+      },
+      {
+        "id": "n30",
+        "type": "set_var",
+        "fields": {
+          "VAR": "_count"
+        },
+        "position": {
+          "x": 3736,
+          "y": 40
+        }
+      },
+      {
+        "id": "n31",
+        "type": "get_var",
+        "fields": {
+          "VAR": "_count"
+        },
+        "position": {
+          "x": 3736,
+          "y": 348
+        }
+      },
+      {
+        "id": "n32",
+        "type": "set_hud",
+        "fields": {
+          "SLOT": "星晶"
+        },
+        "position": {
+          "x": 4072,
+          "y": 40
+        }
+      },
+      {
+        "id": "n33",
+        "type": "broadcast",
+        "fields": {
+          "MESSAGE": "同步1"
+        },
+        "position": {
+          "x": 4408,
+          "y": 40
+        }
+      },
+      {
+        "id": "n34",
+        "type": "broadcast",
+        "fields": {
+          "MESSAGE": "同步2"
+        },
+        "position": {
+          "x": 4744,
+          "y": 40
+        }
+      },
+      {
+        "id": "n35",
+        "type": "broadcast",
+        "fields": {
+          "MESSAGE": "同步3"
+        },
+        "position": {
+          "x": 5080,
+          "y": 40
+        }
+      },
+      {
+        "id": "n36",
+        "type": "get_var",
+        "fields": {
+          "VAR": "collected"
+        },
+        "position": {
+          "x": 4072,
+          "y": 346
+        }
+      },
+      {
+        "id": "n37",
+        "type": "bit_test",
+        "fields": {
+          "index": 0
+        },
+        "position": {
+          "x": 4408,
+          "y": 346
+        }
+      },
+      {
+        "id": "n38",
+        "type": "sdk.get.Actor.name",
+        "fields": {
+          "ACTOR": "g-shard-0"
+        },
+        "position": {
+          "x": 3736,
+          "y": 1314
+        }
+      },
+      {
+        "id": "n39",
+        "type": "json_value",
+        "fields": {},
+        "position": {
+          "x": 4072,
+          "y": 1314
+        }
+      },
+      {
+        "id": "n40",
+        "type": "get_position",
+        "fields": {
+          "ACTOR": "g-shard-0"
+        },
+        "position": {
+          "x": 4072,
+          "y": 610
+        }
+      },
+      {
+        "id": "n41",
+        "type": "get_position",
+        "fields": {
+          "ACTOR": "g-shard-0"
+        },
+        "position": {
+          "x": 4072,
+          "y": 962
+        }
+      },
+      {
+        "id": "n42",
+        "type": "format_text",
+        "fields": {
+          "TEMPLATE": "[$A,$B,false,0,$C],"
+        },
+        "position": {
+          "x": 4408,
+          "y": 608
+        }
+      },
+      {
+        "id": "n43",
+        "type": "select_value",
+        "fields": {
+          "A": ""
+        },
+        "position": {
+          "x": 4744,
+          "y": 346
+        }
+      },
+      {
+        "id": "n44",
+        "type": "get_var",
+        "fields": {
+          "VAR": "collected"
+        },
+        "position": {
+          "x": 4072,
+          "y": 1532
+        }
+      },
+      {
+        "id": "n45",
+        "type": "bit_test",
+        "fields": {
+          "index": 1
+        },
+        "position": {
+          "x": 4408,
+          "y": 1092
+        }
+      },
+      {
+        "id": "n46",
+        "type": "sdk.get.Actor.name",
+        "fields": {
+          "ACTOR": "g-shard-1"
+        },
+        "position": {
+          "x": 3736,
+          "y": 2500
+        }
+      },
+      {
+        "id": "n47",
+        "type": "json_value",
+        "fields": {},
+        "position": {
+          "x": 4072,
+          "y": 2500
+        }
+      },
+      {
+        "id": "n48",
+        "type": "get_position",
+        "fields": {
+          "ACTOR": "g-shard-1"
+        },
+        "position": {
+          "x": 4072,
+          "y": 1796
+        }
+      },
+      {
+        "id": "n49",
+        "type": "get_position",
+        "fields": {
+          "ACTOR": "g-shard-1"
+        },
+        "position": {
+          "x": 4072,
+          "y": 2148
+        }
+      },
+      {
+        "id": "n50",
+        "type": "format_text",
+        "fields": {
+          "TEMPLATE": "[$A,$B,false,1,$C],"
+        },
+        "position": {
+          "x": 4408,
+          "y": 1354
+        }
+      },
+      {
+        "id": "n51",
+        "type": "select_value",
+        "fields": {
+          "A": ""
+        },
+        "position": {
+          "x": 4744,
+          "y": 652
+        }
+      },
+      {
+        "id": "n52",
+        "type": "get_var",
+        "fields": {
+          "VAR": "collected"
+        },
+        "position": {
+          "x": 4072,
+          "y": 2718
+        }
+      },
+      {
+        "id": "n53",
+        "type": "bit_test",
+        "fields": {
+          "index": 2
+        },
+        "position": {
+          "x": 4408,
+          "y": 1838
+        }
+      },
+      {
+        "id": "n54",
+        "type": "sdk.get.Actor.name",
+        "fields": {
+          "ACTOR": "g-shard-2"
+        },
+        "position": {
+          "x": 3736,
+          "y": 3686
+        }
+      },
+      {
+        "id": "n55",
+        "type": "json_value",
+        "fields": {},
+        "position": {
+          "x": 4072,
+          "y": 3686
+        }
+      },
+      {
+        "id": "n56",
+        "type": "get_position",
+        "fields": {
+          "ACTOR": "g-shard-2"
+        },
+        "position": {
+          "x": 4072,
+          "y": 2982
+        }
+      },
+      {
+        "id": "n57",
+        "type": "get_position",
+        "fields": {
+          "ACTOR": "g-shard-2"
+        },
+        "position": {
+          "x": 4072,
+          "y": 3334
+        }
+      },
+      {
+        "id": "n58",
+        "type": "format_text",
+        "fields": {
+          "TEMPLATE": "[$A,$B,false,2,$C],"
+        },
+        "position": {
+          "x": 4408,
+          "y": 2100
+        }
+      },
+      {
+        "id": "n59",
+        "type": "select_value",
+        "fields": {
+          "A": ""
+        },
+        "position": {
+          "x": 4744,
+          "y": 958
+        }
+      },
+      {
+        "id": "n60",
+        "type": "sdk.get.Actor.name",
+        "fields": {
+          "ACTOR": "g-wolf-elder-0001"
+        },
+        "position": {
+          "x": 4072,
+          "y": 3904
+        }
+      },
+      {
+        "id": "n61",
+        "type": "json_value",
+        "fields": {},
+        "position": {
+          "x": 4408,
+          "y": 3288
+        }
+      },
+      {
+        "id": "n62",
+        "type": "get_position",
+        "fields": {
+          "ACTOR": "g-wolf-elder-0001"
+        },
+        "position": {
+          "x": 4408,
+          "y": 2584
+        }
+      },
+      {
+        "id": "n63",
+        "type": "get_position",
+        "fields": {
+          "ACTOR": "g-wolf-elder-0001"
+        },
+        "position": {
+          "x": 4408,
+          "y": 2936
+        }
+      },
+      {
+        "id": "n64",
+        "type": "format_text",
+        "fields": {
+          "TEMPLATE": "[$A,$B,true,3,$C]"
+        },
+        "position": {
+          "x": 4744,
+          "y": 1264
+        }
+      },
+      {
+        "id": "n65",
+        "type": "format_text",
+        "fields": {
+          "TEMPLATE": "[$A$B$C$D]"
+        },
+        "position": {
+          "x": 5080,
+          "y": 346
+        }
+      },
+      {
+        "id": "n66",
+        "type": "set_hud",
+        "fields": {
+          "SLOT": "地图"
+        },
+        "position": {
+          "x": 5416,
+          "y": 40
+        }
+      },
+      {
+        "id": "n67",
+        "type": "on_message",
+        "fields": {
+          "MESSAGE": "同步1"
+        },
+        "position": {
+          "x": 7096,
+          "y": 40
+        }
+      },
+      {
+        "id": "n68",
+        "type": "get_var",
+        "fields": {
+          "VAR": "collected"
+        },
+        "position": {
+          "x": 5752,
+          "y": 656
+        }
+      },
+      {
+        "id": "n69",
+        "type": "bit_test",
+        "fields": {
+          "index": 0
+        },
+        "position": {
+          "x": 6088,
+          "y": 656
+        }
+      },
+      {
+        "id": "n70",
+        "type": "number",
+        "fields": {
+          "NUM": -4
+        },
+        "position": {
+          "x": 6088,
+          "y": 918
+        }
+      },
+      {
+        "id": "n71",
+        "type": "number",
+        "fields": {
+          "NUM": 0
+        },
+        "position": {
+          "x": 6088,
+          "y": 1182
+        }
+      },
+      {
+        "id": "n72",
+        "type": "select_value",
+        "fields": {},
+        "position": {
+          "x": 6424,
+          "y": 656
+        }
+      },
+      {
+        "id": "n73",
+        "type": "get_position",
+        "fields": {
+          "ACTOR": "g-shard-0"
+        },
+        "position": {
+          "x": 6424,
+          "y": 304
+        }
+      },
+      {
+        "id": "n74",
+        "type": "equals",
+        "fields": {},
+        "position": {
+          "x": 6760,
+          "y": 304
+        }
+      },
+      {
+        "id": "n75",
+        "type": "not",
+        "fields": {},
+        "position": {
+          "x": 7096,
+          "y": 304
+        }
+      },
+      {
+        "id": "n76",
+        "type": "branch",
+        "fields": {},
+        "position": {
+          "x": 7432,
+          "y": 40
+        }
+      },
+      {
+        "id": "n77",
+        "type": "get_position",
+        "fields": {
+          "ACTOR": "g-shard-0"
+        },
+        "position": {
+          "x": 7432,
+          "y": 436
+        }
+      },
+      {
+        "id": "n78",
+        "type": "get_position",
+        "fields": {
+          "ACTOR": "g-shard-0"
+        },
+        "position": {
+          "x": 7432,
+          "y": 788
+        }
+      },
+      {
+        "id": "n79",
+        "type": "set_position",
+        "fields": {
+          "ACTOR": "g-shard-0"
+        },
+        "position": {
+          "x": 7768,
+          "y": 40
+        }
+      },
+      {
+        "id": "n80",
+        "type": "on_message",
+        "fields": {
+          "MESSAGE": "同步2"
+        },
+        "position": {
+          "x": 9448,
+          "y": 40
+        }
+      },
+      {
+        "id": "n81",
+        "type": "get_var",
+        "fields": {
+          "VAR": "collected"
+        },
+        "position": {
+          "x": 8104,
+          "y": 656
+        }
+      },
+      {
+        "id": "n82",
+        "type": "bit_test",
+        "fields": {
+          "index": 1
+        },
+        "position": {
+          "x": 8440,
+          "y": 656
+        }
+      },
+      {
+        "id": "n83",
+        "type": "number",
+        "fields": {
+          "NUM": -4
+        },
+        "position": {
+          "x": 8440,
+          "y": 918
+        }
+      },
+      {
+        "id": "n84",
+        "type": "number",
+        "fields": {
+          "NUM": 0
+        },
+        "position": {
+          "x": 8440,
+          "y": 1182
+        }
+      },
+      {
+        "id": "n85",
+        "type": "select_value",
+        "fields": {},
+        "position": {
+          "x": 8776,
+          "y": 656
+        }
+      },
+      {
+        "id": "n86",
+        "type": "get_position",
+        "fields": {
+          "ACTOR": "g-shard-1"
+        },
+        "position": {
+          "x": 8776,
+          "y": 304
+        }
+      },
+      {
+        "id": "n87",
+        "type": "equals",
+        "fields": {},
+        "position": {
+          "x": 9112,
+          "y": 304
+        }
+      },
+      {
+        "id": "n88",
+        "type": "not",
+        "fields": {},
+        "position": {
+          "x": 9448,
+          "y": 304
+        }
+      },
+      {
+        "id": "n89",
+        "type": "branch",
+        "fields": {},
+        "position": {
+          "x": 9784,
+          "y": 40
+        }
+      },
+      {
+        "id": "n90",
+        "type": "get_position",
+        "fields": {
+          "ACTOR": "g-shard-1"
+        },
+        "position": {
+          "x": 9784,
+          "y": 436
+        }
+      },
+      {
+        "id": "n91",
+        "type": "get_position",
+        "fields": {
+          "ACTOR": "g-shard-1"
+        },
+        "position": {
+          "x": 9784,
+          "y": 788
+        }
+      },
+      {
+        "id": "n92",
+        "type": "set_position",
+        "fields": {
+          "ACTOR": "g-shard-1"
+        },
+        "position": {
+          "x": 10120,
+          "y": 40
+        }
+      },
+      {
+        "id": "n93",
+        "type": "on_message",
+        "fields": {
+          "MESSAGE": "同步3"
+        },
+        "position": {
+          "x": 11800,
+          "y": 40
+        }
+      },
+      {
+        "id": "n94",
+        "type": "get_var",
+        "fields": {
+          "VAR": "collected"
+        },
+        "position": {
+          "x": 10456,
+          "y": 656
+        }
+      },
+      {
+        "id": "n95",
+        "type": "bit_test",
+        "fields": {
+          "index": 2
+        },
+        "position": {
+          "x": 10792,
+          "y": 656
+        }
+      },
+      {
+        "id": "n96",
+        "type": "number",
+        "fields": {
+          "NUM": -4
+        },
+        "position": {
+          "x": 10792,
+          "y": 918
+        }
+      },
+      {
+        "id": "n97",
+        "type": "number",
+        "fields": {
+          "NUM": 0
+        },
+        "position": {
+          "x": 10792,
+          "y": 1182
+        }
+      },
+      {
+        "id": "n98",
+        "type": "select_value",
+        "fields": {},
+        "position": {
+          "x": 11128,
+          "y": 656
+        }
+      },
+      {
+        "id": "n99",
+        "type": "get_position",
+        "fields": {
+          "ACTOR": "g-shard-2"
+        },
+        "position": {
+          "x": 11128,
+          "y": 304
+        }
+      },
+      {
+        "id": "n100",
+        "type": "equals",
+        "fields": {},
+        "position": {
+          "x": 11464,
+          "y": 304
+        }
+      },
+      {
+        "id": "n101",
+        "type": "not",
+        "fields": {},
+        "position": {
+          "x": 11800,
+          "y": 304
+        }
+      },
+      {
+        "id": "n102",
+        "type": "branch",
+        "fields": {},
+        "position": {
+          "x": 12136,
+          "y": 40
+        }
+      },
+      {
+        "id": "n103",
+        "type": "get_position",
+        "fields": {
+          "ACTOR": "g-shard-2"
+        },
+        "position": {
+          "x": 12136,
+          "y": 436
+        }
+      },
+      {
+        "id": "n104",
+        "type": "get_position",
+        "fields": {
+          "ACTOR": "g-shard-2"
+        },
+        "position": {
+          "x": 12136,
+          "y": 788
+        }
+      },
+      {
+        "id": "n105",
+        "type": "set_position",
+        "fields": {
+          "ACTOR": "g-shard-2"
+        },
+        "position": {
+          "x": 12472,
+          "y": 40
+        }
+      },
+      {
+        "id": "n106",
+        "type": "on_message",
+        "fields": {
+          "MESSAGE": "切换地图"
+        },
+        "position": {
+          "x": 6088,
+          "y": 1606
+        }
+      },
+      {
+        "id": "n107",
+        "type": "get_var",
+        "fields": {
+          "VAR": "_expanded"
+        },
+        "position": {
+          "x": 5752,
+          "y": 1870
+        }
+      },
+      {
+        "id": "n108",
+        "type": "select_value",
+        "fields": {
+          "A": "absolute",
+          "B": "relative"
+        },
+        "position": {
+          "x": 6088,
+          "y": 1870
+        }
+      },
+      {
+        "id": "n109",
+        "type": "set_mouse_mode",
+        "fields": {},
+        "position": {
+          "x": 6424,
+          "y": 1606
+        }
+      },
+      {
+        "id": "n110",
+        "type": "get_var",
+        "fields": {
+          "VAR": "_expanded"
+        },
+        "position": {
+          "x": 6088,
+          "y": 2176
+        }
+      },
+      {
+        "id": "n111",
+        "type": "select_value",
+        "fields": {
+          "A": "pointer",
+          "B": "default"
+        },
+        "position": {
+          "x": 6424,
+          "y": 1868
+        }
+      },
+      {
+        "id": "n112",
+        "type": "set_mouse_cursor",
+        "fields": {},
+        "position": {
+          "x": 6760,
+          "y": 1606
+        }
+      },
+      {
+        "id": "n113",
+        "type": "broadcast",
+        "fields": {
+          "MESSAGE": "更新任务"
+        },
+        "position": {
+          "x": 7096,
+          "y": 1606
+        }
+      },
+      {
+        "id": "n114",
+        "type": "on_key_down",
+        "fields": {
+          "KEY": "*"
+        },
+        "position": {
+          "x": 12808,
+          "y": 40
+        }
+      },
+      {
+        "id": "n115",
+        "type": "format_text",
+        "fields": {
+          "TEMPLATE": "$A → $B"
+        },
+        "position": {
+          "x": 12808,
+          "y": 436
+        }
+      },
+      {
+        "id": "n116",
+        "type": "set_var",
+        "fields": {
+          "VAR": "_last"
+        },
+        "position": {
+          "x": 13144,
+          "y": 40
+        }
+      },
+      {
+        "id": "n117",
+        "type": "on_key_down",
+        "fields": {
+          "KEY": "KeyM"
+        },
+        "position": {
+          "x": 13144,
+          "y": 1080
+        }
+      },
+      {
+        "id": "n118",
+        "type": "get_var",
+        "fields": {
+          "VAR": "_expanded"
+        },
+        "position": {
+          "x": 12808,
+          "y": 1476
+        }
+      },
+      {
+        "id": "n119",
+        "type": "not",
+        "fields": {},
+        "position": {
+          "x": 13144,
+          "y": 1476
+        }
+      },
+      {
+        "id": "n120",
+        "type": "set_var",
+        "fields": {
+          "VAR": "_expanded"
+        },
+        "position": {
+          "x": 13480,
+          "y": 1080
+        }
+      },
+      {
+        "id": "n121",
+        "type": "broadcast",
+        "fields": {
+          "MESSAGE": "切换地图"
+        },
+        "position": {
+          "x": 13816,
+          "y": 1080
+        }
+      },
+      {
+        "id": "n122",
+        "type": "on_key_down",
+        "fields": {
+          "KEY": "KeyG"
+        },
+        "position": {
+          "x": 7768,
+          "y": 1606
+        }
+      },
+      {
+        "id": "n123",
+        "type": "get_var",
+        "fields": {
+          "VAR": "_debug"
+        },
+        "position": {
+          "x": 7432,
+          "y": 2002
+        }
+      },
+      {
+        "id": "n124",
+        "type": "not",
+        "fields": {},
+        "position": {
+          "x": 7768,
+          "y": 2002
+        }
+      },
+      {
+        "id": "n125",
+        "type": "set_var",
+        "fields": {
+          "VAR": "_debug"
+        },
+        "position": {
+          "x": 8104,
+          "y": 1606
+        }
+      },
+      {
+        "id": "n126",
+        "type": "broadcast",
+        "fields": {
+          "MESSAGE": "更新任务"
+        },
+        "position": {
+          "x": 8440,
+          "y": 1606
+        }
+      },
+      {
+        "id": "n127",
+        "type": "on_key_down",
+        "fields": {
+          "KEY": "Escape"
+        },
+        "position": {
+          "x": 8776,
+          "y": 1606
+        }
+      },
+      {
+        "id": "n128",
+        "type": "get_var",
+        "fields": {
+          "VAR": "_expanded"
+        },
+        "position": {
+          "x": 8776,
+          "y": 2002
+        }
+      },
+      {
+        "id": "n129",
+        "type": "branch",
+        "fields": {},
+        "position": {
+          "x": 9112,
+          "y": 1606
+        }
+      },
+      {
+        "id": "n130",
+        "type": "set_var",
+        "fields": {
+          "VAR": "_expanded",
+          "VALUE": "false"
+        },
+        "position": {
+          "x": 9448,
+          "y": 1606
+        }
+      },
+      {
+        "id": "n131",
+        "type": "broadcast",
+        "fields": {
+          "MESSAGE": "切换地图"
+        },
+        "position": {
+          "x": 9784,
+          "y": 1606
+        }
+      },
+      {
+        "id": "n132",
+        "type": "on_key_down",
+        "fields": {
+          "KEY": "KeyW"
+        },
+        "position": {
+          "x": 40,
+          "y": 462
+        }
+      },
+      {
+        "id": "n133",
+        "type": "set_var",
+        "fields": {
+          "VAR": "running",
+          "VALUE": "true"
+        },
+        "position": {
+          "x": 376,
+          "y": 462
+        }
+      },
+      {
+        "id": "n134",
+        "type": "on_key_down",
+        "fields": {
+          "KEY": "KeyA"
+        },
+        "position": {
+          "x": 40,
+          "y": 1018
+        }
+      },
+      {
+        "id": "n135",
+        "type": "set_var",
+        "fields": {
+          "VAR": "running",
+          "VALUE": "true"
+        },
+        "position": {
+          "x": 376,
+          "y": 1018
+        }
+      },
+      {
+        "id": "n136",
+        "type": "on_key_down",
+        "fields": {
+          "KEY": "KeyS"
+        },
+        "position": {
+          "x": 40,
+          "y": 1574
+        }
+      },
+      {
+        "id": "n137",
+        "type": "set_var",
+        "fields": {
+          "VAR": "running",
+          "VALUE": "true"
+        },
+        "position": {
+          "x": 376,
+          "y": 1574
+        }
+      },
+      {
+        "id": "n138",
+        "type": "on_key_down",
+        "fields": {
+          "KEY": "KeyD"
+        },
+        "position": {
+          "x": 10120,
+          "y": 1606
+        }
+      },
+      {
+        "id": "n139",
+        "type": "set_var",
+        "fields": {
+          "VAR": "running",
+          "VALUE": "true"
+        },
+        "position": {
+          "x": 10456,
+          "y": 1606
+        }
+      },
+      {
+        "id": "n140",
+        "type": "on_key_down",
+        "fields": {
+          "KEY": "Digit0"
+        },
+        "position": {
+          "x": 10792,
+          "y": 1606
+        }
+      },
+      {
+        "id": "n141",
+        "type": "broadcast",
+        "fields": {
+          "MESSAGE": "选择0"
+        },
+        "position": {
+          "x": 11128,
+          "y": 1606
+        }
+      },
+      {
+        "id": "n142",
+        "type": "on_message",
+        "fields": {
+          "MESSAGE": "选择0"
+        },
+        "position": {
+          "x": 11464,
+          "y": 1606
+        }
+      },
+      {
+        "id": "n143",
+        "type": "set_var",
+        "fields": {
+          "VAR": "tracked",
+          "VALUE": -1
+        },
+        "position": {
+          "x": 11800,
+          "y": 1606
+        }
+      },
+      {
+        "id": "n144",
+        "type": "set_var",
+        "fields": {
+          "VAR": "_expanded",
+          "VALUE": "false"
+        },
+        "position": {
+          "x": 12136,
+          "y": 1606
+        }
+      },
+      {
+        "id": "n145",
+        "type": "broadcast",
+        "fields": {
+          "MESSAGE": "切换地图"
+        },
+        "position": {
+          "x": 12472,
+          "y": 1606
+        }
+      },
+      {
+        "id": "n146",
+        "type": "on_key_down",
+        "fields": {
+          "KEY": "Digit1"
+        },
+        "position": {
+          "x": 12808,
+          "y": 1900
+        }
+      },
+      {
+        "id": "n147",
+        "type": "broadcast",
+        "fields": {
+          "MESSAGE": "选择1"
+        },
+        "position": {
+          "x": 13144,
+          "y": 1900
+        }
+      },
+      {
+        "id": "n148",
+        "type": "on_message",
+        "fields": {
+          "MESSAGE": "选择1"
+        },
+        "position": {
+          "x": 10792,
+          "y": 2162
+        }
+      },
+      {
+        "id": "n149",
+        "type": "get_var",
+        "fields": {
+          "VAR": "collected"
+        },
+        "position": {
+          "x": 10120,
+          "y": 2426
+        }
+      },
+      {
+        "id": "n150",
+        "type": "bit_test",
+        "fields": {
+          "index": 0
+        },
+        "position": {
+          "x": 10456,
+          "y": 2426
+        }
+      },
+      {
+        "id": "n151",
+        "type": "not",
+        "fields": {},
+        "position": {
+          "x": 10792,
+          "y": 2426
+        }
+      },
+      {
+        "id": "n152",
+        "type": "branch",
+        "fields": {},
+        "position": {
+          "x": 11128,
+          "y": 2162
+        }
+      },
+      {
+        "id": "n153",
+        "type": "set_var",
+        "fields": {
+          "VAR": "tracked",
+          "VALUE": 0
+        },
+        "position": {
+          "x": 11464,
+          "y": 2162
+        }
+      },
+      {
+        "id": "n154",
+        "type": "set_var",
+        "fields": {
+          "VAR": "_expanded",
+          "VALUE": "false"
+        },
+        "position": {
+          "x": 11800,
+          "y": 2162
+        }
+      },
+      {
+        "id": "n155",
+        "type": "broadcast",
+        "fields": {
+          "MESSAGE": "切换地图"
+        },
+        "position": {
+          "x": 12136,
+          "y": 2162
+        }
+      },
+      {
+        "id": "n156",
+        "type": "on_key_down",
+        "fields": {
+          "KEY": "Digit2"
+        },
+        "position": {
+          "x": 13480,
+          "y": 1900
+        }
+      },
+      {
+        "id": "n157",
+        "type": "broadcast",
+        "fields": {
+          "MESSAGE": "选择2"
+        },
+        "position": {
+          "x": 13816,
+          "y": 1900
+        }
+      },
+      {
+        "id": "n158",
+        "type": "on_message",
+        "fields": {
+          "MESSAGE": "选择2"
+        },
+        "position": {
+          "x": 8104,
+          "y": 2426
+        }
+      },
+      {
+        "id": "n159",
+        "type": "get_var",
+        "fields": {
+          "VAR": "collected"
+        },
+        "position": {
+          "x": 7432,
+          "y": 2690
+        }
+      },
+      {
+        "id": "n160",
+        "type": "bit_test",
+        "fields": {
+          "index": 1
+        },
+        "position": {
+          "x": 7768,
+          "y": 2690
+        }
+      },
+      {
+        "id": "n161",
+        "type": "not",
+        "fields": {},
+        "position": {
+          "x": 8104,
+          "y": 2690
+        }
+      },
+      {
+        "id": "n162",
+        "type": "branch",
+        "fields": {},
+        "position": {
+          "x": 8440,
+          "y": 2426
+        }
+      },
+      {
+        "id": "n163",
+        "type": "set_var",
+        "fields": {
+          "VAR": "tracked",
+          "VALUE": 1
+        },
+        "position": {
+          "x": 8776,
+          "y": 2426
+        }
+      },
+      {
+        "id": "n164",
+        "type": "set_var",
+        "fields": {
+          "VAR": "_expanded",
+          "VALUE": "false"
+        },
+        "position": {
+          "x": 9112,
+          "y": 2426
+        }
+      },
+      {
+        "id": "n165",
+        "type": "broadcast",
+        "fields": {
+          "MESSAGE": "切换地图"
+        },
+        "position": {
+          "x": 9448,
+          "y": 2426
+        }
+      },
+      {
+        "id": "n166",
+        "type": "on_key_down",
+        "fields": {
+          "KEY": "Digit3"
+        },
+        "position": {
+          "x": 40,
+          "y": 2130
+        }
+      },
+      {
+        "id": "n167",
+        "type": "broadcast",
+        "fields": {
+          "MESSAGE": "选择3"
+        },
+        "position": {
+          "x": 376,
+          "y": 2130
+        }
+      },
+      {
+        "id": "n168",
+        "type": "on_message",
+        "fields": {
+          "MESSAGE": "选择3"
+        },
+        "position": {
+          "x": 10456,
+          "y": 2850
+        }
+      },
+      {
+        "id": "n169",
+        "type": "get_var",
+        "fields": {
+          "VAR": "collected"
+        },
+        "position": {
+          "x": 9784,
+          "y": 3114
+        }
+      },
+      {
+        "id": "n170",
+        "type": "bit_test",
+        "fields": {
+          "index": 2
+        },
+        "position": {
+          "x": 10120,
+          "y": 3114
+        }
+      },
+      {
+        "id": "n171",
+        "type": "not",
+        "fields": {},
+        "position": {
+          "x": 10456,
+          "y": 3114
+        }
+      },
+      {
+        "id": "n172",
+        "type": "branch",
+        "fields": {},
+        "position": {
+          "x": 10792,
+          "y": 2850
+        }
+      },
+      {
+        "id": "n173",
+        "type": "set_var",
+        "fields": {
+          "VAR": "tracked",
+          "VALUE": 2
+        },
+        "position": {
+          "x": 11128,
+          "y": 2850
+        }
+      },
+      {
+        "id": "n174",
+        "type": "set_var",
+        "fields": {
+          "VAR": "_expanded",
+          "VALUE": "false"
+        },
+        "position": {
+          "x": 11464,
+          "y": 2850
+        }
+      },
+      {
+        "id": "n175",
+        "type": "broadcast",
+        "fields": {
+          "MESSAGE": "切换地图"
+        },
+        "position": {
+          "x": 11800,
+          "y": 2850
+        }
+      },
+      {
+        "id": "n176",
+        "type": "on_mouse_down",
+        "fields": {
+          "BUTTON": "right"
+        },
+        "position": {
+          "x": 12472,
+          "y": 2456
+        }
+      },
+      {
+        "id": "n177",
+        "type": "get_var",
+        "fields": {
+          "VAR": "_expanded"
+        },
+        "position": {
+          "x": 12472,
+          "y": 2808
+        }
+      },
+      {
+        "id": "n178",
+        "type": "branch",
+        "fields": {},
+        "position": {
+          "x": 12808,
+          "y": 2456
+        }
+      },
+      {
+        "id": "n179",
+        "type": "set_var",
+        "fields": {
+          "VAR": "_expanded",
+          "VALUE": "false"
+        },
+        "position": {
+          "x": 13144,
+          "y": 2456
+        }
+      },
+      {
+        "id": "n180",
+        "type": "broadcast",
+        "fields": {
+          "MESSAGE": "切换地图"
+        },
+        "position": {
+          "x": 13480,
+          "y": 2456
+        }
+      },
+      {
+        "id": "n181",
+        "type": "on_mouse_down",
+        "fields": {
+          "BUTTON": "left"
+        },
+        "position": {
+          "x": 6088,
+          "y": 3114
+        }
+      },
+      {
+        "id": "n182",
+        "type": "get_var",
+        "fields": {
+          "VAR": "_expanded"
+        },
+        "position": {
+          "x": 5752,
+          "y": 3466
+        }
+      },
+      {
+        "id": "n183",
+        "type": "mouse_state",
+        "fields": {},
+        "position": {
+          "x": 5752,
+          "y": 3730
+        }
+      },
+      {
+        "id": "n184",
+        "type": "logic_op",
+        "fields": {
+          "OP": "AND"
+        },
+        "position": {
+          "x": 6088,
+          "y": 3466
+        }
+      },
+      {
+        "id": "n185",
+        "type": "branch",
+        "fields": {},
+        "position": {
+          "x": 6424,
+          "y": 3114
+        }
+      },
+      {
+        "id": "n186",
+        "type": "mouse_viewport",
+        "fields": {},
+        "position": {
+          "x": 5752,
+          "y": 4124
+        }
+      },
+      {
+        "id": "n187",
+        "type": "mouse_viewport",
+        "fields": {},
+        "position": {
+          "x": 5752,
+          "y": 4474
+        }
+      },
+      {
+        "id": "n188",
+        "type": "math_min",
+        "fields": {},
+        "position": {
+          "x": 6088,
+          "y": 3774
+        }
+      },
+      {
+        "id": "n189",
+        "type": "arithmetic",
+        "fields": {
+          "OP": "MUL",
+          "B": 0.74
+        },
+        "position": {
+          "x": 6424,
+          "y": 3422
+        }
+      },
+      {
+        "id": "n190",
+        "type": "set_var",
+        "fields": {
+          "VAR": "_side"
+        },
+        "position": {
+          "x": 6760,
+          "y": 3114
+        }
+      },
+      {
+        "id": "n191",
+        "type": "get_var",
+        "fields": {
+          "VAR": "_side"
+        },
+        "position": {
+          "x": 6424,
+          "y": 3730
+        }
+      },
+      {
+        "id": "n192",
+        "type": "compare",
+        "fields": {
+          "OP": "GT",
+          "B": 0
+        },
+        "position": {
+          "x": 6760,
+          "y": 3422
+        }
+      },
+      {
+        "id": "n193",
+        "type": "branch",
+        "fields": {},
+        "position": {
+          "x": 7096,
+          "y": 3114
+        }
+      },
+      {
+        "id": "n194",
+        "type": "mouse_viewport_position",
+        "fields": {},
+        "position": {
+          "x": 6088,
+          "y": 4036
+        }
+      },
+      {
+        "id": "n195",
+        "type": "arithmetic",
+        "fields": {
+          "OP": "DIV",
+          "B": 2
+        },
+        "position": {
+          "x": 6088,
+          "y": 4298
+        }
+      },
+      {
+        "id": "n196",
+        "type": "arithmetic",
+        "fields": {
+          "OP": "SUB"
+        },
+        "position": {
+          "x": 6424,
+          "y": 3994
+        }
+      },
+      {
+        "id": "n197",
+        "type": "arithmetic",
+        "fields": {
+          "OP": "MUL",
+          "B": 26
+        },
+        "position": {
+          "x": 6760,
+          "y": 3730
+        }
+      },
+      {
+        "id": "n198",
+        "type": "get_var",
+        "fields": {
+          "VAR": "_side"
+        },
+        "position": {
+          "x": 6760,
+          "y": 4038
+        }
+      },
+      {
+        "id": "n199",
+        "type": "arithmetic",
+        "fields": {
+          "OP": "DIV"
+        },
+        "position": {
+          "x": 7096,
+          "y": 3422
+        }
+      },
+      {
+        "id": "n200",
+        "type": "set_var",
+        "fields": {
+          "VAR": "_mx"
+        },
+        "position": {
+          "x": 7432,
+          "y": 3114
+        }
+      },
+      {
+        "id": "n201",
+        "type": "mouse_viewport_position",
+        "fields": {},
+        "position": {
+          "x": 6088,
+          "y": 4606
+        }
+      },
+      {
+        "id": "n202",
+        "type": "arithmetic",
+        "fields": {
+          "OP": "DIV",
+          "B": 2
+        },
+        "position": {
+          "x": 6088,
+          "y": 4868
+        }
+      },
+      {
+        "id": "n203",
+        "type": "arithmetic",
+        "fields": {
+          "OP": "SUB"
+        },
+        "position": {
+          "x": 6424,
+          "y": 4302
+        }
+      },
+      {
+        "id": "n204",
+        "type": "arithmetic",
+        "fields": {
+          "OP": "MUL",
+          "B": 26
+        },
+        "position": {
+          "x": 6760,
+          "y": 4302
+        }
+      },
+      {
+        "id": "n205",
+        "type": "get_var",
+        "fields": {
+          "VAR": "_side"
+        },
+        "position": {
+          "x": 6760,
+          "y": 4610
+        }
+      },
+      {
+        "id": "n206",
+        "type": "arithmetic",
+        "fields": {
+          "OP": "DIV"
+        },
+        "position": {
+          "x": 7096,
+          "y": 3730
+        }
+      },
+      {
+        "id": "n207",
+        "type": "arithmetic",
+        "fields": {
+          "A": 9,
+          "OP": "SUB"
+        },
+        "position": {
+          "x": 7432,
+          "y": 3422
+        }
+      },
+      {
+        "id": "n208",
+        "type": "set_var",
+        "fields": {
+          "VAR": "_mz"
+        },
+        "position": {
+          "x": 7768,
+          "y": 3114
+        }
+      },
+      {
+        "id": "n209",
+        "type": "broadcast",
+        "fields": {
+          "MESSAGE": "地图点击1"
+        },
+        "position": {
+          "x": 8104,
+          "y": 3114
+        }
+      },
+      {
+        "id": "n210",
+        "type": "broadcast",
+        "fields": {
+          "MESSAGE": "地图点击2"
+        },
+        "position": {
+          "x": 8440,
+          "y": 3114
+        }
+      },
+      {
+        "id": "n211",
+        "type": "broadcast",
+        "fields": {
+          "MESSAGE": "地图点击3"
+        },
+        "position": {
+          "x": 8776,
+          "y": 3114
+        }
+      },
+      {
+        "id": "n212",
+        "type": "on_message",
+        "fields": {
+          "MESSAGE": "地图点击1"
+        },
+        "position": {
+          "x": 10456,
+          "y": 3538
+        }
+      },
+      {
+        "id": "n213",
+        "type": "get_var",
+        "fields": {
+          "VAR": "_expanded"
+        },
+        "position": {
+          "x": 10120,
+          "y": 3802
+        }
+      },
+      {
+        "id": "n214",
+        "type": "get_var",
+        "fields": {
+          "VAR": "_mx"
+        },
+        "position": {
+          "x": 9112,
+          "y": 4066
+        }
+      },
+      {
+        "id": "n215",
+        "type": "get_position",
+        "fields": {
+          "ACTOR": "g-shard-0"
+        },
+        "position": {
+          "x": 9112,
+          "y": 4330
+        }
+      },
+      {
+        "id": "n216",
+        "type": "arithmetic",
+        "fields": {
+          "OP": "SUB"
+        },
+        "position": {
+          "x": 9448,
+          "y": 4066
+        }
+      },
+      {
+        "id": "n217",
+        "type": "get_var",
+        "fields": {
+          "VAR": "_mz"
+        },
+        "position": {
+          "x": 9112,
+          "y": 4682
+        }
+      },
+      {
+        "id": "n218",
+        "type": "get_position",
+        "fields": {
+          "ACTOR": "g-shard-0"
+        },
+        "position": {
+          "x": 9112,
+          "y": 4946
+        }
+      },
+      {
+        "id": "n219",
+        "type": "arithmetic",
+        "fields": {
+          "OP": "SUB"
+        },
+        "position": {
+          "x": 9448,
+          "y": 4374
+        }
+      },
+      {
+        "id": "n220",
+        "type": "math_hypot",
+        "fields": {},
+        "position": {
+          "x": 9784,
+          "y": 4066
+        }
+      },
+      {
+        "id": "n221",
+        "type": "compare",
+        "fields": {
+          "OP": "LTE",
+          "B": 1.7
+        },
+        "position": {
+          "x": 10120,
+          "y": 4066
+        }
+      },
+      {
+        "id": "n222",
+        "type": "logic_op",
+        "fields": {
+          "OP": "AND"
+        },
+        "position": {
+          "x": 10456,
+          "y": 3802
+        }
+      },
+      {
+        "id": "n223",
+        "type": "branch",
+        "fields": {},
+        "position": {
+          "x": 10792,
+          "y": 3538
+        }
+      },
+      {
+        "id": "n224",
+        "type": "broadcast",
+        "fields": {
+          "MESSAGE": "选择1"
+        },
+        "position": {
+          "x": 11128,
+          "y": 3538
+        }
+      },
+      {
+        "id": "n225",
+        "type": "on_trigger_enter",
+        "fields": {
+          "ACTOR": "g-shard-0"
+        },
+        "position": {
+          "x": 712,
+          "y": 4328
+        }
+      },
+      {
+        "id": "n226",
+        "type": "get_var",
+        "fields": {
+          "VAR": "collected"
+        },
+        "position": {
+          "x": 40,
+          "y": 4636
+        }
+      },
+      {
+        "id": "n227",
+        "type": "bit_test",
+        "fields": {
+          "index": 0
+        },
+        "position": {
+          "x": 376,
+          "y": 4636
+        }
+      },
+      {
+        "id": "n228",
+        "type": "not",
+        "fields": {},
+        "position": {
+          "x": 712,
+          "y": 4636
+        }
+      },
+      {
+        "id": "n229",
+        "type": "branch",
+        "fields": {},
+        "position": {
+          "x": 1048,
+          "y": 4328
+        }
+      },
+      {
+        "id": "n230",
+        "type": "get_var",
+        "fields": {
+          "VAR": "collected"
+        },
+        "position": {
+          "x": 712,
+          "y": 4854
+        }
+      },
+      {
+        "id": "n231",
+        "type": "arithmetic",
+        "fields": {
+          "OP": "ADD",
+          "B": 1
+        },
+        "position": {
+          "x": 1048,
+          "y": 4636
+        }
+      },
+      {
+        "id": "n232",
+        "type": "set_var",
+        "fields": {
+          "VAR": "collected"
+        },
+        "position": {
+          "x": 1384,
+          "y": 4328
+        }
+      },
+      {
+        "id": "n233",
+        "type": "get_var",
+        "fields": {
+          "VAR": "tracked"
+        },
+        "position": {
+          "x": 712,
+          "y": 5118
+        }
+      },
+      {
+        "id": "n234",
+        "type": "compare",
+        "fields": {
+          "OP": "EQ",
+          "B": 0
+        },
+        "position": {
+          "x": 1048,
+          "y": 4944
+        }
+      },
+      {
+        "id": "n235",
+        "type": "number",
+        "fields": {
+          "NUM": -1
+        },
+        "position": {
+          "x": 1048,
+          "y": 5252
+        }
+      },
+      {
+        "id": "n236",
+        "type": "get_var",
+        "fields": {
+          "VAR": "tracked"
+        },
+        "position": {
+          "x": 1048,
+          "y": 5516
+        }
+      },
+      {
+        "id": "n237",
+        "type": "select_value",
+        "fields": {},
+        "position": {
+          "x": 1384,
+          "y": 4636
+        }
+      },
+      {
+        "id": "n238",
+        "type": "set_var",
+        "fields": {
+          "VAR": "tracked"
+        },
+        "position": {
+          "x": 1720,
+          "y": 4328
+        }
+      },
+      {
+        "id": "n239",
+        "type": "set_var",
+        "fields": {
+          "VAR": "_toast",
+          "VALUE": 1.7
+        },
+        "position": {
+          "x": 2056,
+          "y": 4328
+        }
+      },
+      {
+        "id": "n240",
+        "type": "set_hud",
+        "fields": {
+          "SLOT": "拾取",
+          "TEXT": "西坡 · 星晶 +1"
+        },
+        "position": {
+          "x": 2392,
+          "y": 4328
+        }
+      },
+      {
+        "id": "n241",
+        "type": "broadcast",
+        "fields": {
+          "MESSAGE": "更新任务"
+        },
+        "position": {
+          "x": 2728,
+          "y": 4328
+        }
+      },
+      {
+        "id": "n242",
+        "type": "get_var",
+        "fields": {
+          "VAR": "_count"
+        },
+        "position": {
+          "x": 2392,
+          "y": 4634
+        }
+      },
+      {
+        "id": "n243",
+        "type": "format_text",
+        "fields": {
+          "TEMPLATE": "wolf.pickup target=g-shard-0 count=$A"
+        },
+        "position": {
+          "x": 2728,
+          "y": 4590
+        }
+      },
+      {
+        "id": "n244",
+        "type": "log",
+        "fields": {},
+        "position": {
+          "x": 3064,
+          "y": 4328
+        }
+      },
+      {
+        "id": "n245",
+        "type": "get_var",
+        "fields": {
+          "VAR": "collected"
+        },
+        "position": {
+          "x": 2392,
+          "y": 5074
+        }
+      },
+      {
+        "id": "n246",
+        "type": "compare",
+        "fields": {
+          "OP": "EQ",
+          "B": 7
+        },
+        "position": {
+          "x": 2728,
+          "y": 5074
+        }
+      },
+      {
+        "id": "n247",
+        "type": "get_var",
+        "fields": {
+          "VAR": "_expanded"
+        },
+        "position": {
+          "x": 2728,
+          "y": 5382
+        }
+      },
+      {
+        "id": "n248",
+        "type": "logic_op",
+        "fields": {
+          "OP": "AND"
+        },
+        "position": {
+          "x": 3064,
+          "y": 4590
+        }
+      },
+      {
+        "id": "n249",
+        "type": "branch",
+        "fields": {},
+        "position": {
+          "x": 3400,
+          "y": 4328
+        }
+      },
+      {
+        "id": "n250",
+        "type": "set_var",
+        "fields": {
+          "VAR": "_expanded",
+          "VALUE": "false"
+        },
+        "position": {
+          "x": 3736,
+          "y": 4328
+        }
+      },
+      {
+        "id": "n251",
+        "type": "broadcast",
+        "fields": {
+          "MESSAGE": "切换地图"
+        },
+        "position": {
+          "x": 4072,
+          "y": 4328
+        }
+      },
+      {
+        "id": "n252",
+        "type": "on_message",
+        "fields": {
+          "MESSAGE": "地图点击2"
+        },
+        "position": {
+          "x": 12808,
+          "y": 3538
+        }
+      },
+      {
+        "id": "n253",
+        "type": "get_var",
+        "fields": {
+          "VAR": "_expanded"
+        },
+        "position": {
+          "x": 12472,
+          "y": 3802
+        }
+      },
+      {
+        "id": "n254",
+        "type": "get_var",
+        "fields": {
+          "VAR": "_mx"
+        },
+        "position": {
+          "x": 11464,
+          "y": 4066
+        }
+      },
+      {
+        "id": "n255",
+        "type": "get_position",
+        "fields": {
+          "ACTOR": "g-shard-1"
+        },
+        "position": {
+          "x": 11464,
+          "y": 4330
+        }
+      },
+      {
+        "id": "n256",
+        "type": "arithmetic",
+        "fields": {
+          "OP": "SUB"
+        },
+        "position": {
+          "x": 11800,
+          "y": 4066
+        }
+      },
+      {
+        "id": "n257",
+        "type": "get_var",
+        "fields": {
+          "VAR": "_mz"
+        },
+        "position": {
+          "x": 11464,
+          "y": 4682
+        }
+      },
+      {
+        "id": "n258",
+        "type": "get_position",
+        "fields": {
+          "ACTOR": "g-shard-1"
+        },
+        "position": {
+          "x": 11464,
+          "y": 4946
+        }
+      },
+      {
+        "id": "n259",
+        "type": "arithmetic",
+        "fields": {
+          "OP": "SUB"
+        },
+        "position": {
+          "x": 11800,
+          "y": 4374
+        }
+      },
+      {
+        "id": "n260",
+        "type": "math_hypot",
+        "fields": {},
+        "position": {
+          "x": 12136,
+          "y": 4066
+        }
+      },
+      {
+        "id": "n261",
+        "type": "compare",
+        "fields": {
+          "OP": "LTE",
+          "B": 1.7
+        },
+        "position": {
+          "x": 12472,
+          "y": 4066
+        }
+      },
+      {
+        "id": "n262",
+        "type": "logic_op",
+        "fields": {
+          "OP": "AND"
+        },
+        "position": {
+          "x": 12808,
+          "y": 3802
+        }
+      },
+      {
+        "id": "n263",
+        "type": "branch",
+        "fields": {},
+        "position": {
+          "x": 13144,
+          "y": 3538
+        }
+      },
+      {
+        "id": "n264",
+        "type": "broadcast",
+        "fields": {
+          "MESSAGE": "选择2"
+        },
+        "position": {
+          "x": 13480,
+          "y": 3538
+        }
+      },
+      {
+        "id": "n265",
+        "type": "on_trigger_enter",
+        "fields": {
+          "ACTOR": "g-shard-1"
+        },
+        "position": {
+          "x": 5080,
+          "y": 5336
+        }
+      },
+      {
+        "id": "n266",
+        "type": "get_var",
+        "fields": {
+          "VAR": "collected"
+        },
+        "position": {
+          "x": 4408,
+          "y": 5644
+        }
+      },
+      {
+        "id": "n267",
+        "type": "bit_test",
+        "fields": {
+          "index": 1
+        },
+        "position": {
+          "x": 4744,
+          "y": 5644
+        }
+      },
+      {
+        "id": "n268",
+        "type": "not",
+        "fields": {},
+        "position": {
+          "x": 5080,
+          "y": 5644
+        }
+      },
+      {
+        "id": "n269",
+        "type": "branch",
+        "fields": {},
+        "position": {
+          "x": 5416,
+          "y": 5336
+        }
+      },
+      {
+        "id": "n270",
+        "type": "get_var",
+        "fields": {
+          "VAR": "collected"
+        },
+        "position": {
+          "x": 5080,
+          "y": 5862
+        }
+      },
+      {
+        "id": "n271",
+        "type": "arithmetic",
+        "fields": {
+          "OP": "ADD",
+          "B": 2
+        },
+        "position": {
+          "x": 5416,
+          "y": 5644
+        }
+      },
+      {
+        "id": "n272",
+        "type": "set_var",
+        "fields": {
+          "VAR": "collected"
+        },
+        "position": {
+          "x": 5752,
+          "y": 5336
+        }
+      },
+      {
+        "id": "n273",
+        "type": "get_var",
+        "fields": {
+          "VAR": "tracked"
+        },
+        "position": {
+          "x": 5080,
+          "y": 6126
+        }
+      },
+      {
+        "id": "n274",
+        "type": "compare",
+        "fields": {
+          "OP": "EQ",
+          "B": 1
+        },
+        "position": {
+          "x": 5416,
+          "y": 5952
+        }
+      },
+      {
+        "id": "n275",
+        "type": "number",
+        "fields": {
+          "NUM": -1
+        },
+        "position": {
+          "x": 5416,
+          "y": 6260
+        }
+      },
+      {
+        "id": "n276",
+        "type": "get_var",
+        "fields": {
+          "VAR": "tracked"
+        },
+        "position": {
+          "x": 5416,
+          "y": 6524
+        }
+      },
+      {
+        "id": "n277",
+        "type": "select_value",
+        "fields": {},
+        "position": {
+          "x": 5752,
+          "y": 5644
+        }
+      },
+      {
+        "id": "n278",
+        "type": "set_var",
+        "fields": {
+          "VAR": "tracked"
+        },
+        "position": {
+          "x": 6088,
+          "y": 5336
+        }
+      },
+      {
+        "id": "n279",
+        "type": "set_var",
+        "fields": {
+          "VAR": "_toast",
+          "VALUE": 1.7
+        },
+        "position": {
+          "x": 6424,
+          "y": 5336
+        }
+      },
+      {
+        "id": "n280",
+        "type": "set_hud",
+        "fields": {
+          "SLOT": "拾取",
+          "TEXT": "北岭 · 星晶 +1"
+        },
+        "position": {
+          "x": 6760,
+          "y": 5336
+        }
+      },
+      {
+        "id": "n281",
+        "type": "broadcast",
+        "fields": {
+          "MESSAGE": "更新任务"
+        },
+        "position": {
+          "x": 7096,
+          "y": 5336
+        }
+      },
+      {
+        "id": "n282",
+        "type": "get_var",
+        "fields": {
+          "VAR": "_count"
+        },
+        "position": {
+          "x": 6760,
+          "y": 5642
+        }
+      },
+      {
+        "id": "n283",
+        "type": "format_text",
+        "fields": {
+          "TEMPLATE": "wolf.pickup target=g-shard-1 count=$A"
+        },
+        "position": {
+          "x": 7096,
+          "y": 5598
+        }
+      },
+      {
+        "id": "n284",
+        "type": "log",
+        "fields": {},
+        "position": {
+          "x": 7432,
+          "y": 5336
+        }
+      },
+      {
+        "id": "n285",
+        "type": "get_var",
+        "fields": {
+          "VAR": "collected"
+        },
+        "position": {
+          "x": 6760,
+          "y": 6082
+        }
+      },
+      {
+        "id": "n286",
+        "type": "compare",
+        "fields": {
+          "OP": "EQ",
+          "B": 7
+        },
+        "position": {
+          "x": 7096,
+          "y": 6082
+        }
+      },
+      {
+        "id": "n287",
+        "type": "get_var",
+        "fields": {
+          "VAR": "_expanded"
+        },
+        "position": {
+          "x": 7096,
+          "y": 6390
+        }
+      },
+      {
+        "id": "n288",
+        "type": "logic_op",
+        "fields": {
+          "OP": "AND"
+        },
+        "position": {
+          "x": 7432,
+          "y": 5598
+        }
+      },
+      {
+        "id": "n289",
+        "type": "branch",
+        "fields": {},
+        "position": {
+          "x": 7768,
+          "y": 5336
+        }
+      },
+      {
+        "id": "n290",
+        "type": "set_var",
+        "fields": {
+          "VAR": "_expanded",
+          "VALUE": "false"
+        },
+        "position": {
+          "x": 8104,
+          "y": 5336
+        }
+      },
+      {
+        "id": "n291",
+        "type": "broadcast",
+        "fields": {
+          "MESSAGE": "切换地图"
+        },
+        "position": {
+          "x": 8440,
+          "y": 5336
+        }
+      },
+      {
+        "id": "n292",
+        "type": "on_message",
+        "fields": {
+          "MESSAGE": "地图点击3"
+        },
+        "position": {
+          "x": 10120,
+          "y": 5458
+        }
+      },
+      {
+        "id": "n293",
+        "type": "get_var",
+        "fields": {
+          "VAR": "_expanded"
+        },
+        "position": {
+          "x": 9784,
+          "y": 5722
+        }
+      },
+      {
+        "id": "n294",
+        "type": "get_var",
+        "fields": {
+          "VAR": "_mx"
+        },
+        "position": {
+          "x": 8776,
+          "y": 5986
+        }
+      },
+      {
+        "id": "n295",
+        "type": "get_position",
+        "fields": {
+          "ACTOR": "g-shard-2"
+        },
+        "position": {
+          "x": 8776,
+          "y": 6250
+        }
+      },
+      {
+        "id": "n296",
+        "type": "arithmetic",
+        "fields": {
+          "OP": "SUB"
+        },
+        "position": {
+          "x": 9112,
+          "y": 5986
+        }
+      },
+      {
+        "id": "n297",
+        "type": "get_var",
+        "fields": {
+          "VAR": "_mz"
+        },
+        "position": {
+          "x": 8776,
+          "y": 6602
+        }
+      },
+      {
+        "id": "n298",
+        "type": "get_position",
+        "fields": {
+          "ACTOR": "g-shard-2"
+        },
+        "position": {
+          "x": 8776,
+          "y": 6866
+        }
+      },
+      {
+        "id": "n299",
+        "type": "arithmetic",
+        "fields": {
+          "OP": "SUB"
+        },
+        "position": {
+          "x": 9112,
+          "y": 6294
+        }
+      },
+      {
+        "id": "n300",
+        "type": "math_hypot",
+        "fields": {},
+        "position": {
+          "x": 9448,
+          "y": 5986
+        }
+      },
+      {
+        "id": "n301",
+        "type": "compare",
+        "fields": {
+          "OP": "LTE",
+          "B": 1.7
+        },
+        "position": {
+          "x": 9784,
+          "y": 5986
+        }
+      },
+      {
+        "id": "n302",
+        "type": "logic_op",
+        "fields": {
+          "OP": "AND"
+        },
+        "position": {
+          "x": 10120,
+          "y": 5722
+        }
+      },
+      {
+        "id": "n303",
+        "type": "branch",
+        "fields": {},
+        "position": {
+          "x": 10456,
+          "y": 5458
+        }
+      },
+      {
+        "id": "n304",
+        "type": "broadcast",
+        "fields": {
+          "MESSAGE": "选择3"
+        },
+        "position": {
+          "x": 10792,
+          "y": 5458
+        }
+      },
+      {
+        "id": "n305",
+        "type": "on_trigger_enter",
+        "fields": {
+          "ACTOR": "g-shard-2"
+        },
+        "position": {
+          "x": 712,
+          "y": 5940
+        }
+      },
+      {
+        "id": "n306",
+        "type": "get_var",
+        "fields": {
+          "VAR": "collected"
+        },
+        "position": {
+          "x": 40,
+          "y": 6248
+        }
+      },
+      {
+        "id": "n307",
+        "type": "bit_test",
+        "fields": {
+          "index": 2
+        },
+        "position": {
+          "x": 376,
+          "y": 6248
+        }
+      },
+      {
+        "id": "n308",
+        "type": "not",
+        "fields": {},
+        "position": {
+          "x": 712,
+          "y": 6248
+        }
+      },
+      {
+        "id": "n309",
+        "type": "branch",
+        "fields": {},
+        "position": {
+          "x": 1048,
+          "y": 5940
+        }
+      },
+      {
+        "id": "n310",
+        "type": "get_var",
+        "fields": {
+          "VAR": "collected"
+        },
+        "position": {
+          "x": 712,
+          "y": 6466
+        }
+      },
+      {
+        "id": "n311",
+        "type": "arithmetic",
+        "fields": {
+          "OP": "ADD",
+          "B": 4
+        },
+        "position": {
+          "x": 1048,
+          "y": 6248
+        }
+      },
+      {
+        "id": "n312",
+        "type": "set_var",
+        "fields": {
+          "VAR": "collected"
+        },
+        "position": {
+          "x": 1384,
+          "y": 5940
+        }
+      },
+      {
+        "id": "n313",
+        "type": "get_var",
+        "fields": {
+          "VAR": "tracked"
+        },
+        "position": {
+          "x": 712,
+          "y": 6730
+        }
+      },
+      {
+        "id": "n314",
+        "type": "compare",
+        "fields": {
+          "OP": "EQ",
+          "B": 2
+        },
+        "position": {
+          "x": 1048,
+          "y": 6556
+        }
+      },
+      {
+        "id": "n315",
+        "type": "number",
+        "fields": {
+          "NUM": -1
+        },
+        "position": {
+          "x": 1048,
+          "y": 6864
+        }
+      },
+      {
+        "id": "n316",
+        "type": "get_var",
+        "fields": {
+          "VAR": "tracked"
+        },
+        "position": {
+          "x": 1048,
+          "y": 7128
+        }
+      },
+      {
+        "id": "n317",
+        "type": "select_value",
+        "fields": {},
+        "position": {
+          "x": 1384,
+          "y": 6248
+        }
+      },
+      {
+        "id": "n318",
+        "type": "set_var",
+        "fields": {
+          "VAR": "tracked"
+        },
+        "position": {
+          "x": 1720,
+          "y": 5940
+        }
+      },
+      {
+        "id": "n319",
+        "type": "set_var",
+        "fields": {
+          "VAR": "_toast",
+          "VALUE": 1.7
+        },
+        "position": {
+          "x": 2056,
+          "y": 5940
+        }
+      },
+      {
+        "id": "n320",
+        "type": "set_hud",
+        "fields": {
+          "SLOT": "拾取",
+          "TEXT": "东坡 · 星晶 +1"
+        },
+        "position": {
+          "x": 2392,
+          "y": 5940
+        }
+      },
+      {
+        "id": "n321",
+        "type": "broadcast",
+        "fields": {
+          "MESSAGE": "更新任务"
+        },
+        "position": {
+          "x": 2728,
+          "y": 5940
+        }
+      },
+      {
+        "id": "n322",
+        "type": "get_var",
+        "fields": {
+          "VAR": "_count"
+        },
+        "position": {
+          "x": 2392,
+          "y": 6246
+        }
+      },
+      {
+        "id": "n323",
+        "type": "format_text",
+        "fields": {
+          "TEMPLATE": "wolf.pickup target=g-shard-2 count=$A"
+        },
+        "position": {
+          "x": 2728,
+          "y": 6202
+        }
+      },
+      {
+        "id": "n324",
+        "type": "log",
+        "fields": {},
+        "position": {
+          "x": 3064,
+          "y": 5940
+        }
+      },
+      {
+        "id": "n325",
+        "type": "get_var",
+        "fields": {
+          "VAR": "collected"
+        },
+        "position": {
+          "x": 2392,
+          "y": 6686
+        }
+      },
+      {
+        "id": "n326",
+        "type": "compare",
+        "fields": {
+          "OP": "EQ",
+          "B": 7
+        },
+        "position": {
+          "x": 2728,
+          "y": 6686
+        }
+      },
+      {
+        "id": "n327",
+        "type": "get_var",
+        "fields": {
+          "VAR": "_expanded"
+        },
+        "position": {
+          "x": 2728,
+          "y": 6994
+        }
+      },
+      {
+        "id": "n328",
+        "type": "logic_op",
+        "fields": {
+          "OP": "AND"
+        },
+        "position": {
+          "x": 3064,
+          "y": 6202
+        }
+      },
+      {
+        "id": "n329",
+        "type": "branch",
+        "fields": {},
+        "position": {
+          "x": 3400,
+          "y": 5940
+        }
+      },
+      {
+        "id": "n330",
+        "type": "set_var",
+        "fields": {
+          "VAR": "_expanded",
+          "VALUE": "false"
+        },
+        "position": {
+          "x": 3736,
+          "y": 5940
+        }
+      },
+      {
+        "id": "n331",
+        "type": "broadcast",
+        "fields": {
+          "MESSAGE": "切换地图"
+        },
+        "position": {
+          "x": 4072,
+          "y": 5940
+        }
+      },
+      {
+        "id": "n332",
+        "type": "on_interact",
+        "fields": {},
+        "position": {
+          "x": 11464,
+          "y": 5458
+        }
+      },
+      {
+        "id": "n333",
+        "type": "equals",
+        "fields": {
+          "B": "g-wolf-elder-0001"
+        },
+        "position": {
+          "x": 11464,
+          "y": 5720
+        }
+      },
+      {
+        "id": "n334",
+        "type": "branch",
+        "fields": {},
+        "position": {
+          "x": 11800,
+          "y": 5458
+        }
+      },
+      {
+        "id": "n335",
+        "type": "get_var",
+        "fields": {
+          "VAR": "collected"
+        },
+        "position": {
+          "x": 11128,
+          "y": 5982
+        }
+      },
+      {
+        "id": "n336",
+        "type": "compare",
+        "fields": {
+          "OP": "EQ",
+          "B": 7
+        },
+        "position": {
+          "x": 11464,
+          "y": 5982
+        }
+      },
+      {
+        "id": "n337",
+        "type": "get_var",
+        "fields": {
+          "VAR": "remaining"
+        },
+        "position": {
+          "x": 11128,
+          "y": 6290
+        }
+      },
+      {
+        "id": "n338",
+        "type": "compare",
+        "fields": {
+          "OP": "GT",
+          "B": 0
+        },
+        "position": {
+          "x": 11464,
+          "y": 6290
+        }
+      },
+      {
+        "id": "n339",
+        "type": "logic_op",
+        "fields": {
+          "OP": "AND"
+        },
+        "position": {
+          "x": 11800,
+          "y": 5720
+        }
+      },
+      {
+        "id": "n340",
+        "type": "branch",
+        "fields": {},
+        "position": {
+          "x": 12136,
+          "y": 5458
+        }
+      },
+      {
+        "id": "n341",
+        "type": "win",
+        "fields": {},
+        "position": {
+          "x": 12472,
+          "y": 5458
+        }
+      },
+      {
+        "id": "n342",
+        "type": "get_var",
+        "fields": {
+          "VAR": "_count"
+        },
+        "position": {
+          "x": 11464,
+          "y": 6964
+        }
+      },
+      {
+        "id": "n343",
+        "type": "arithmetic",
+        "fields": {
+          "A": 3,
+          "OP": "SUB"
+        },
+        "position": {
+          "x": 11800,
+          "y": 6964
+        }
+      },
+      {
+        "id": "n344",
+        "type": "format_text",
+        "fields": {
+          "TEMPLATE": "长老：还差 $A 枚星晶"
+        },
+        "position": {
+          "x": 12136,
+          "y": 6964
+        }
+      },
+      {
+        "id": "n345",
+        "type": "set_hud",
+        "fields": {
+          "SLOT": "提示"
+        },
+        "position": {
+          "x": 12472,
+          "y": 6658
+        }
+      },
+      {
+        "id": "n346",
+        "type": "on_tick",
+        "fields": {},
+        "position": {
+          "x": 4408,
+          "y": 6948
+        }
+      },
+      {
+        "id": "n347",
+        "type": "controller_state",
+        "fields": {},
+        "position": {
+          "x": 4408,
+          "y": 7254
+        }
+      },
+      {
+        "id": "n348",
+        "type": "set_hud",
+        "fields": {
+          "SLOT": "朝向"
+        },
+        "position": {
+          "x": 4744,
+          "y": 6948
+        }
+      },
+      {
+        "id": "n349",
+        "type": "get_var",
+        "fields": {
+          "VAR": "_expanded"
+        },
+        "position": {
+          "x": 4408,
+          "y": 7560
+        }
+      },
+      {
+        "id": "n350",
+        "type": "input_frame",
+        "fields": {},
+        "position": {
+          "x": 4408,
+          "y": 7824
+        }
+      },
+      {
+        "id": "n351",
+        "type": "logic_op",
+        "fields": {
+          "OP": "AND"
+        },
+        "position": {
+          "x": 4744,
+          "y": 7254
+        }
+      },
+      {
+        "id": "n352",
+        "type": "branch",
+        "fields": {},
+        "position": {
+          "x": 5080,
+          "y": 6948
+        }
+      },
+      {
+        "id": "n353",
+        "type": "set_var",
+        "fields": {
+          "VAR": "_expanded",
+          "VALUE": "false"
+        },
+        "position": {
+          "x": 5416,
+          "y": 6948
+        }
+      },
+      {
+        "id": "n354",
+        "type": "broadcast",
+        "fields": {
+          "MESSAGE": "切换地图"
+        },
+        "position": {
+          "x": 5752,
+          "y": 6948
+        }
+      },
+      {
+        "id": "n355",
+        "type": "on_tick",
+        "fields": {},
+        "position": {
+          "x": 6760,
+          "y": 7378
+        }
+      },
+      {
+        "id": "n356",
+        "type": "mouse_wheel",
+        "fields": {},
+        "position": {
+          "x": 6088,
+          "y": 7904
+        }
+      },
+      {
+        "id": "n357",
+        "type": "get_var",
+        "fields": {
+          "VAR": "_expanded"
+        },
+        "position": {
+          "x": 6424,
+          "y": 7640
+        }
+      },
+      {
+        "id": "n358",
+        "type": "compare",
+        "fields": {
+          "OP": "NEQ",
+          "B": 0
+        },
+        "position": {
+          "x": 6424,
+          "y": 7904
+        }
+      },
+      {
+        "id": "n359",
+        "type": "logic_op",
+        "fields": {
+          "OP": "AND"
+        },
+        "position": {
+          "x": 6760,
+          "y": 7640
+        }
+      },
+      {
+        "id": "n360",
+        "type": "branch",
+        "fields": {},
+        "position": {
+          "x": 7096,
+          "y": 7378
+        }
+      },
+      {
+        "id": "n361",
+        "type": "compare",
+        "fields": {
+          "OP": "LT",
+          "B": 0
+        },
+        "position": {
+          "x": 6760,
+          "y": 7948
+        }
+      },
+      {
+        "id": "n362",
+        "type": "number",
+        "fields": {
+          "NUM": 1
+        },
+        "position": {
+          "x": 6760,
+          "y": 8256
+        }
+      },
+      {
+        "id": "n363",
+        "type": "number",
+        "fields": {
+          "NUM": -1
+        },
+        "position": {
+          "x": 6760,
+          "y": 8520
+        }
+      },
+      {
+        "id": "n364",
+        "type": "select_value",
+        "fields": {},
+        "position": {
+          "x": 7096,
+          "y": 7686
+        }
+      },
+      {
+        "id": "n365",
+        "type": "set_var",
+        "fields": {
+          "VAR": "_step"
+        },
+        "position": {
+          "x": 7432,
+          "y": 7378
+        }
+      },
+      {
+        "id": "n366",
+        "type": "repeat",
+        "fields": {
+          "TIMES": 4
+        },
+        "position": {
+          "x": 7768,
+          "y": 7378
+        }
+      },
+      {
+        "id": "n367",
+        "type": "get_var",
+        "fields": {
+          "VAR": "tracked"
+        },
+        "position": {
+          "x": 6760,
+          "y": 8784
+        }
+      },
+      {
+        "id": "n368",
+        "type": "get_var",
+        "fields": {
+          "VAR": "_step"
+        },
+        "position": {
+          "x": 6760,
+          "y": 9048
+        }
+      },
+      {
+        "id": "n369",
+        "type": "arithmetic",
+        "fields": {
+          "OP": "ADD"
+        },
+        "position": {
+          "x": 7096,
+          "y": 7992
+        }
+      },
+      {
+        "id": "n370",
+        "type": "arithmetic",
+        "fields": {
+          "OP": "ADD",
+          "B": 1
+        },
+        "position": {
+          "x": 7432,
+          "y": 7686
+        }
+      },
+      {
+        "id": "n371",
+        "type": "arithmetic",
+        "fields": {
+          "OP": "MOD",
+          "B": 4
+        },
+        "position": {
+          "x": 7768,
+          "y": 7686
+        }
+      },
+      {
+        "id": "n372",
+        "type": "set_var",
+        "fields": {
+          "VAR": "tracked"
+        },
+        "position": {
+          "x": 8104,
+          "y": 7378
+        }
+      },
+      {
+        "id": "n373",
+        "type": "get_var",
+        "fields": {
+          "VAR": "tracked"
+        },
+        "position": {
+          "x": 7768,
+          "y": 7994
+        }
+      },
+      {
+        "id": "n374",
+        "type": "arithmetic",
+        "fields": {
+          "OP": "SUB",
+          "B": 1
+        },
+        "position": {
+          "x": 8104,
+          "y": 7686
+        }
+      },
+      {
+        "id": "n375",
+        "type": "set_var",
+        "fields": {
+          "VAR": "tracked"
+        },
+        "position": {
+          "x": 8440,
+          "y": 7378
+        }
+      },
+      {
+        "id": "n376",
+        "type": "get_var",
+        "fields": {
+          "VAR": "tracked"
+        },
+        "position": {
+          "x": 6760,
+          "y": 9312
+        }
+      },
+      {
+        "id": "n377",
+        "type": "compare",
+        "fields": {
+          "OP": "EQ",
+          "B": 0
+        },
+        "position": {
+          "x": 7096,
+          "y": 8300
+        }
+      },
+      {
+        "id": "n378",
+        "type": "get_var",
+        "fields": {
+          "VAR": "collected"
+        },
+        "position": {
+          "x": 6760,
+          "y": 9576
+        }
+      },
+      {
+        "id": "n379",
+        "type": "bit_test",
+        "fields": {
+          "index": 0
+        },
+        "position": {
+          "x": 7096,
+          "y": 8608
+        }
+      },
+      {
+        "id": "n380",
+        "type": "logic_op",
+        "fields": {
+          "OP": "AND"
+        },
+        "position": {
+          "x": 7432,
+          "y": 8258
+        }
+      },
+      {
+        "id": "n381",
+        "type": "get_var",
+        "fields": {
+          "VAR": "tracked"
+        },
+        "position": {
+          "x": 6760,
+          "y": 9840
+        }
+      },
+      {
+        "id": "n382",
+        "type": "compare",
+        "fields": {
+          "OP": "EQ",
+          "B": 1
+        },
+        "position": {
+          "x": 7096,
+          "y": 8870
+        }
+      },
+      {
+        "id": "n383",
+        "type": "get_var",
+        "fields": {
+          "VAR": "collected"
+        },
+        "position": {
+          "x": 6760,
+          "y": 10104
+        }
+      },
+      {
+        "id": "n384",
+        "type": "bit_test",
+        "fields": {
+          "index": 1
+        },
+        "position": {
+          "x": 7096,
+          "y": 9178
+        }
+      },
+      {
+        "id": "n385",
+        "type": "logic_op",
+        "fields": {
+          "OP": "AND"
+        },
+        "position": {
+          "x": 7432,
+          "y": 8566
+        }
+      },
+      {
+        "id": "n386",
+        "type": "logic_op",
+        "fields": {
+          "OP": "OR"
+        },
+        "position": {
+          "x": 7768,
+          "y": 8258
+        }
+      },
+      {
+        "id": "n387",
+        "type": "get_var",
+        "fields": {
+          "VAR": "tracked"
+        },
+        "position": {
+          "x": 7096,
+          "y": 9440
+        }
+      },
+      {
+        "id": "n388",
+        "type": "compare",
+        "fields": {
+          "OP": "EQ",
+          "B": 2
+        },
+        "position": {
+          "x": 7432,
+          "y": 8874
+        }
+      },
+      {
+        "id": "n389",
+        "type": "get_var",
+        "fields": {
+          "VAR": "collected"
+        },
+        "position": {
+          "x": 7096,
+          "y": 9704
+        }
+      },
+      {
+        "id": "n390",
+        "type": "bit_test",
+        "fields": {
+          "index": 2
+        },
+        "position": {
+          "x": 7432,
+          "y": 9182
+        }
+      },
+      {
+        "id": "n391",
+        "type": "logic_op",
+        "fields": {
+          "OP": "AND"
+        },
+        "position": {
+          "x": 7768,
+          "y": 8566
+        }
+      },
+      {
+        "id": "n392",
+        "type": "logic_op",
+        "fields": {
+          "OP": "OR"
+        },
+        "position": {
+          "x": 8104,
+          "y": 7994
+        }
+      },
+      {
+        "id": "n393",
+        "type": "not",
+        "fields": {},
+        "position": {
+          "x": 8440,
+          "y": 7686
+        }
+      },
+      {
+        "id": "n394",
+        "type": "branch",
+        "fields": {},
+        "position": {
+          "x": 8776,
+          "y": 7378
+        }
+      },
+      {
+        "id": "n395",
+        "type": "break",
+        "fields": {},
+        "position": {
+          "x": 9112,
+          "y": 7378
+        }
+      },
+      {
+        "id": "n396",
+        "type": "on_tick",
+        "fields": {},
+        "position": {
+          "x": 376,
+          "y": 7552
+        }
+      },
+      {
+        "id": "n397",
+        "type": "get_var",
+        "fields": {
+          "VAR": "_toast"
+        },
+        "position": {
+          "x": 40,
+          "y": 7814
+        }
+      },
+      {
+        "id": "n398",
+        "type": "compare",
+        "fields": {
+          "OP": "GT",
+          "B": 0
+        },
+        "position": {
+          "x": 376,
+          "y": 7814
+        }
+      },
+      {
+        "id": "n399",
+        "type": "branch",
+        "fields": {},
+        "position": {
+          "x": 712,
+          "y": 7552
+        }
+      },
+      {
+        "id": "n400",
+        "type": "change_var",
+        "fields": {
+          "VAR": "_toast",
+          "OP": "SUB"
+        },
+        "position": {
+          "x": 1048,
+          "y": 7552
+        }
+      },
+      {
+        "id": "n401",
+        "type": "get_var",
+        "fields": {
+          "VAR": "_toast"
+        },
+        "position": {
+          "x": 712,
+          "y": 7906
+        }
+      },
+      {
+        "id": "n402",
+        "type": "compare",
+        "fields": {
+          "OP": "LTE",
+          "B": 0
+        },
+        "position": {
+          "x": 1048,
+          "y": 7906
+        }
+      },
+      {
+        "id": "n403",
+        "type": "branch",
+        "fields": {},
+        "position": {
+          "x": 1384,
+          "y": 7552
+        }
+      },
+      {
+        "id": "n404",
+        "type": "set_hud",
+        "fields": {
+          "SLOT": "拾取",
+          "TEXT": ""
+        },
+        "position": {
+          "x": 1720,
+          "y": 7552
+        }
+      },
+      {
+        "id": "n405",
+        "type": "on_tick",
+        "fields": {},
+        "position": {
+          "x": 10120,
+          "y": 7378
+        }
+      },
+      {
+        "id": "n406",
+        "type": "get_var",
+        "fields": {
+          "VAR": "_debug"
+        },
+        "position": {
+          "x": 10120,
+          "y": 7640
+        }
+      },
+      {
+        "id": "n407",
+        "type": "branch",
+        "fields": {},
+        "position": {
+          "x": 10456,
+          "y": 7378
+        }
+      },
+      {
+        "id": "n408",
+        "type": "input_modifiers",
+        "fields": {},
+        "position": {
+          "x": 9448,
+          "y": 8168
+        }
+      },
+      {
+        "id": "n409",
+        "type": "select_value",
+        "fields": {
+          "A": "CTRL ",
+          "B": ""
+        },
+        "position": {
+          "x": 9784,
+          "y": 8168
+        }
+      },
+      {
+        "id": "n410",
+        "type": "input_modifiers",
+        "fields": {},
+        "position": {
+          "x": 9448,
+          "y": 8650
+        }
+      },
+      {
+        "id": "n411",
+        "type": "select_value",
+        "fields": {
+          "A": "SHIFT ",
+          "B": ""
+        },
+        "position": {
+          "x": 9784,
+          "y": 8474
+        }
+      },
+      {
+        "id": "n412",
+        "type": "input_modifiers",
+        "fields": {},
+        "position": {
+          "x": 9448,
+          "y": 9132
+        }
+      },
+      {
+        "id": "n413",
+        "type": "select_value",
+        "fields": {
+          "A": "ALT ",
+          "B": ""
+        },
+        "position": {
+          "x": 9784,
+          "y": 8780
+        }
+      },
+      {
+        "id": "n414",
+        "type": "input_modifiers",
+        "fields": {},
+        "position": {
+          "x": 9448,
+          "y": 9614
+        }
+      },
+      {
+        "id": "n415",
+        "type": "select_value",
+        "fields": {
+          "A": "META ",
+          "B": ""
+        },
+        "position": {
+          "x": 9784,
+          "y": 9086
+        }
+      },
+      {
+        "id": "n416",
+        "type": "input_modifiers",
+        "fields": {},
+        "position": {
+          "x": 9448,
+          "y": 10096
+        }
+      },
+      {
+        "id": "n417",
+        "type": "select_value",
+        "fields": {
+          "A": "CAPS_LOCK ",
+          "B": ""
+        },
+        "position": {
+          "x": 9784,
+          "y": 9392
+        }
+      },
+      {
+        "id": "n418",
+        "type": "input_modifiers",
+        "fields": {},
+        "position": {
+          "x": 9448,
+          "y": 10578
+        }
+      },
+      {
+        "id": "n419",
+        "type": "select_value",
+        "fields": {
+          "A": "NUM_LOCK ",
+          "B": ""
+        },
+        "position": {
+          "x": 9784,
+          "y": 9698
+        }
+      },
+      {
+        "id": "n420",
+        "type": "format_text",
+        "fields": {
+          "TEMPLATE": "$A$B$C$D$E$F"
+        },
+        "position": {
+          "x": 10120,
+          "y": 8168
+        }
+      },
+      {
+        "id": "n421",
+        "type": "get_var",
+        "fields": {
+          "VAR": "_last"
+        },
+        "position": {
+          "x": 10120,
+          "y": 7904
+        }
+      },
+      {
+        "id": "n422",
+        "type": "mouse_state",
+        "fields": {},
+        "position": {
+          "x": 9784,
+          "y": 10004
+        }
+      },
+      {
+        "id": "n423",
+        "type": "mouse_delta",
+        "fields": {},
+        "position": {
+          "x": 9784,
+          "y": 10398
+        }
+      },
+      {
+        "id": "n424",
+        "type": "mouse_delta",
+        "fields": {},
+        "position": {
+          "x": 9784,
+          "y": 10660
+        }
+      },
+      {
+        "id": "n425",
+        "type": "mouse_wheel",
+        "fields": {},
+        "position": {
+          "x": 9784,
+          "y": 10922
+        }
+      },
+      {
+        "id": "n426",
+        "type": "format_text",
+        "fields": {
+          "TEMPLATE": "鼠标  $A    Δ $B, $C    滚轮 $D"
+        },
+        "position": {
+          "x": 10120,
+          "y": 8652
+        }
+      },
+      {
+        "id": "n427",
+        "type": "input_frame",
+        "fields": {},
+        "position": {
+          "x": 9784,
+          "y": 11184
+        }
+      },
+      {
+        "id": "n428",
+        "type": "input_stats",
+        "fields": {},
+        "position": {
+          "x": 9784,
+          "y": 11534
+        }
+      },
+      {
+        "id": "n429",
+        "type": "input_stats",
+        "fields": {},
+        "position": {
+          "x": 9784,
+          "y": 12060
+        }
+      },
+      {
+        "id": "n430",
+        "type": "input_stats",
+        "fields": {},
+        "position": {
+          "x": 9784,
+          "y": 12586
+        }
+      },
+      {
+        "id": "n431",
+        "type": "format_text",
+        "fields": {
+          "TEMPLATE": "输入帧 $A    队列 $B/$C    峰值 $D"
+        },
+        "position": {
+          "x": 10120,
+          "y": 9136
+        }
+      },
+      {
+        "id": "n432",
+        "type": "input_stats",
+        "fields": {},
+        "position": {
+          "x": 9784,
+          "y": 13112
+        }
+      },
+      {
+        "id": "n433",
+        "type": "input_stats",
+        "fields": {},
+        "position": {
+          "x": 9784,
+          "y": 13638
+        }
+      },
+      {
+        "id": "n434",
+        "type": "input_stats",
+        "fields": {},
+        "position": {
+          "x": 9784,
+          "y": 14164
+        }
+      },
+      {
+        "id": "n435",
+        "type": "format_text",
+        "fields": {
+          "TEMPLATE": "合并 $A    丢弃 $B    重置 $C"
+        },
+        "position": {
+          "x": 10120,
+          "y": 9620
+        }
+      },
+      {
+        "id": "n436",
+        "type": "input_stats",
+        "fields": {},
+        "position": {
+          "x": 9784,
+          "y": 14690
+        }
+      },
+      {
+        "id": "n437",
+        "type": "input_stats",
+        "fields": {},
+        "position": {
+          "x": 9784,
+          "y": 15216
+        }
+      },
+      {
+        "id": "n438",
+        "type": "format_text",
+        "fields": {
+          "TEMPLATE": "排队 $A ms    处理 $B ms"
+        },
+        "position": {
+          "x": 10120,
+          "y": 10104
+        }
+      },
+      {
+        "id": "n439",
+        "type": "format_text",
+        "fields": {
+          "TEMPLATE": "物理 / 逻辑  $A   $B\n$C\n$D\n$E\n$F"
+        },
+        "position": {
+          "x": 10456,
+          "y": 7684
+        }
+      },
+      {
+        "id": "n440",
+        "type": "set_hud",
+        "fields": {
+          "SLOT": "输入"
+        },
+        "position": {
+          "x": 10792,
+          "y": 7378
+        }
+      },
+      {
+        "id": "n441",
+        "type": "on_tick",
+        "fields": {},
+        "position": {
+          "x": 12136,
+          "y": 7608
+        }
+      },
+      {
+        "id": "n442",
+        "type": "get_var",
+        "fields": {
+          "VAR": "running"
+        },
+        "position": {
+          "x": 11800,
+          "y": 7916
+        }
+      },
+      {
+        "id": "n443",
+        "type": "get_var",
+        "fields": {
+          "VAR": "remaining"
+        },
+        "position": {
+          "x": 11128,
+          "y": 8180
+        }
+      },
+      {
+        "id": "n444",
+        "type": "arithmetic",
+        "fields": {
+          "OP": "SUB"
+        },
+        "position": {
+          "x": 11464,
+          "y": 8180
+        }
+      },
+      {
+        "id": "n445",
+        "type": "math_max",
+        "fields": {
+          "A": 0
+        },
+        "position": {
+          "x": 11800,
+          "y": 8180
+        }
+      },
+      {
+        "id": "n446",
+        "type": "get_var",
+        "fields": {
+          "VAR": "remaining"
+        },
+        "position": {
+          "x": 11800,
+          "y": 8442
+        }
+      },
+      {
+        "id": "n447",
+        "type": "select_value",
+        "fields": {},
+        "position": {
+          "x": 12136,
+          "y": 7916
+        }
+      },
+      {
+        "id": "n448",
+        "type": "set_var",
+        "fields": {
+          "VAR": "remaining"
+        },
+        "position": {
+          "x": 12472,
+          "y": 7608
+        }
+      },
+      {
+        "id": "n449",
+        "type": "broadcast",
+        "fields": {
+          "MESSAGE": "更新任务"
+        },
+        "position": {
+          "x": 12808,
+          "y": 7608
+        }
+      },
+      {
+        "id": "n450",
+        "type": "get_var",
+        "fields": {
+          "VAR": "remaining"
+        },
+        "position": {
+          "x": 12472,
+          "y": 7916
+        }
+      },
+      {
+        "id": "n451",
+        "type": "compare",
+        "fields": {
+          "OP": "LTE",
+          "B": 0
+        },
+        "position": {
+          "x": 12808,
+          "y": 7870
+        }
+      },
+      {
+        "id": "n452",
+        "type": "branch",
+        "fields": {},
+        "position": {
+          "x": 13144,
+          "y": 7608
+        }
+      },
+      {
+        "id": "n453",
+        "type": "lose",
+        "fields": {},
+        "position": {
+          "x": 13480,
+          "y": 7608
+        }
+      }
+    ],
+    "edges": [
+      {
+        "id": "e1",
+        "source": "n1",
+        "sourcePort": "then",
+        "target": "n2",
+        "targetPort": "exec"
+      },
+      {
+        "id": "e2",
+        "source": "n4",
+        "sourcePort": "value",
+        "target": "n5",
+        "targetPort": "COND"
+      },
+      {
+        "id": "e3",
+        "source": "n5",
+        "sourcePort": "value",
+        "target": "n6",
+        "targetPort": "TEXT"
+      },
+      {
+        "id": "e4",
+        "source": "n3",
+        "sourcePort": "then",
+        "target": "n6",
+        "targetPort": "exec"
+      },
+      {
+        "id": "e5",
+        "source": "n7",
+        "sourcePort": "value",
+        "target": "n8",
+        "targetPort": "COND"
+      },
+      {
+        "id": "e6",
+        "source": "n8",
+        "sourcePort": "value",
+        "target": "n9",
+        "targetPort": "TEXT"
+      },
+      {
+        "id": "e7",
+        "source": "n6",
+        "sourcePort": "then",
+        "target": "n9",
+        "targetPort": "exec"
+      },
+      {
+        "id": "e8",
+        "source": "n10",
+        "sourcePort": "value",
+        "target": "n11",
+        "targetPort": "TEXT"
+      },
+      {
+        "id": "e9",
+        "source": "n9",
+        "sourcePort": "then",
+        "target": "n11",
+        "targetPort": "exec"
+      },
+      {
+        "id": "e10",
+        "source": "n12",
+        "sourcePort": "value",
+        "target": "n13",
+        "targetPort": "NUM"
+      },
+      {
+        "id": "e11",
+        "source": "n13",
+        "sourcePort": "value",
+        "target": "n14",
+        "targetPort": "TEXT"
+      },
+      {
+        "id": "e12",
+        "source": "n11",
+        "sourcePort": "then",
+        "target": "n14",
+        "targetPort": "exec"
+      },
+      {
+        "id": "e13",
+        "source": "n16",
+        "sourcePort": "value",
+        "target": "n17",
+        "targetPort": "A"
+      },
+      {
+        "id": "e14",
+        "source": "n17",
+        "sourcePort": "value",
+        "target": "n18",
+        "targetPort": "COND"
+      },
+      {
+        "id": "e15",
+        "source": "n15",
+        "sourcePort": "value",
+        "target": "n19",
+        "targetPort": "COND"
+      },
+      {
+        "id": "e16",
+        "source": "n18",
+        "sourcePort": "value",
+        "target": "n19",
+        "targetPort": "A"
+      },
+      {
+        "id": "e17",
+        "source": "n19",
+        "sourcePort": "value",
+        "target": "n20",
+        "targetPort": "TEXT"
+      },
+      {
+        "id": "e18",
+        "source": "n14",
+        "sourcePort": "then",
+        "target": "n20",
+        "targetPort": "exec"
+      },
+      {
+        "id": "e19",
+        "source": "n21",
+        "sourcePort": "value",
+        "target": "n23",
+        "targetPort": "A"
+      },
+      {
+        "id": "e20",
+        "source": "n22",
+        "sourcePort": "value",
+        "target": "n23",
+        "targetPort": "B"
+      },
+      {
+        "id": "e21",
+        "source": "n23",
+        "sourcePort": "value",
+        "target": "n24",
+        "targetPort": "A"
+      },
+      {
+        "id": "e22",
+        "source": "n24",
+        "sourcePort": "value",
+        "target": "n25",
+        "targetPort": "COND"
+      },
+      {
+        "id": "e23",
+        "source": "n20",
+        "sourcePort": "then",
+        "target": "n25",
+        "targetPort": "exec"
+      },
+      {
+        "id": "e24",
+        "source": "n26",
+        "sourcePort": "value",
+        "target": "n27",
+        "targetPort": "VALUE"
+      },
+      {
+        "id": "e25",
+        "source": "n25",
+        "sourcePort": "then",
+        "target": "n27",
+        "targetPort": "exec"
+      },
+      {
+        "id": "e26",
+        "source": "n28",
+        "sourcePort": "value",
+        "target": "n29",
+        "targetPort": "A"
+      },
+      {
+        "id": "e27",
+        "source": "n29",
+        "sourcePort": "value",
+        "target": "n30",
+        "targetPort": "VALUE"
+      },
+      {
+        "id": "e28",
+        "source": "n27",
+        "sourcePort": "then",
+        "target": "n30",
+        "targetPort": "exec"
+      },
+      {
+        "id": "e29",
+        "source": "n31",
+        "sourcePort": "value",
+        "target": "n32",
+        "targetPort": "TEXT"
+      },
+      {
+        "id": "e30",
+        "source": "n30",
+        "sourcePort": "then",
+        "target": "n32",
+        "targetPort": "exec"
+      },
+      {
+        "id": "e31",
+        "source": "n32",
+        "sourcePort": "then",
+        "target": "n33",
+        "targetPort": "exec"
+      },
+      {
+        "id": "e32",
+        "source": "n33",
+        "sourcePort": "then",
+        "target": "n34",
+        "targetPort": "exec"
+      },
+      {
+        "id": "e33",
+        "source": "n34",
+        "sourcePort": "then",
+        "target": "n35",
+        "targetPort": "exec"
+      },
+      {
+        "id": "e34",
+        "source": "n36",
+        "sourcePort": "value",
+        "target": "n37",
+        "targetPort": "value"
+      },
+      {
+        "id": "e35",
+        "source": "n38",
+        "sourcePort": "value",
+        "target": "n39",
+        "targetPort": "A"
+      },
+      {
+        "id": "e36",
+        "source": "n40",
+        "sourcePort": "X",
+        "target": "n42",
+        "targetPort": "A"
+      },
+      {
+        "id": "e37",
+        "source": "n41",
+        "sourcePort": "Z",
+        "target": "n42",
+        "targetPort": "B"
+      },
+      {
+        "id": "e38",
+        "source": "n39",
+        "sourcePort": "value",
+        "target": "n42",
+        "targetPort": "C"
+      },
+      {
+        "id": "e39",
+        "source": "n37",
+        "sourcePort": "set",
+        "target": "n43",
+        "targetPort": "COND"
+      },
+      {
+        "id": "e40",
+        "source": "n42",
+        "sourcePort": "value",
+        "target": "n43",
+        "targetPort": "B"
+      },
+      {
+        "id": "e41",
+        "source": "n44",
+        "sourcePort": "value",
+        "target": "n45",
+        "targetPort": "value"
+      },
+      {
+        "id": "e42",
+        "source": "n46",
+        "sourcePort": "value",
+        "target": "n47",
+        "targetPort": "A"
+      },
+      {
+        "id": "e43",
+        "source": "n48",
+        "sourcePort": "X",
+        "target": "n50",
+        "targetPort": "A"
+      },
+      {
+        "id": "e44",
+        "source": "n49",
+        "sourcePort": "Z",
+        "target": "n50",
+        "targetPort": "B"
+      },
+      {
+        "id": "e45",
+        "source": "n47",
+        "sourcePort": "value",
+        "target": "n50",
+        "targetPort": "C"
+      },
+      {
+        "id": "e46",
+        "source": "n45",
+        "sourcePort": "set",
+        "target": "n51",
+        "targetPort": "COND"
+      },
+      {
+        "id": "e47",
+        "source": "n50",
+        "sourcePort": "value",
+        "target": "n51",
+        "targetPort": "B"
+      },
+      {
+        "id": "e48",
+        "source": "n52",
+        "sourcePort": "value",
+        "target": "n53",
+        "targetPort": "value"
+      },
+      {
+        "id": "e49",
+        "source": "n54",
+        "sourcePort": "value",
+        "target": "n55",
+        "targetPort": "A"
+      },
+      {
+        "id": "e50",
+        "source": "n56",
+        "sourcePort": "X",
+        "target": "n58",
+        "targetPort": "A"
+      },
+      {
+        "id": "e51",
+        "source": "n57",
+        "sourcePort": "Z",
+        "target": "n58",
+        "targetPort": "B"
+      },
+      {
+        "id": "e52",
+        "source": "n55",
+        "sourcePort": "value",
+        "target": "n58",
+        "targetPort": "C"
+      },
+      {
+        "id": "e53",
+        "source": "n53",
+        "sourcePort": "set",
+        "target": "n59",
+        "targetPort": "COND"
+      },
+      {
+        "id": "e54",
+        "source": "n58",
+        "sourcePort": "value",
+        "target": "n59",
+        "targetPort": "B"
+      },
+      {
+        "id": "e55",
+        "source": "n60",
+        "sourcePort": "value",
+        "target": "n61",
+        "targetPort": "A"
+      },
+      {
+        "id": "e56",
+        "source": "n62",
+        "sourcePort": "X",
+        "target": "n64",
+        "targetPort": "A"
+      },
+      {
+        "id": "e57",
+        "source": "n63",
+        "sourcePort": "Z",
+        "target": "n64",
+        "targetPort": "B"
+      },
+      {
+        "id": "e58",
+        "source": "n61",
+        "sourcePort": "value",
+        "target": "n64",
+        "targetPort": "C"
+      },
+      {
+        "id": "e59",
+        "source": "n43",
+        "sourcePort": "value",
+        "target": "n65",
+        "targetPort": "A"
+      },
+      {
+        "id": "e60",
+        "source": "n51",
+        "sourcePort": "value",
+        "target": "n65",
+        "targetPort": "B"
+      },
+      {
+        "id": "e61",
+        "source": "n59",
+        "sourcePort": "value",
+        "target": "n65",
+        "targetPort": "C"
+      },
+      {
+        "id": "e62",
+        "source": "n64",
+        "sourcePort": "value",
+        "target": "n65",
+        "targetPort": "D"
+      },
+      {
+        "id": "e63",
+        "source": "n65",
+        "sourcePort": "value",
+        "target": "n66",
+        "targetPort": "TEXT"
+      },
+      {
+        "id": "e64",
+        "source": "n35",
+        "sourcePort": "then",
+        "target": "n66",
+        "targetPort": "exec"
+      },
+      {
+        "id": "e65",
+        "source": "n68",
+        "sourcePort": "value",
+        "target": "n69",
+        "targetPort": "value"
+      },
+      {
+        "id": "e66",
+        "source": "n69",
+        "sourcePort": "set",
+        "target": "n72",
+        "targetPort": "COND"
+      },
+      {
+        "id": "e67",
+        "source": "n70",
+        "sourcePort": "value",
+        "target": "n72",
+        "targetPort": "A"
+      },
+      {
+        "id": "e68",
+        "source": "n71",
+        "sourcePort": "value",
+        "target": "n72",
+        "targetPort": "B"
+      },
+      {
+        "id": "e69",
+        "source": "n73",
+        "sourcePort": "Y",
+        "target": "n74",
+        "targetPort": "A"
+      },
+      {
+        "id": "e70",
+        "source": "n72",
+        "sourcePort": "value",
+        "target": "n74",
+        "targetPort": "B"
+      },
+      {
+        "id": "e71",
+        "source": "n74",
+        "sourcePort": "value",
+        "target": "n75",
+        "targetPort": "A"
+      },
+      {
+        "id": "e72",
+        "source": "n75",
+        "sourcePort": "value",
+        "target": "n76",
+        "targetPort": "COND"
+      },
+      {
+        "id": "e73",
+        "source": "n67",
+        "sourcePort": "then",
+        "target": "n76",
+        "targetPort": "exec"
+      },
+      {
+        "id": "e74",
+        "source": "n77",
+        "sourcePort": "X",
+        "target": "n79",
+        "targetPort": "X"
+      },
+      {
+        "id": "e75",
+        "source": "n72",
+        "sourcePort": "value",
+        "target": "n79",
+        "targetPort": "Y"
+      },
+      {
+        "id": "e76",
+        "source": "n78",
+        "sourcePort": "Z",
+        "target": "n79",
+        "targetPort": "Z"
+      },
+      {
+        "id": "e77",
+        "source": "n76",
+        "sourcePort": "then",
+        "target": "n79",
+        "targetPort": "exec"
+      },
+      {
+        "id": "e78",
+        "source": "n81",
+        "sourcePort": "value",
+        "target": "n82",
+        "targetPort": "value"
+      },
+      {
+        "id": "e79",
+        "source": "n82",
+        "sourcePort": "set",
+        "target": "n85",
+        "targetPort": "COND"
+      },
+      {
+        "id": "e80",
+        "source": "n83",
+        "sourcePort": "value",
+        "target": "n85",
+        "targetPort": "A"
+      },
+      {
+        "id": "e81",
+        "source": "n84",
+        "sourcePort": "value",
+        "target": "n85",
+        "targetPort": "B"
+      },
+      {
+        "id": "e82",
+        "source": "n86",
+        "sourcePort": "Y",
+        "target": "n87",
+        "targetPort": "A"
+      },
+      {
+        "id": "e83",
+        "source": "n85",
+        "sourcePort": "value",
+        "target": "n87",
+        "targetPort": "B"
+      },
+      {
+        "id": "e84",
+        "source": "n87",
+        "sourcePort": "value",
+        "target": "n88",
+        "targetPort": "A"
+      },
+      {
+        "id": "e85",
+        "source": "n88",
+        "sourcePort": "value",
+        "target": "n89",
+        "targetPort": "COND"
+      },
+      {
+        "id": "e86",
+        "source": "n80",
+        "sourcePort": "then",
+        "target": "n89",
+        "targetPort": "exec"
+      },
+      {
+        "id": "e87",
+        "source": "n90",
+        "sourcePort": "X",
+        "target": "n92",
+        "targetPort": "X"
+      },
+      {
+        "id": "e88",
+        "source": "n85",
+        "sourcePort": "value",
+        "target": "n92",
+        "targetPort": "Y"
+      },
+      {
+        "id": "e89",
+        "source": "n91",
+        "sourcePort": "Z",
+        "target": "n92",
+        "targetPort": "Z"
+      },
+      {
+        "id": "e90",
+        "source": "n89",
+        "sourcePort": "then",
+        "target": "n92",
+        "targetPort": "exec"
+      },
+      {
+        "id": "e91",
+        "source": "n94",
+        "sourcePort": "value",
+        "target": "n95",
+        "targetPort": "value"
+      },
+      {
+        "id": "e92",
+        "source": "n95",
+        "sourcePort": "set",
+        "target": "n98",
+        "targetPort": "COND"
+      },
+      {
+        "id": "e93",
+        "source": "n96",
+        "sourcePort": "value",
+        "target": "n98",
+        "targetPort": "A"
+      },
+      {
+        "id": "e94",
+        "source": "n97",
+        "sourcePort": "value",
+        "target": "n98",
+        "targetPort": "B"
+      },
+      {
+        "id": "e95",
+        "source": "n99",
+        "sourcePort": "Y",
+        "target": "n100",
+        "targetPort": "A"
+      },
+      {
+        "id": "e96",
+        "source": "n98",
+        "sourcePort": "value",
+        "target": "n100",
+        "targetPort": "B"
+      },
+      {
+        "id": "e97",
+        "source": "n100",
+        "sourcePort": "value",
+        "target": "n101",
+        "targetPort": "A"
+      },
+      {
+        "id": "e98",
+        "source": "n101",
+        "sourcePort": "value",
+        "target": "n102",
+        "targetPort": "COND"
+      },
+      {
+        "id": "e99",
+        "source": "n93",
+        "sourcePort": "then",
+        "target": "n102",
+        "targetPort": "exec"
+      },
+      {
+        "id": "e100",
+        "source": "n103",
+        "sourcePort": "X",
+        "target": "n105",
+        "targetPort": "X"
+      },
+      {
+        "id": "e101",
+        "source": "n98",
+        "sourcePort": "value",
+        "target": "n105",
+        "targetPort": "Y"
+      },
+      {
+        "id": "e102",
+        "source": "n104",
+        "sourcePort": "Z",
+        "target": "n105",
+        "targetPort": "Z"
+      },
+      {
+        "id": "e103",
+        "source": "n102",
+        "sourcePort": "then",
+        "target": "n105",
+        "targetPort": "exec"
+      },
+      {
+        "id": "e104",
+        "source": "n107",
+        "sourcePort": "value",
+        "target": "n108",
+        "targetPort": "COND"
+      },
+      {
+        "id": "e105",
+        "source": "n108",
+        "sourcePort": "value",
+        "target": "n109",
+        "targetPort": "value"
+      },
+      {
+        "id": "e106",
+        "source": "n106",
+        "sourcePort": "then",
+        "target": "n109",
+        "targetPort": "exec"
+      },
+      {
+        "id": "e107",
+        "source": "n110",
+        "sourcePort": "value",
+        "target": "n111",
+        "targetPort": "COND"
+      },
+      {
+        "id": "e108",
+        "source": "n111",
+        "sourcePort": "value",
+        "target": "n112",
+        "targetPort": "value"
+      },
+      {
+        "id": "e109",
+        "source": "n109",
+        "sourcePort": "then",
+        "target": "n112",
+        "targetPort": "exec"
+      },
+      {
+        "id": "e110",
+        "source": "n112",
+        "sourcePort": "then",
+        "target": "n113",
+        "targetPort": "exec"
+      },
+      {
+        "id": "e111",
+        "source": "n114",
+        "sourcePort": "scancode",
+        "target": "n115",
+        "targetPort": "A"
+      },
+      {
+        "id": "e112",
+        "source": "n114",
+        "sourcePort": "code",
+        "target": "n115",
+        "targetPort": "B"
+      },
+      {
+        "id": "e113",
+        "source": "n115",
+        "sourcePort": "value",
+        "target": "n116",
+        "targetPort": "VALUE"
+      },
+      {
+        "id": "e114",
+        "source": "n114",
+        "sourcePort": "then",
+        "target": "n116",
+        "targetPort": "exec"
+      },
+      {
+        "id": "e115",
+        "source": "n118",
+        "sourcePort": "value",
+        "target": "n119",
+        "targetPort": "A"
+      },
+      {
+        "id": "e116",
+        "source": "n119",
+        "sourcePort": "value",
+        "target": "n120",
+        "targetPort": "VALUE"
+      },
+      {
+        "id": "e117",
+        "source": "n117",
+        "sourcePort": "then",
+        "target": "n120",
+        "targetPort": "exec"
+      },
+      {
+        "id": "e118",
+        "source": "n120",
+        "sourcePort": "then",
+        "target": "n121",
+        "targetPort": "exec"
+      },
+      {
+        "id": "e119",
+        "source": "n123",
+        "sourcePort": "value",
+        "target": "n124",
+        "targetPort": "A"
+      },
+      {
+        "id": "e120",
+        "source": "n124",
+        "sourcePort": "value",
+        "target": "n125",
+        "targetPort": "VALUE"
+      },
+      {
+        "id": "e121",
+        "source": "n122",
+        "sourcePort": "then",
+        "target": "n125",
+        "targetPort": "exec"
+      },
+      {
+        "id": "e122",
+        "source": "n125",
+        "sourcePort": "then",
+        "target": "n126",
+        "targetPort": "exec"
+      },
+      {
+        "id": "e123",
+        "source": "n128",
+        "sourcePort": "value",
+        "target": "n129",
+        "targetPort": "COND"
+      },
+      {
+        "id": "e124",
+        "source": "n127",
+        "sourcePort": "then",
+        "target": "n129",
+        "targetPort": "exec"
+      },
+      {
+        "id": "e125",
+        "source": "n129",
+        "sourcePort": "then",
+        "target": "n130",
+        "targetPort": "exec"
+      },
+      {
+        "id": "e126",
+        "source": "n130",
+        "sourcePort": "then",
+        "target": "n131",
+        "targetPort": "exec"
+      },
+      {
+        "id": "e127",
+        "source": "n132",
+        "sourcePort": "then",
+        "target": "n133",
+        "targetPort": "exec"
+      },
+      {
+        "id": "e128",
+        "source": "n134",
+        "sourcePort": "then",
+        "target": "n135",
+        "targetPort": "exec"
+      },
+      {
+        "id": "e129",
+        "source": "n136",
+        "sourcePort": "then",
+        "target": "n137",
+        "targetPort": "exec"
+      },
+      {
+        "id": "e130",
+        "source": "n138",
+        "sourcePort": "then",
+        "target": "n139",
+        "targetPort": "exec"
+      },
+      {
+        "id": "e131",
+        "source": "n140",
+        "sourcePort": "then",
+        "target": "n141",
+        "targetPort": "exec"
+      },
+      {
+        "id": "e132",
+        "source": "n142",
+        "sourcePort": "then",
+        "target": "n143",
+        "targetPort": "exec"
+      },
+      {
+        "id": "e133",
+        "source": "n143",
+        "sourcePort": "then",
+        "target": "n144",
+        "targetPort": "exec"
+      },
+      {
+        "id": "e134",
+        "source": "n144",
+        "sourcePort": "then",
+        "target": "n145",
+        "targetPort": "exec"
+      },
+      {
+        "id": "e135",
+        "source": "n146",
+        "sourcePort": "then",
+        "target": "n147",
+        "targetPort": "exec"
+      },
+      {
+        "id": "e136",
+        "source": "n149",
+        "sourcePort": "value",
+        "target": "n150",
+        "targetPort": "value"
+      },
+      {
+        "id": "e137",
+        "source": "n150",
+        "sourcePort": "set",
+        "target": "n151",
+        "targetPort": "A"
+      },
+      {
+        "id": "e138",
+        "source": "n151",
+        "sourcePort": "value",
+        "target": "n152",
+        "targetPort": "COND"
+      },
+      {
+        "id": "e139",
+        "source": "n148",
+        "sourcePort": "then",
+        "target": "n152",
+        "targetPort": "exec"
+      },
+      {
+        "id": "e140",
+        "source": "n152",
+        "sourcePort": "then",
+        "target": "n153",
+        "targetPort": "exec"
+      },
+      {
+        "id": "e141",
+        "source": "n153",
+        "sourcePort": "then",
+        "target": "n154",
+        "targetPort": "exec"
+      },
+      {
+        "id": "e142",
+        "source": "n154",
+        "sourcePort": "then",
+        "target": "n155",
+        "targetPort": "exec"
+      },
+      {
+        "id": "e143",
+        "source": "n156",
+        "sourcePort": "then",
+        "target": "n157",
+        "targetPort": "exec"
+      },
+      {
+        "id": "e144",
+        "source": "n159",
+        "sourcePort": "value",
+        "target": "n160",
+        "targetPort": "value"
+      },
+      {
+        "id": "e145",
+        "source": "n160",
+        "sourcePort": "set",
+        "target": "n161",
+        "targetPort": "A"
+      },
+      {
+        "id": "e146",
+        "source": "n161",
+        "sourcePort": "value",
+        "target": "n162",
+        "targetPort": "COND"
+      },
+      {
+        "id": "e147",
+        "source": "n158",
+        "sourcePort": "then",
+        "target": "n162",
+        "targetPort": "exec"
+      },
+      {
+        "id": "e148",
+        "source": "n162",
+        "sourcePort": "then",
+        "target": "n163",
+        "targetPort": "exec"
+      },
+      {
+        "id": "e149",
+        "source": "n163",
+        "sourcePort": "then",
+        "target": "n164",
+        "targetPort": "exec"
+      },
+      {
+        "id": "e150",
+        "source": "n164",
+        "sourcePort": "then",
+        "target": "n165",
+        "targetPort": "exec"
+      },
+      {
+        "id": "e151",
+        "source": "n166",
+        "sourcePort": "then",
+        "target": "n167",
+        "targetPort": "exec"
+      },
+      {
+        "id": "e152",
+        "source": "n169",
+        "sourcePort": "value",
+        "target": "n170",
+        "targetPort": "value"
+      },
+      {
+        "id": "e153",
+        "source": "n170",
+        "sourcePort": "set",
+        "target": "n171",
+        "targetPort": "A"
+      },
+      {
+        "id": "e154",
+        "source": "n171",
+        "sourcePort": "value",
+        "target": "n172",
+        "targetPort": "COND"
+      },
+      {
+        "id": "e155",
+        "source": "n168",
+        "sourcePort": "then",
+        "target": "n172",
+        "targetPort": "exec"
+      },
+      {
+        "id": "e156",
+        "source": "n172",
+        "sourcePort": "then",
+        "target": "n173",
+        "targetPort": "exec"
+      },
+      {
+        "id": "e157",
+        "source": "n173",
+        "sourcePort": "then",
+        "target": "n174",
+        "targetPort": "exec"
+      },
+      {
+        "id": "e158",
+        "source": "n174",
+        "sourcePort": "then",
+        "target": "n175",
+        "targetPort": "exec"
+      },
+      {
+        "id": "e159",
+        "source": "n177",
+        "sourcePort": "value",
+        "target": "n178",
+        "targetPort": "COND"
+      },
+      {
+        "id": "e160",
+        "source": "n176",
+        "sourcePort": "then",
+        "target": "n178",
+        "targetPort": "exec"
+      },
+      {
+        "id": "e161",
+        "source": "n178",
+        "sourcePort": "then",
+        "target": "n179",
+        "targetPort": "exec"
+      },
+      {
+        "id": "e162",
+        "source": "n179",
+        "sourcePort": "then",
+        "target": "n180",
+        "targetPort": "exec"
+      },
+      {
+        "id": "e163",
+        "source": "n182",
+        "sourcePort": "value",
+        "target": "n184",
+        "targetPort": "A"
+      },
+      {
+        "id": "e164",
+        "source": "n183",
+        "sourcePort": "inside_viewport",
+        "target": "n184",
+        "targetPort": "B"
+      },
+      {
+        "id": "e165",
+        "source": "n184",
+        "sourcePort": "value",
+        "target": "n185",
+        "targetPort": "COND"
+      },
+      {
+        "id": "e166",
+        "source": "n181",
+        "sourcePort": "then",
+        "target": "n185",
+        "targetPort": "exec"
+      },
+      {
+        "id": "e167",
+        "source": "n186",
+        "sourcePort": "W",
+        "target": "n188",
+        "targetPort": "A"
+      },
+      {
+        "id": "e168",
+        "source": "n187",
+        "sourcePort": "H",
+        "target": "n188",
+        "targetPort": "B"
+      },
+      {
+        "id": "e169",
+        "source": "n188",
+        "sourcePort": "value",
+        "target": "n189",
+        "targetPort": "A"
+      },
+      {
+        "id": "e170",
+        "source": "n189",
+        "sourcePort": "value",
+        "target": "n190",
+        "targetPort": "VALUE"
+      },
+      {
+        "id": "e171",
+        "source": "n185",
+        "sourcePort": "then",
+        "target": "n190",
+        "targetPort": "exec"
+      },
+      {
+        "id": "e172",
+        "source": "n191",
+        "sourcePort": "value",
+        "target": "n192",
+        "targetPort": "A"
+      },
+      {
+        "id": "e173",
+        "source": "n192",
+        "sourcePort": "value",
+        "target": "n193",
+        "targetPort": "COND"
+      },
+      {
+        "id": "e174",
+        "source": "n190",
+        "sourcePort": "then",
+        "target": "n193",
+        "targetPort": "exec"
+      },
+      {
+        "id": "e175",
+        "source": "n186",
+        "sourcePort": "W",
+        "target": "n195",
+        "targetPort": "A"
+      },
+      {
+        "id": "e176",
+        "source": "n194",
+        "sourcePort": "X",
+        "target": "n196",
+        "targetPort": "A"
+      },
+      {
+        "id": "e177",
+        "source": "n195",
+        "sourcePort": "value",
+        "target": "n196",
+        "targetPort": "B"
+      },
+      {
+        "id": "e178",
+        "source": "n196",
+        "sourcePort": "value",
+        "target": "n197",
+        "targetPort": "A"
+      },
+      {
+        "id": "e179",
+        "source": "n197",
+        "sourcePort": "value",
+        "target": "n199",
+        "targetPort": "A"
+      },
+      {
+        "id": "e180",
+        "source": "n198",
+        "sourcePort": "value",
+        "target": "n199",
+        "targetPort": "B"
+      },
+      {
+        "id": "e181",
+        "source": "n199",
+        "sourcePort": "value",
+        "target": "n200",
+        "targetPort": "VALUE"
+      },
+      {
+        "id": "e182",
+        "source": "n193",
+        "sourcePort": "then",
+        "target": "n200",
+        "targetPort": "exec"
+      },
+      {
+        "id": "e183",
+        "source": "n187",
+        "sourcePort": "H",
+        "target": "n202",
+        "targetPort": "A"
+      },
+      {
+        "id": "e184",
+        "source": "n201",
+        "sourcePort": "Y",
+        "target": "n203",
+        "targetPort": "A"
+      },
+      {
+        "id": "e185",
+        "source": "n202",
+        "sourcePort": "value",
+        "target": "n203",
+        "targetPort": "B"
+      },
+      {
+        "id": "e186",
+        "source": "n203",
+        "sourcePort": "value",
+        "target": "n204",
+        "targetPort": "A"
+      },
+      {
+        "id": "e187",
+        "source": "n204",
+        "sourcePort": "value",
+        "target": "n206",
+        "targetPort": "A"
+      },
+      {
+        "id": "e188",
+        "source": "n205",
+        "sourcePort": "value",
+        "target": "n206",
+        "targetPort": "B"
+      },
+      {
+        "id": "e189",
+        "source": "n206",
+        "sourcePort": "value",
+        "target": "n207",
+        "targetPort": "B"
+      },
+      {
+        "id": "e190",
+        "source": "n207",
+        "sourcePort": "value",
+        "target": "n208",
+        "targetPort": "VALUE"
+      },
+      {
+        "id": "e191",
+        "source": "n200",
+        "sourcePort": "then",
+        "target": "n208",
+        "targetPort": "exec"
+      },
+      {
+        "id": "e192",
+        "source": "n208",
+        "sourcePort": "then",
+        "target": "n209",
+        "targetPort": "exec"
+      },
+      {
+        "id": "e193",
+        "source": "n209",
+        "sourcePort": "then",
+        "target": "n210",
+        "targetPort": "exec"
+      },
+      {
+        "id": "e194",
+        "source": "n210",
+        "sourcePort": "then",
+        "target": "n211",
+        "targetPort": "exec"
+      },
+      {
+        "id": "e195",
+        "source": "n214",
+        "sourcePort": "value",
+        "target": "n216",
+        "targetPort": "A"
+      },
+      {
+        "id": "e196",
+        "source": "n215",
+        "sourcePort": "X",
+        "target": "n216",
+        "targetPort": "B"
+      },
+      {
+        "id": "e197",
+        "source": "n217",
+        "sourcePort": "value",
+        "target": "n219",
+        "targetPort": "A"
+      },
+      {
+        "id": "e198",
+        "source": "n218",
+        "sourcePort": "Z",
+        "target": "n219",
+        "targetPort": "B"
+      },
+      {
+        "id": "e199",
+        "source": "n216",
+        "sourcePort": "value",
+        "target": "n220",
+        "targetPort": "A"
+      },
+      {
+        "id": "e200",
+        "source": "n219",
+        "sourcePort": "value",
+        "target": "n220",
+        "targetPort": "B"
+      },
+      {
+        "id": "e201",
+        "source": "n220",
+        "sourcePort": "value",
+        "target": "n221",
+        "targetPort": "A"
+      },
+      {
+        "id": "e202",
+        "source": "n213",
+        "sourcePort": "value",
+        "target": "n222",
+        "targetPort": "A"
+      },
+      {
+        "id": "e203",
+        "source": "n221",
+        "sourcePort": "value",
+        "target": "n222",
+        "targetPort": "B"
+      },
+      {
+        "id": "e204",
+        "source": "n222",
+        "sourcePort": "value",
+        "target": "n223",
+        "targetPort": "COND"
+      },
+      {
+        "id": "e205",
+        "source": "n212",
+        "sourcePort": "then",
+        "target": "n223",
+        "targetPort": "exec"
+      },
+      {
+        "id": "e206",
+        "source": "n223",
+        "sourcePort": "then",
+        "target": "n224",
+        "targetPort": "exec"
+      },
+      {
+        "id": "e207",
+        "source": "n226",
+        "sourcePort": "value",
+        "target": "n227",
+        "targetPort": "value"
+      },
+      {
+        "id": "e208",
+        "source": "n227",
+        "sourcePort": "set",
+        "target": "n228",
+        "targetPort": "A"
+      },
+      {
+        "id": "e209",
+        "source": "n228",
+        "sourcePort": "value",
+        "target": "n229",
+        "targetPort": "COND"
+      },
+      {
+        "id": "e210",
+        "source": "n225",
+        "sourcePort": "then",
+        "target": "n229",
+        "targetPort": "exec"
+      },
+      {
+        "id": "e211",
+        "source": "n230",
+        "sourcePort": "value",
+        "target": "n231",
+        "targetPort": "A"
+      },
+      {
+        "id": "e212",
+        "source": "n231",
+        "sourcePort": "value",
+        "target": "n232",
+        "targetPort": "VALUE"
+      },
+      {
+        "id": "e213",
+        "source": "n229",
+        "sourcePort": "then",
+        "target": "n232",
+        "targetPort": "exec"
+      },
+      {
+        "id": "e214",
+        "source": "n233",
+        "sourcePort": "value",
+        "target": "n234",
+        "targetPort": "A"
+      },
+      {
+        "id": "e215",
+        "source": "n234",
+        "sourcePort": "value",
+        "target": "n237",
+        "targetPort": "COND"
+      },
+      {
+        "id": "e216",
+        "source": "n235",
+        "sourcePort": "value",
+        "target": "n237",
+        "targetPort": "A"
+      },
+      {
+        "id": "e217",
+        "source": "n236",
+        "sourcePort": "value",
+        "target": "n237",
+        "targetPort": "B"
+      },
+      {
+        "id": "e218",
+        "source": "n237",
+        "sourcePort": "value",
+        "target": "n238",
+        "targetPort": "VALUE"
+      },
+      {
+        "id": "e219",
+        "source": "n232",
+        "sourcePort": "then",
+        "target": "n238",
+        "targetPort": "exec"
+      },
+      {
+        "id": "e220",
+        "source": "n238",
+        "sourcePort": "then",
+        "target": "n239",
+        "targetPort": "exec"
+      },
+      {
+        "id": "e221",
+        "source": "n239",
+        "sourcePort": "then",
+        "target": "n240",
+        "targetPort": "exec"
+      },
+      {
+        "id": "e222",
+        "source": "n240",
+        "sourcePort": "then",
+        "target": "n241",
+        "targetPort": "exec"
+      },
+      {
+        "id": "e223",
+        "source": "n242",
+        "sourcePort": "value",
+        "target": "n243",
+        "targetPort": "A"
+      },
+      {
+        "id": "e224",
+        "source": "n243",
+        "sourcePort": "value",
+        "target": "n244",
+        "targetPort": "TEXT"
+      },
+      {
+        "id": "e225",
+        "source": "n241",
+        "sourcePort": "then",
+        "target": "n244",
+        "targetPort": "exec"
+      },
+      {
+        "id": "e226",
+        "source": "n245",
+        "sourcePort": "value",
+        "target": "n246",
+        "targetPort": "A"
+      },
+      {
+        "id": "e227",
+        "source": "n246",
+        "sourcePort": "value",
+        "target": "n248",
+        "targetPort": "A"
+      },
+      {
+        "id": "e228",
+        "source": "n247",
+        "sourcePort": "value",
+        "target": "n248",
+        "targetPort": "B"
+      },
+      {
+        "id": "e229",
+        "source": "n248",
+        "sourcePort": "value",
+        "target": "n249",
+        "targetPort": "COND"
+      },
+      {
+        "id": "e230",
+        "source": "n244",
+        "sourcePort": "then",
+        "target": "n249",
+        "targetPort": "exec"
+      },
+      {
+        "id": "e231",
+        "source": "n249",
+        "sourcePort": "then",
+        "target": "n250",
+        "targetPort": "exec"
+      },
+      {
+        "id": "e232",
+        "source": "n250",
+        "sourcePort": "then",
+        "target": "n251",
+        "targetPort": "exec"
+      },
+      {
+        "id": "e233",
+        "source": "n254",
+        "sourcePort": "value",
+        "target": "n256",
+        "targetPort": "A"
+      },
+      {
+        "id": "e234",
+        "source": "n255",
+        "sourcePort": "X",
+        "target": "n256",
+        "targetPort": "B"
+      },
+      {
+        "id": "e235",
+        "source": "n257",
+        "sourcePort": "value",
+        "target": "n259",
+        "targetPort": "A"
+      },
+      {
+        "id": "e236",
+        "source": "n258",
+        "sourcePort": "Z",
+        "target": "n259",
+        "targetPort": "B"
+      },
+      {
+        "id": "e237",
+        "source": "n256",
+        "sourcePort": "value",
+        "target": "n260",
+        "targetPort": "A"
+      },
+      {
+        "id": "e238",
+        "source": "n259",
+        "sourcePort": "value",
+        "target": "n260",
+        "targetPort": "B"
+      },
+      {
+        "id": "e239",
+        "source": "n260",
+        "sourcePort": "value",
+        "target": "n261",
+        "targetPort": "A"
+      },
+      {
+        "id": "e240",
+        "source": "n253",
+        "sourcePort": "value",
+        "target": "n262",
+        "targetPort": "A"
+      },
+      {
+        "id": "e241",
+        "source": "n261",
+        "sourcePort": "value",
+        "target": "n262",
+        "targetPort": "B"
+      },
+      {
+        "id": "e242",
+        "source": "n262",
+        "sourcePort": "value",
+        "target": "n263",
+        "targetPort": "COND"
+      },
+      {
+        "id": "e243",
+        "source": "n252",
+        "sourcePort": "then",
+        "target": "n263",
+        "targetPort": "exec"
+      },
+      {
+        "id": "e244",
+        "source": "n263",
+        "sourcePort": "then",
+        "target": "n264",
+        "targetPort": "exec"
+      },
+      {
+        "id": "e245",
+        "source": "n266",
+        "sourcePort": "value",
+        "target": "n267",
+        "targetPort": "value"
+      },
+      {
+        "id": "e246",
+        "source": "n267",
+        "sourcePort": "set",
+        "target": "n268",
+        "targetPort": "A"
+      },
+      {
+        "id": "e247",
+        "source": "n268",
+        "sourcePort": "value",
+        "target": "n269",
+        "targetPort": "COND"
+      },
+      {
+        "id": "e248",
+        "source": "n265",
+        "sourcePort": "then",
+        "target": "n269",
+        "targetPort": "exec"
+      },
+      {
+        "id": "e249",
+        "source": "n270",
+        "sourcePort": "value",
+        "target": "n271",
+        "targetPort": "A"
+      },
+      {
+        "id": "e250",
+        "source": "n271",
+        "sourcePort": "value",
+        "target": "n272",
+        "targetPort": "VALUE"
+      },
+      {
+        "id": "e251",
+        "source": "n269",
+        "sourcePort": "then",
+        "target": "n272",
+        "targetPort": "exec"
+      },
+      {
+        "id": "e252",
+        "source": "n273",
+        "sourcePort": "value",
+        "target": "n274",
+        "targetPort": "A"
+      },
+      {
+        "id": "e253",
+        "source": "n274",
+        "sourcePort": "value",
+        "target": "n277",
+        "targetPort": "COND"
+      },
+      {
+        "id": "e254",
+        "source": "n275",
+        "sourcePort": "value",
+        "target": "n277",
+        "targetPort": "A"
+      },
+      {
+        "id": "e255",
+        "source": "n276",
+        "sourcePort": "value",
+        "target": "n277",
+        "targetPort": "B"
+      },
+      {
+        "id": "e256",
+        "source": "n277",
+        "sourcePort": "value",
+        "target": "n278",
+        "targetPort": "VALUE"
+      },
+      {
+        "id": "e257",
+        "source": "n272",
+        "sourcePort": "then",
+        "target": "n278",
+        "targetPort": "exec"
+      },
+      {
+        "id": "e258",
+        "source": "n278",
+        "sourcePort": "then",
+        "target": "n279",
+        "targetPort": "exec"
+      },
+      {
+        "id": "e259",
+        "source": "n279",
+        "sourcePort": "then",
+        "target": "n280",
+        "targetPort": "exec"
+      },
+      {
+        "id": "e260",
+        "source": "n280",
+        "sourcePort": "then",
+        "target": "n281",
+        "targetPort": "exec"
+      },
+      {
+        "id": "e261",
+        "source": "n282",
+        "sourcePort": "value",
+        "target": "n283",
+        "targetPort": "A"
+      },
+      {
+        "id": "e262",
+        "source": "n283",
+        "sourcePort": "value",
+        "target": "n284",
+        "targetPort": "TEXT"
+      },
+      {
+        "id": "e263",
+        "source": "n281",
+        "sourcePort": "then",
+        "target": "n284",
+        "targetPort": "exec"
+      },
+      {
+        "id": "e264",
+        "source": "n285",
+        "sourcePort": "value",
+        "target": "n286",
+        "targetPort": "A"
+      },
+      {
+        "id": "e265",
+        "source": "n286",
+        "sourcePort": "value",
+        "target": "n288",
+        "targetPort": "A"
+      },
+      {
+        "id": "e266",
+        "source": "n287",
+        "sourcePort": "value",
+        "target": "n288",
+        "targetPort": "B"
+      },
+      {
+        "id": "e267",
+        "source": "n288",
+        "sourcePort": "value",
+        "target": "n289",
+        "targetPort": "COND"
+      },
+      {
+        "id": "e268",
+        "source": "n284",
+        "sourcePort": "then",
+        "target": "n289",
+        "targetPort": "exec"
+      },
+      {
+        "id": "e269",
+        "source": "n289",
+        "sourcePort": "then",
+        "target": "n290",
+        "targetPort": "exec"
+      },
+      {
+        "id": "e270",
+        "source": "n290",
+        "sourcePort": "then",
+        "target": "n291",
+        "targetPort": "exec"
+      },
+      {
+        "id": "e271",
+        "source": "n294",
+        "sourcePort": "value",
+        "target": "n296",
+        "targetPort": "A"
+      },
+      {
+        "id": "e272",
+        "source": "n295",
+        "sourcePort": "X",
+        "target": "n296",
+        "targetPort": "B"
+      },
+      {
+        "id": "e273",
+        "source": "n297",
+        "sourcePort": "value",
+        "target": "n299",
+        "targetPort": "A"
+      },
+      {
+        "id": "e274",
+        "source": "n298",
+        "sourcePort": "Z",
+        "target": "n299",
+        "targetPort": "B"
+      },
+      {
+        "id": "e275",
+        "source": "n296",
+        "sourcePort": "value",
+        "target": "n300",
+        "targetPort": "A"
+      },
+      {
+        "id": "e276",
+        "source": "n299",
+        "sourcePort": "value",
+        "target": "n300",
+        "targetPort": "B"
+      },
+      {
+        "id": "e277",
+        "source": "n300",
+        "sourcePort": "value",
+        "target": "n301",
+        "targetPort": "A"
+      },
+      {
+        "id": "e278",
+        "source": "n293",
+        "sourcePort": "value",
+        "target": "n302",
+        "targetPort": "A"
+      },
+      {
+        "id": "e279",
+        "source": "n301",
+        "sourcePort": "value",
+        "target": "n302",
+        "targetPort": "B"
+      },
+      {
+        "id": "e280",
+        "source": "n302",
+        "sourcePort": "value",
+        "target": "n303",
+        "targetPort": "COND"
+      },
+      {
+        "id": "e281",
+        "source": "n292",
+        "sourcePort": "then",
+        "target": "n303",
+        "targetPort": "exec"
+      },
+      {
+        "id": "e282",
+        "source": "n303",
+        "sourcePort": "then",
+        "target": "n304",
+        "targetPort": "exec"
+      },
+      {
+        "id": "e283",
+        "source": "n306",
+        "sourcePort": "value",
+        "target": "n307",
+        "targetPort": "value"
+      },
+      {
+        "id": "e284",
+        "source": "n307",
+        "sourcePort": "set",
+        "target": "n308",
+        "targetPort": "A"
+      },
+      {
+        "id": "e285",
+        "source": "n308",
+        "sourcePort": "value",
+        "target": "n309",
+        "targetPort": "COND"
+      },
+      {
+        "id": "e286",
+        "source": "n305",
+        "sourcePort": "then",
+        "target": "n309",
+        "targetPort": "exec"
+      },
+      {
+        "id": "e287",
+        "source": "n310",
+        "sourcePort": "value",
+        "target": "n311",
+        "targetPort": "A"
+      },
+      {
+        "id": "e288",
+        "source": "n311",
+        "sourcePort": "value",
+        "target": "n312",
+        "targetPort": "VALUE"
+      },
+      {
+        "id": "e289",
+        "source": "n309",
+        "sourcePort": "then",
+        "target": "n312",
+        "targetPort": "exec"
+      },
+      {
+        "id": "e290",
+        "source": "n313",
+        "sourcePort": "value",
+        "target": "n314",
+        "targetPort": "A"
+      },
+      {
+        "id": "e291",
+        "source": "n314",
+        "sourcePort": "value",
+        "target": "n317",
+        "targetPort": "COND"
+      },
+      {
+        "id": "e292",
+        "source": "n315",
+        "sourcePort": "value",
+        "target": "n317",
+        "targetPort": "A"
+      },
+      {
+        "id": "e293",
+        "source": "n316",
+        "sourcePort": "value",
+        "target": "n317",
+        "targetPort": "B"
+      },
+      {
+        "id": "e294",
+        "source": "n317",
+        "sourcePort": "value",
+        "target": "n318",
+        "targetPort": "VALUE"
+      },
+      {
+        "id": "e295",
+        "source": "n312",
+        "sourcePort": "then",
+        "target": "n318",
+        "targetPort": "exec"
+      },
+      {
+        "id": "e296",
+        "source": "n318",
+        "sourcePort": "then",
+        "target": "n319",
+        "targetPort": "exec"
+      },
+      {
+        "id": "e297",
+        "source": "n319",
+        "sourcePort": "then",
+        "target": "n320",
+        "targetPort": "exec"
+      },
+      {
+        "id": "e298",
+        "source": "n320",
+        "sourcePort": "then",
+        "target": "n321",
+        "targetPort": "exec"
+      },
+      {
+        "id": "e299",
+        "source": "n322",
+        "sourcePort": "value",
+        "target": "n323",
+        "targetPort": "A"
+      },
+      {
+        "id": "e300",
+        "source": "n323",
+        "sourcePort": "value",
+        "target": "n324",
+        "targetPort": "TEXT"
+      },
+      {
+        "id": "e301",
+        "source": "n321",
+        "sourcePort": "then",
+        "target": "n324",
+        "targetPort": "exec"
+      },
+      {
+        "id": "e302",
+        "source": "n325",
+        "sourcePort": "value",
+        "target": "n326",
+        "targetPort": "A"
+      },
+      {
+        "id": "e303",
+        "source": "n326",
+        "sourcePort": "value",
+        "target": "n328",
+        "targetPort": "A"
+      },
+      {
+        "id": "e304",
+        "source": "n327",
+        "sourcePort": "value",
+        "target": "n328",
+        "targetPort": "B"
+      },
+      {
+        "id": "e305",
+        "source": "n328",
+        "sourcePort": "value",
+        "target": "n329",
+        "targetPort": "COND"
+      },
+      {
+        "id": "e306",
+        "source": "n324",
+        "sourcePort": "then",
+        "target": "n329",
+        "targetPort": "exec"
+      },
+      {
+        "id": "e307",
+        "source": "n329",
+        "sourcePort": "then",
+        "target": "n330",
+        "targetPort": "exec"
+      },
+      {
+        "id": "e308",
+        "source": "n330",
+        "sourcePort": "then",
+        "target": "n331",
+        "targetPort": "exec"
+      },
+      {
+        "id": "e309",
+        "source": "n332",
+        "sourcePort": "target",
+        "target": "n333",
+        "targetPort": "A"
+      },
+      {
+        "id": "e310",
+        "source": "n333",
+        "sourcePort": "value",
+        "target": "n334",
+        "targetPort": "COND"
+      },
+      {
+        "id": "e311",
+        "source": "n332",
+        "sourcePort": "then",
+        "target": "n334",
+        "targetPort": "exec"
+      },
+      {
+        "id": "e312",
+        "source": "n335",
+        "sourcePort": "value",
+        "target": "n336",
+        "targetPort": "A"
+      },
+      {
+        "id": "e313",
+        "source": "n337",
+        "sourcePort": "value",
+        "target": "n338",
+        "targetPort": "A"
+      },
+      {
+        "id": "e314",
+        "source": "n336",
+        "sourcePort": "value",
+        "target": "n339",
+        "targetPort": "A"
+      },
+      {
+        "id": "e315",
+        "source": "n338",
+        "sourcePort": "value",
+        "target": "n339",
+        "targetPort": "B"
+      },
+      {
+        "id": "e316",
+        "source": "n339",
+        "sourcePort": "value",
+        "target": "n340",
+        "targetPort": "COND"
+      },
+      {
+        "id": "e317",
+        "source": "n334",
+        "sourcePort": "then",
+        "target": "n340",
+        "targetPort": "exec"
+      },
+      {
+        "id": "e318",
+        "source": "n340",
+        "sourcePort": "then",
+        "target": "n341",
+        "targetPort": "exec"
+      },
+      {
+        "id": "e319",
+        "source": "n342",
+        "sourcePort": "value",
+        "target": "n343",
+        "targetPort": "B"
+      },
+      {
+        "id": "e320",
+        "source": "n343",
+        "sourcePort": "value",
+        "target": "n344",
+        "targetPort": "A"
+      },
+      {
+        "id": "e321",
+        "source": "n344",
+        "sourcePort": "value",
+        "target": "n345",
+        "targetPort": "TEXT"
+      },
+      {
+        "id": "e322",
+        "source": "n340",
+        "sourcePort": "else",
+        "target": "n345",
+        "targetPort": "exec"
+      },
+      {
+        "id": "e323",
+        "source": "n347",
+        "sourcePort": "facing_yaw",
+        "target": "n348",
+        "targetPort": "TEXT"
+      },
+      {
+        "id": "e324",
+        "source": "n346",
+        "sourcePort": "then",
+        "target": "n348",
+        "targetPort": "exec"
+      },
+      {
+        "id": "e325",
+        "source": "n349",
+        "sourcePort": "value",
+        "target": "n351",
+        "targetPort": "A"
+      },
+      {
+        "id": "e326",
+        "source": "n350",
+        "sourcePort": "cancelled",
+        "target": "n351",
+        "targetPort": "B"
+      },
+      {
+        "id": "e327",
+        "source": "n351",
+        "sourcePort": "value",
+        "target": "n352",
+        "targetPort": "COND"
+      },
+      {
+        "id": "e328",
+        "source": "n348",
+        "sourcePort": "then",
+        "target": "n352",
+        "targetPort": "exec"
+      },
+      {
+        "id": "e329",
+        "source": "n352",
+        "sourcePort": "then",
+        "target": "n353",
+        "targetPort": "exec"
+      },
+      {
+        "id": "e330",
+        "source": "n353",
+        "sourcePort": "then",
+        "target": "n354",
+        "targetPort": "exec"
+      },
+      {
+        "id": "e331",
+        "source": "n356",
+        "sourcePort": "Y",
+        "target": "n358",
+        "targetPort": "A"
+      },
+      {
+        "id": "e332",
+        "source": "n357",
+        "sourcePort": "value",
+        "target": "n359",
+        "targetPort": "A"
+      },
+      {
+        "id": "e333",
+        "source": "n358",
+        "sourcePort": "value",
+        "target": "n359",
+        "targetPort": "B"
+      },
+      {
+        "id": "e334",
+        "source": "n359",
+        "sourcePort": "value",
+        "target": "n360",
+        "targetPort": "COND"
+      },
+      {
+        "id": "e335",
+        "source": "n355",
+        "sourcePort": "then",
+        "target": "n360",
+        "targetPort": "exec"
+      },
+      {
+        "id": "e336",
+        "source": "n356",
+        "sourcePort": "Y",
+        "target": "n361",
+        "targetPort": "A"
+      },
+      {
+        "id": "e337",
+        "source": "n361",
+        "sourcePort": "value",
+        "target": "n364",
+        "targetPort": "COND"
+      },
+      {
+        "id": "e338",
+        "source": "n362",
+        "sourcePort": "value",
+        "target": "n364",
+        "targetPort": "A"
+      },
+      {
+        "id": "e339",
+        "source": "n363",
+        "sourcePort": "value",
+        "target": "n364",
+        "targetPort": "B"
+      },
+      {
+        "id": "e340",
+        "source": "n364",
+        "sourcePort": "value",
+        "target": "n365",
+        "targetPort": "VALUE"
+      },
+      {
+        "id": "e341",
+        "source": "n360",
+        "sourcePort": "then",
+        "target": "n365",
+        "targetPort": "exec"
+      },
+      {
+        "id": "e342",
+        "source": "n365",
+        "sourcePort": "then",
+        "target": "n366",
+        "targetPort": "exec"
+      },
+      {
+        "id": "e343",
+        "source": "n367",
+        "sourcePort": "value",
+        "target": "n369",
+        "targetPort": "A"
+      },
+      {
+        "id": "e344",
+        "source": "n368",
+        "sourcePort": "value",
+        "target": "n369",
+        "targetPort": "B"
+      },
+      {
+        "id": "e345",
+        "source": "n369",
+        "sourcePort": "value",
+        "target": "n370",
+        "targetPort": "A"
+      },
+      {
+        "id": "e346",
+        "source": "n370",
+        "sourcePort": "value",
+        "target": "n371",
+        "targetPort": "A"
+      },
+      {
+        "id": "e347",
+        "source": "n371",
+        "sourcePort": "value",
+        "target": "n372",
+        "targetPort": "VALUE"
+      },
+      {
+        "id": "e348",
+        "source": "n366",
+        "sourcePort": "body",
+        "target": "n372",
+        "targetPort": "exec"
+      },
+      {
+        "id": "e349",
+        "source": "n373",
+        "sourcePort": "value",
+        "target": "n374",
+        "targetPort": "A"
+      },
+      {
+        "id": "e350",
+        "source": "n374",
+        "sourcePort": "value",
+        "target": "n375",
+        "targetPort": "VALUE"
+      },
+      {
+        "id": "e351",
+        "source": "n372",
+        "sourcePort": "then",
+        "target": "n375",
+        "targetPort": "exec"
+      },
+      {
+        "id": "e352",
+        "source": "n376",
+        "sourcePort": "value",
+        "target": "n377",
+        "targetPort": "A"
+      },
+      {
+        "id": "e353",
+        "source": "n378",
+        "sourcePort": "value",
+        "target": "n379",
+        "targetPort": "value"
+      },
+      {
+        "id": "e354",
+        "source": "n377",
+        "sourcePort": "value",
+        "target": "n380",
+        "targetPort": "A"
+      },
+      {
+        "id": "e355",
+        "source": "n379",
+        "sourcePort": "set",
+        "target": "n380",
+        "targetPort": "B"
+      },
+      {
+        "id": "e356",
+        "source": "n381",
+        "sourcePort": "value",
+        "target": "n382",
+        "targetPort": "A"
+      },
+      {
+        "id": "e357",
+        "source": "n383",
+        "sourcePort": "value",
+        "target": "n384",
+        "targetPort": "value"
+      },
+      {
+        "id": "e358",
+        "source": "n382",
+        "sourcePort": "value",
+        "target": "n385",
+        "targetPort": "A"
+      },
+      {
+        "id": "e359",
+        "source": "n384",
+        "sourcePort": "set",
+        "target": "n385",
+        "targetPort": "B"
+      },
+      {
+        "id": "e360",
+        "source": "n380",
+        "sourcePort": "value",
+        "target": "n386",
+        "targetPort": "A"
+      },
+      {
+        "id": "e361",
+        "source": "n385",
+        "sourcePort": "value",
+        "target": "n386",
+        "targetPort": "B"
+      },
+      {
+        "id": "e362",
+        "source": "n387",
+        "sourcePort": "value",
+        "target": "n388",
+        "targetPort": "A"
+      },
+      {
+        "id": "e363",
+        "source": "n389",
+        "sourcePort": "value",
+        "target": "n390",
+        "targetPort": "value"
+      },
+      {
+        "id": "e364",
+        "source": "n388",
+        "sourcePort": "value",
+        "target": "n391",
+        "targetPort": "A"
+      },
+      {
+        "id": "e365",
+        "source": "n390",
+        "sourcePort": "set",
+        "target": "n391",
+        "targetPort": "B"
+      },
+      {
+        "id": "e366",
+        "source": "n386",
+        "sourcePort": "value",
+        "target": "n392",
+        "targetPort": "A"
+      },
+      {
+        "id": "e367",
+        "source": "n391",
+        "sourcePort": "value",
+        "target": "n392",
+        "targetPort": "B"
+      },
+      {
+        "id": "e368",
+        "source": "n392",
+        "sourcePort": "value",
+        "target": "n393",
+        "targetPort": "A"
+      },
+      {
+        "id": "e369",
+        "source": "n393",
+        "sourcePort": "value",
+        "target": "n394",
+        "targetPort": "COND"
+      },
+      {
+        "id": "e370",
+        "source": "n375",
+        "sourcePort": "then",
+        "target": "n394",
+        "targetPort": "exec"
+      },
+      {
+        "id": "e371",
+        "source": "n394",
+        "sourcePort": "then",
+        "target": "n395",
+        "targetPort": "exec"
+      },
+      {
+        "id": "e372",
+        "source": "n397",
+        "sourcePort": "value",
+        "target": "n398",
+        "targetPort": "A"
+      },
+      {
+        "id": "e373",
+        "source": "n398",
+        "sourcePort": "value",
+        "target": "n399",
+        "targetPort": "COND"
+      },
+      {
+        "id": "e374",
+        "source": "n396",
+        "sourcePort": "then",
+        "target": "n399",
+        "targetPort": "exec"
+      },
+      {
+        "id": "e375",
+        "source": "n396",
+        "sourcePort": "dt",
+        "target": "n400",
+        "targetPort": "VALUE"
+      },
+      {
+        "id": "e376",
+        "source": "n399",
+        "sourcePort": "then",
+        "target": "n400",
+        "targetPort": "exec"
+      },
+      {
+        "id": "e377",
+        "source": "n401",
+        "sourcePort": "value",
+        "target": "n402",
+        "targetPort": "A"
+      },
+      {
+        "id": "e378",
+        "source": "n402",
+        "sourcePort": "value",
+        "target": "n403",
+        "targetPort": "COND"
+      },
+      {
+        "id": "e379",
+        "source": "n400",
+        "sourcePort": "then",
+        "target": "n403",
+        "targetPort": "exec"
+      },
+      {
+        "id": "e380",
+        "source": "n403",
+        "sourcePort": "then",
+        "target": "n404",
+        "targetPort": "exec"
+      },
+      {
+        "id": "e381",
+        "source": "n406",
+        "sourcePort": "value",
+        "target": "n407",
+        "targetPort": "COND"
+      },
+      {
+        "id": "e382",
+        "source": "n405",
+        "sourcePort": "then",
+        "target": "n407",
+        "targetPort": "exec"
+      },
+      {
+        "id": "e383",
+        "source": "n408",
+        "sourcePort": "ctrl",
+        "target": "n409",
+        "targetPort": "COND"
+      },
+      {
+        "id": "e384",
+        "source": "n410",
+        "sourcePort": "shift",
+        "target": "n411",
+        "targetPort": "COND"
+      },
+      {
+        "id": "e385",
+        "source": "n412",
+        "sourcePort": "alt",
+        "target": "n413",
+        "targetPort": "COND"
+      },
+      {
+        "id": "e386",
+        "source": "n414",
+        "sourcePort": "meta",
+        "target": "n415",
+        "targetPort": "COND"
+      },
+      {
+        "id": "e387",
+        "source": "n416",
+        "sourcePort": "caps_lock",
+        "target": "n417",
+        "targetPort": "COND"
+      },
+      {
+        "id": "e388",
+        "source": "n418",
+        "sourcePort": "num_lock",
+        "target": "n419",
+        "targetPort": "COND"
+      },
+      {
+        "id": "e389",
+        "source": "n409",
+        "sourcePort": "value",
+        "target": "n420",
+        "targetPort": "A"
+      },
+      {
+        "id": "e390",
+        "source": "n411",
+        "sourcePort": "value",
+        "target": "n420",
+        "targetPort": "B"
+      },
+      {
+        "id": "e391",
+        "source": "n413",
+        "sourcePort": "value",
+        "target": "n420",
+        "targetPort": "C"
+      },
+      {
+        "id": "e392",
+        "source": "n415",
+        "sourcePort": "value",
+        "target": "n420",
+        "targetPort": "D"
+      },
+      {
+        "id": "e393",
+        "source": "n417",
+        "sourcePort": "value",
+        "target": "n420",
+        "targetPort": "E"
+      },
+      {
+        "id": "e394",
+        "source": "n419",
+        "sourcePort": "value",
+        "target": "n420",
+        "targetPort": "F"
+      },
+      {
+        "id": "e395",
+        "source": "n422",
+        "sourcePort": "mode",
+        "target": "n426",
+        "targetPort": "A"
+      },
+      {
+        "id": "e396",
+        "source": "n423",
+        "sourcePort": "X",
+        "target": "n426",
+        "targetPort": "B"
+      },
+      {
+        "id": "e397",
+        "source": "n424",
+        "sourcePort": "Y",
+        "target": "n426",
+        "targetPort": "C"
+      },
+      {
+        "id": "e398",
+        "source": "n425",
+        "sourcePort": "Y",
+        "target": "n426",
+        "targetPort": "D"
+      },
+      {
+        "id": "e399",
+        "source": "n427",
+        "sourcePort": "frame_id",
+        "target": "n431",
+        "targetPort": "A"
+      },
+      {
+        "id": "e400",
+        "source": "n428",
+        "sourcePort": "queue_size",
+        "target": "n431",
+        "targetPort": "B"
+      },
+      {
+        "id": "e401",
+        "source": "n429",
+        "sourcePort": "capacity",
+        "target": "n431",
+        "targetPort": "C"
+      },
+      {
+        "id": "e402",
+        "source": "n430",
+        "sourcePort": "queue_peak",
+        "target": "n431",
+        "targetPort": "D"
+      },
+      {
+        "id": "e403",
+        "source": "n432",
+        "sourcePort": "events_merged",
+        "target": "n435",
+        "targetPort": "A"
+      },
+      {
+        "id": "e404",
+        "source": "n433",
+        "sourcePort": "events_dropped",
+        "target": "n435",
+        "targetPort": "B"
+      },
+      {
+        "id": "e405",
+        "source": "n434",
+        "sourcePort": "overflow_resets",
+        "target": "n435",
+        "targetPort": "C"
+      },
+      {
+        "id": "e406",
+        "source": "n436",
+        "sourcePort": "latency_ms",
+        "target": "n438",
+        "targetPort": "A"
+      },
+      {
+        "id": "e407",
+        "source": "n437",
+        "sourcePort": "processing_time_ms",
+        "target": "n438",
+        "targetPort": "B"
+      },
+      {
+        "id": "e408",
+        "source": "n421",
+        "sourcePort": "value",
+        "target": "n439",
+        "targetPort": "A"
+      },
+      {
+        "id": "e409",
+        "source": "n420",
+        "sourcePort": "value",
+        "target": "n439",
+        "targetPort": "B"
+      },
+      {
+        "id": "e410",
+        "source": "n426",
+        "sourcePort": "value",
+        "target": "n439",
+        "targetPort": "C"
+      },
+      {
+        "id": "e411",
+        "source": "n431",
+        "sourcePort": "value",
+        "target": "n439",
+        "targetPort": "D"
+      },
+      {
+        "id": "e412",
+        "source": "n435",
+        "sourcePort": "value",
+        "target": "n439",
+        "targetPort": "E"
+      },
+      {
+        "id": "e413",
+        "source": "n438",
+        "sourcePort": "value",
+        "target": "n439",
+        "targetPort": "F"
+      },
+      {
+        "id": "e414",
+        "source": "n439",
+        "sourcePort": "value",
+        "target": "n440",
+        "targetPort": "TEXT"
+      },
+      {
+        "id": "e415",
+        "source": "n407",
+        "sourcePort": "then",
+        "target": "n440",
+        "targetPort": "exec"
+      },
+      {
+        "id": "e416",
+        "source": "n443",
+        "sourcePort": "value",
+        "target": "n444",
+        "targetPort": "A"
+      },
+      {
+        "id": "e417",
+        "source": "n441",
+        "sourcePort": "dt",
+        "target": "n444",
+        "targetPort": "B"
+      },
+      {
+        "id": "e418",
+        "source": "n444",
+        "sourcePort": "value",
+        "target": "n445",
+        "targetPort": "B"
+      },
+      {
+        "id": "e419",
+        "source": "n442",
+        "sourcePort": "value",
+        "target": "n447",
+        "targetPort": "COND"
+      },
+      {
+        "id": "e420",
+        "source": "n445",
+        "sourcePort": "value",
+        "target": "n447",
+        "targetPort": "A"
+      },
+      {
+        "id": "e421",
+        "source": "n446",
+        "sourcePort": "value",
+        "target": "n447",
+        "targetPort": "B"
+      },
+      {
+        "id": "e422",
+        "source": "n447",
+        "sourcePort": "value",
+        "target": "n448",
+        "targetPort": "VALUE"
+      },
+      {
+        "id": "e423",
+        "source": "n441",
+        "sourcePort": "then",
+        "target": "n448",
+        "targetPort": "exec"
+      },
+      {
+        "id": "e424",
+        "source": "n448",
+        "sourcePort": "then",
+        "target": "n449",
+        "targetPort": "exec"
+      },
+      {
+        "id": "e425",
+        "source": "n450",
+        "sourcePort": "value",
+        "target": "n451",
+        "targetPort": "A"
+      },
+      {
+        "id": "e426",
+        "source": "n451",
+        "sourcePort": "value",
+        "target": "n452",
+        "targetPort": "COND"
+      },
+      {
+        "id": "e427",
+        "source": "n449",
+        "sourcePort": "then",
+        "target": "n452",
+        "targetPort": "exec"
+      },
+      {
+        "id": "e428",
+        "source": "n452",
+        "sourcePort": "then",
+        "target": "n453",
+        "targetPort": "exec"
+      }
+    ]
+  },
+  "variables": [
+    {
+      "name": "collected",
+      "type": "number",
+      "value": 0
+    },
+    {
+      "name": "remaining",
+      "type": "number",
+      "value": 60
+    },
+    {
+      "name": "running",
+      "type": "bool",
+      "value": false
+    },
+    {
+      "name": "tracked",
+      "type": "number",
+      "value": -1
+    },
+    {
+      "name": "_expanded",
+      "type": "bool",
+      "value": false
+    },
+    {
+      "name": "_debug",
+      "type": "bool",
+      "value": false
+    },
+    {
+      "name": "_toast",
+      "type": "number",
+      "value": 0
+    },
+    {
+      "name": "_last",
+      "type": "text",
+      "value": "—"
+    },
+    {
+      "name": "_shown",
+      "type": "number",
+      "value": -1
+    },
+    {
+      "name": "_count",
+      "type": "number",
+      "value": 0
+    },
+    {
+      "name": "_step",
+      "type": "number",
+      "value": 0
+    },
+    {
+      "name": "_mx",
+      "type": "number",
+      "value": 0
+    },
+    {
+      "name": "_mz",
+      "type": "number",
+      "value": 0
+    },
+    {
+      "name": "_side",
+      "type": "number",
+      "value": 0
+    }
+  ],
+  "python": {
+    "file": "bp-demo-000002.py",
+    "sha256": "9f615bc3d2a1c7cb93e418fbdec11ed82db7c3aae1373ab2b1d9c34d2e119882"
+  }
+}

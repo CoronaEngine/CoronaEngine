@@ -10,6 +10,7 @@
       {
         "id": "n1",
         "type": "on_start",
+        "fields": {},
         "position": {
           "x": 40,
           "y": 40
@@ -18,216 +19,533 @@
       {
         "id": "n2",
         "type": "set_hud",
-        "position": {
-          "x": 260,
-          "y": 40
-        },
         "fields": {
           "SLOT": "目标",
           "TEXT": "收集三枚星晶，回到长老身边"
+        },
+        "position": {
+          "x": 376,
+          "y": 40
         }
       },
       {
         "id": "n3",
         "type": "set_hud",
-        "position": {
-          "x": 520,
-          "y": 40
-        },
         "fields": {
           "SLOT": "提示",
           "TEXT": "移动后开始计时"
-        }
-      },
-      {
-        "id": "n19",
-        "type": "log",
-        "position": {
-          "x": 760,
-          "y": 40
         },
-        "fields": {
-          "TEXT": "demo started"
+        "position": {
+          "x": 712,
+          "y": 40
         }
       },
       {
         "id": "n4",
-        "type": "on_asset_ready",
-        "position": {
-          "x": 40,
-          "y": 200
-        },
+        "type": "log",
         "fields": {
-          "ACTOR": "g-wolf-elder-0001"
+          "TEXT": "demo started"
+        },
+        "position": {
+          "x": 1048,
+          "y": 40
         }
       },
       {
         "id": "n5",
-        "type": "play_animation",
-        "position": {
-          "x": 280,
-          "y": 200
-        },
+        "type": "on_asset_ready",
         "fields": {
-          "ACTOR": "g-wolf-elder-0001",
-          "CLIP": "model:2:Wolf_Skeleton|Wolf_Idle_"
+          "ACTOR": "g-wolf-elder-0001"
+        },
+        "position": {
+          "x": 1384,
+          "y": 40
         }
       },
       {
         "id": "n6",
-        "type": "set_animation_loop",
-        "position": {
-          "x": 540,
-          "y": 200
-        },
+        "type": "play_animation",
         "fields": {
           "ACTOR": "g-wolf-elder-0001",
-          "LOOP": "true"
+          "CLIP": "model:2:Wolf_Skeleton|Wolf_Idle_",
+          "BLEND": 0.2
+        },
+        "position": {
+          "x": 1720,
+          "y": 40
         }
       },
       {
         "id": "n7",
-        "type": "log",
-        "position": {
-          "x": 780,
-          "y": 200
-        },
+        "type": "set_animation_loop",
         "fields": {
-          "TEXT": "Elder is waiting"
+          "ACTOR": "g-wolf-elder-0001",
+          "LOOP": "true"
+        },
+        "position": {
+          "x": 2056,
+          "y": 40
         }
       },
       {
         "id": "n8",
-        "type": "on_asset_ready",
-        "position": {
-          "x": 40,
-          "y": 360
-        },
+        "type": "log",
         "fields": {
-          "ACTOR": "g-wolf-player-0001"
+          "TEXT": "Elder is waiting"
+        },
+        "position": {
+          "x": 2392,
+          "y": 40
         }
       },
       {
         "id": "n9",
-        "type": "play_animation",
-        "position": {
-          "x": 280,
-          "y": 360
-        },
+        "type": "on_asset_ready",
         "fields": {
-          "ACTOR": "g-wolf-player-0001",
-          "CLIP": "model:2:Wolf_Skeleton|Wolf_Idle_"
+          "ACTOR": "g-wolf-player-0001"
+        },
+        "position": {
+          "x": 2728,
+          "y": 40
         }
       },
       {
         "id": "n10",
-        "type": "set_animation_loop",
-        "position": {
-          "x": 540,
-          "y": 360
-        },
+        "type": "play_animation",
         "fields": {
           "ACTOR": "g-wolf-player-0001",
-          "LOOP": "true"
+          "CLIP": "model:2:Wolf_Skeleton|Wolf_Idle_",
+          "BLEND": 0.2
+        },
+        "position": {
+          "x": 3064,
+          "y": 40
         }
       },
       {
         "id": "n11",
-        "type": "on_trigger_enter",
-        "position": {
-          "x": 40,
-          "y": 520
-        },
+        "type": "set_animation_loop",
         "fields": {
-          "ACTOR": "g-wolf-elder-0001"
+          "ACTOR": "g-wolf-player-0001",
+          "LOOP": "true"
+        },
+        "position": {
+          "x": 3400,
+          "y": 40
         }
       },
       {
         "id": "n12",
-        "type": "set_hud",
-        "position": {
-          "x": 280,
-          "y": 520
-        },
+        "type": "set_var",
         "fields": {
-          "SLOT": "提示",
-          "TEXT": "已抵达长老身边"
+          "VAR": "_ready",
+          "VALUE": "true"
+        },
+        "position": {
+          "x": 3736,
+          "y": 40
         }
       },
       {
         "id": "n13",
-        "type": "broadcast",
-        "position": {
-          "x": 540,
-          "y": 520
-        },
+        "type": "set_var",
         "fields": {
-          "MESSAGE": "The elder is nearby"
-        }
-      },
-      {
-        "id": "n20",
-        "type": "log",
-        "position": {
-          "x": 780,
-          "y": 520
+          "VAR": "_playing",
+          "VALUE": "model:2:Wolf_Skeleton|Wolf_Idle_"
         },
-        "fields": {
-          "TEXT": "elder nearby"
+        "position": {
+          "x": 4072,
+          "y": 40
         }
       },
       {
         "id": "n14",
-        "type": "on_trigger_exit",
-        "position": {
-          "x": 40,
-          "y": 680
-        },
+        "type": "on_trigger_enter",
         "fields": {
           "ACTOR": "g-wolf-elder-0001"
+        },
+        "position": {
+          "x": 4408,
+          "y": 40
         }
       },
       {
         "id": "n15",
         "type": "set_hud",
-        "position": {
-          "x": 280,
-          "y": 680
-        },
         "fields": {
           "SLOT": "提示",
-          "TEXT": "长老在北方等你"
+          "TEXT": "已抵达长老身边"
+        },
+        "position": {
+          "x": 4744,
+          "y": 40
         }
       },
       {
         "id": "n16",
-        "type": "on_interact",
+        "type": "broadcast",
+        "fields": {
+          "MESSAGE": "The elder is nearby"
+        },
         "position": {
-          "x": 40,
-          "y": 840
+          "x": 5080,
+          "y": 40
         }
       },
       {
         "id": "n17",
-        "type": "set_hud",
-        "position": {
-          "x": 280,
-          "y": 840
+        "type": "log",
+        "fields": {
+          "TEXT": "elder nearby"
         },
+        "position": {
+          "x": 5416,
+          "y": 40
+        }
+      },
+      {
+        "id": "n18",
+        "type": "on_trigger_exit",
+        "fields": {
+          "ACTOR": "g-wolf-elder-0001"
+        },
+        "position": {
+          "x": 5752,
+          "y": 40
+        }
+      },
+      {
+        "id": "n19",
+        "type": "set_hud",
         "fields": {
           "SLOT": "提示",
-          "TEXT": "长老在等待三枚星晶"
+          "TEXT": "长老在北方等你"
+        },
+        "position": {
+          "x": 6088,
+          "y": 40
+        }
+      },
+      {
+        "id": "n20",
+        "type": "on_interact",
+        "fields": {},
+        "position": {
+          "x": 40,
+          "y": 506
         }
       },
       {
         "id": "n21",
-        "type": "log",
-        "position": {
-          "x": 540,
-          "y": 840
+        "type": "set_hud",
+        "fields": {
+          "SLOT": "提示",
+          "TEXT": "长老在等待三枚星晶"
         },
+        "position": {
+          "x": 376,
+          "y": 506
+        }
+      },
+      {
+        "id": "n22",
+        "type": "log",
         "fields": {
           "TEXT": "elder interaction"
+        },
+        "position": {
+          "x": 712,
+          "y": 506
+        }
+      },
+      {
+        "id": "n23",
+        "type": "on_control",
+        "fields": {},
+        "position": {
+          "x": 4408,
+          "y": 508
+        }
+      },
+      {
+        "id": "n24",
+        "type": "update_controller",
+        "fields": {},
+        "position": {
+          "x": 4744,
+          "y": 508
+        }
+      },
+      {
+        "id": "n25",
+        "type": "on_tick",
+        "fields": {},
+        "position": {
+          "x": 2056,
+          "y": 552
+        }
+      },
+      {
+        "id": "n26",
+        "type": "get_var",
+        "fields": {
+          "VAR": "_ready"
+        },
+        "position": {
+          "x": 2056,
+          "y": 814
+        }
+      },
+      {
+        "id": "n27",
+        "type": "branch",
+        "fields": {},
+        "position": {
+          "x": 2392,
+          "y": 552
+        }
+      },
+      {
+        "id": "n28",
+        "type": "input_key",
+        "fields": {
+          "code": "KeyW"
+        },
+        "position": {
+          "x": 1048,
+          "y": 1078
+        }
+      },
+      {
+        "id": "n29",
+        "type": "input_key",
+        "fields": {
+          "code": "KeyS"
+        },
+        "position": {
+          "x": 1048,
+          "y": 1384
+        }
+      },
+      {
+        "id": "n30",
+        "type": "logic_op",
+        "fields": {
+          "OP": "OR"
+        },
+        "position": {
+          "x": 1384,
+          "y": 1078
+        }
+      },
+      {
+        "id": "n31",
+        "type": "input_key",
+        "fields": {
+          "code": "KeyA"
+        },
+        "position": {
+          "x": 1048,
+          "y": 1690
+        }
+      },
+      {
+        "id": "n32",
+        "type": "input_key",
+        "fields": {
+          "code": "KeyD"
+        },
+        "position": {
+          "x": 1048,
+          "y": 1996
+        }
+      },
+      {
+        "id": "n33",
+        "type": "logic_op",
+        "fields": {
+          "OP": "OR"
+        },
+        "position": {
+          "x": 1384,
+          "y": 1386
+        }
+      },
+      {
+        "id": "n34",
+        "type": "logic_op",
+        "fields": {
+          "OP": "OR"
+        },
+        "position": {
+          "x": 1720,
+          "y": 1078
+        }
+      },
+      {
+        "id": "n35",
+        "type": "input_frame",
+        "fields": {},
+        "position": {
+          "x": 1384,
+          "y": 1694
+        }
+      },
+      {
+        "id": "n36",
+        "type": "not",
+        "fields": {},
+        "position": {
+          "x": 1720,
+          "y": 1386
+        }
+      },
+      {
+        "id": "n37",
+        "type": "logic_op",
+        "fields": {
+          "OP": "AND"
+        },
+        "position": {
+          "x": 2056,
+          "y": 1078
+        }
+      },
+      {
+        "id": "n38",
+        "type": "input_modifiers",
+        "fields": {},
+        "position": {
+          "x": 1720,
+          "y": 1604
+        }
+      },
+      {
+        "id": "n39",
+        "type": "select_value",
+        "fields": {
+          "A": "model:3:Wolf_Skeleton|Wolf_Run_Cycle_",
+          "B": "model:5:Wolf_Skeleton|Wolf_Walk_cycle_"
+        },
+        "position": {
+          "x": 2056,
+          "y": 1386
+        }
+      },
+      {
+        "id": "n40",
+        "type": "select_value",
+        "fields": {
+          "B": "model:2:Wolf_Skeleton|Wolf_Idle_"
+        },
+        "position": {
+          "x": 2392,
+          "y": 860
+        }
+      },
+      {
+        "id": "n41",
+        "type": "set_var",
+        "fields": {
+          "VAR": "_desired"
+        },
+        "position": {
+          "x": 2728,
+          "y": 552
+        }
+      },
+      {
+        "id": "n42",
+        "type": "get_var",
+        "fields": {
+          "VAR": "_playing"
+        },
+        "position": {
+          "x": 2056,
+          "y": 1692
+        }
+      },
+      {
+        "id": "n43",
+        "type": "get_var",
+        "fields": {
+          "VAR": "_desired"
+        },
+        "position": {
+          "x": 2056,
+          "y": 1956
+        }
+      },
+      {
+        "id": "n44",
+        "type": "equals",
+        "fields": {},
+        "position": {
+          "x": 2392,
+          "y": 1166
+        }
+      },
+      {
+        "id": "n45",
+        "type": "not",
+        "fields": {},
+        "position": {
+          "x": 2728,
+          "y": 860
+        }
+      },
+      {
+        "id": "n46",
+        "type": "branch",
+        "fields": {},
+        "position": {
+          "x": 3064,
+          "y": 552
+        }
+      },
+      {
+        "id": "n47",
+        "type": "get_var",
+        "fields": {
+          "VAR": "_desired"
+        },
+        "position": {
+          "x": 3064,
+          "y": 904
+        }
+      },
+      {
+        "id": "n48",
+        "type": "play_animation",
+        "fields": {
+          "ACTOR": "g-wolf-player-0001",
+          "BLEND": 0.18
+        },
+        "position": {
+          "x": 3400,
+          "y": 552
+        }
+      },
+      {
+        "id": "n49",
+        "type": "get_var",
+        "fields": {
+          "VAR": "_desired"
+        },
+        "position": {
+          "x": 3400,
+          "y": 904
+        }
+      },
+      {
+        "id": "n50",
+        "type": "set_var",
+        "fields": {
+          "VAR": "_playing"
+        },
+        "position": {
+          "x": 3736,
+          "y": 552
         }
       }
     ],
@@ -247,17 +565,10 @@
         "targetPort": "exec"
       },
       {
-        "id": "e13",
+        "id": "e3",
         "source": "n3",
         "sourcePort": "then",
-        "target": "n19",
-        "targetPort": "exec"
-      },
-      {
-        "id": "e3",
-        "source": "n4",
-        "sourcePort": "then",
-        "target": "n5",
+        "target": "n4",
         "targetPort": "exec"
       },
       {
@@ -276,9 +587,9 @@
       },
       {
         "id": "e6",
-        "source": "n8",
+        "source": "n7",
         "sourcePort": "then",
-        "target": "n9",
+        "target": "n8",
         "targetPort": "exec"
       },
       {
@@ -290,51 +601,291 @@
       },
       {
         "id": "e8",
+        "source": "n10",
+        "sourcePort": "then",
+        "target": "n11",
+        "targetPort": "exec"
+      },
+      {
+        "id": "e9",
         "source": "n11",
         "sourcePort": "then",
         "target": "n12",
         "targetPort": "exec"
       },
       {
-        "id": "e9",
+        "id": "e10",
         "source": "n12",
         "sourcePort": "then",
         "target": "n13",
         "targetPort": "exec"
       },
       {
-        "id": "e14",
-        "source": "n13",
-        "sourcePort": "then",
-        "target": "n20",
-        "targetPort": "exec"
-      },
-      {
-        "id": "e10",
+        "id": "e11",
         "source": "n14",
         "sourcePort": "then",
         "target": "n15",
         "targetPort": "exec"
       },
       {
-        "id": "e11",
+        "id": "e12",
+        "source": "n15",
+        "sourcePort": "then",
+        "target": "n16",
+        "targetPort": "exec"
+      },
+      {
+        "id": "e13",
         "source": "n16",
         "sourcePort": "then",
         "target": "n17",
         "targetPort": "exec"
       },
       {
+        "id": "e14",
+        "source": "n18",
+        "sourcePort": "then",
+        "target": "n19",
+        "targetPort": "exec"
+      },
+      {
         "id": "e15",
-        "source": "n17",
+        "source": "n20",
         "sourcePort": "then",
         "target": "n21",
+        "targetPort": "exec"
+      },
+      {
+        "id": "e16",
+        "source": "n21",
+        "sourcePort": "then",
+        "target": "n22",
+        "targetPort": "exec"
+      },
+      {
+        "id": "e17",
+        "source": "n23",
+        "sourcePort": "dt",
+        "target": "n24",
+        "targetPort": "dt"
+      },
+      {
+        "id": "e18",
+        "source": "n23",
+        "sourcePort": "dx",
+        "target": "n24",
+        "targetPort": "dx"
+      },
+      {
+        "id": "e19",
+        "source": "n23",
+        "sourcePort": "dy",
+        "target": "n24",
+        "targetPort": "dy"
+      },
+      {
+        "id": "e20",
+        "source": "n23",
+        "sourcePort": "then",
+        "target": "n24",
+        "targetPort": "exec"
+      },
+      {
+        "id": "e21",
+        "source": "n26",
+        "sourcePort": "value",
+        "target": "n27",
+        "targetPort": "COND"
+      },
+      {
+        "id": "e22",
+        "source": "n25",
+        "sourcePort": "then",
+        "target": "n27",
+        "targetPort": "exec"
+      },
+      {
+        "id": "e23",
+        "source": "n28",
+        "sourcePort": "held",
+        "target": "n30",
+        "targetPort": "A"
+      },
+      {
+        "id": "e24",
+        "source": "n29",
+        "sourcePort": "held",
+        "target": "n30",
+        "targetPort": "B"
+      },
+      {
+        "id": "e25",
+        "source": "n31",
+        "sourcePort": "held",
+        "target": "n33",
+        "targetPort": "A"
+      },
+      {
+        "id": "e26",
+        "source": "n32",
+        "sourcePort": "held",
+        "target": "n33",
+        "targetPort": "B"
+      },
+      {
+        "id": "e27",
+        "source": "n30",
+        "sourcePort": "value",
+        "target": "n34",
+        "targetPort": "A"
+      },
+      {
+        "id": "e28",
+        "source": "n33",
+        "sourcePort": "value",
+        "target": "n34",
+        "targetPort": "B"
+      },
+      {
+        "id": "e29",
+        "source": "n35",
+        "sourcePort": "text_active",
+        "target": "n36",
+        "targetPort": "A"
+      },
+      {
+        "id": "e30",
+        "source": "n34",
+        "sourcePort": "value",
+        "target": "n37",
+        "targetPort": "A"
+      },
+      {
+        "id": "e31",
+        "source": "n36",
+        "sourcePort": "value",
+        "target": "n37",
+        "targetPort": "B"
+      },
+      {
+        "id": "e32",
+        "source": "n38",
+        "sourcePort": "shift",
+        "target": "n39",
+        "targetPort": "COND"
+      },
+      {
+        "id": "e33",
+        "source": "n37",
+        "sourcePort": "value",
+        "target": "n40",
+        "targetPort": "COND"
+      },
+      {
+        "id": "e34",
+        "source": "n39",
+        "sourcePort": "value",
+        "target": "n40",
+        "targetPort": "A"
+      },
+      {
+        "id": "e35",
+        "source": "n40",
+        "sourcePort": "value",
+        "target": "n41",
+        "targetPort": "VALUE"
+      },
+      {
+        "id": "e36",
+        "source": "n27",
+        "sourcePort": "then",
+        "target": "n41",
+        "targetPort": "exec"
+      },
+      {
+        "id": "e37",
+        "source": "n42",
+        "sourcePort": "value",
+        "target": "n44",
+        "targetPort": "A"
+      },
+      {
+        "id": "e38",
+        "source": "n43",
+        "sourcePort": "value",
+        "target": "n44",
+        "targetPort": "B"
+      },
+      {
+        "id": "e39",
+        "source": "n44",
+        "sourcePort": "value",
+        "target": "n45",
+        "targetPort": "A"
+      },
+      {
+        "id": "e40",
+        "source": "n45",
+        "sourcePort": "value",
+        "target": "n46",
+        "targetPort": "COND"
+      },
+      {
+        "id": "e41",
+        "source": "n41",
+        "sourcePort": "then",
+        "target": "n46",
+        "targetPort": "exec"
+      },
+      {
+        "id": "e42",
+        "source": "n47",
+        "sourcePort": "value",
+        "target": "n48",
+        "targetPort": "CLIP"
+      },
+      {
+        "id": "e43",
+        "source": "n46",
+        "sourcePort": "then",
+        "target": "n48",
+        "targetPort": "exec"
+      },
+      {
+        "id": "e44",
+        "source": "n49",
+        "sourcePort": "value",
+        "target": "n50",
+        "targetPort": "VALUE"
+      },
+      {
+        "id": "e45",
+        "source": "n48",
+        "sourcePort": "then",
+        "target": "n50",
         "targetPort": "exec"
       }
     ]
   },
-  "variables": [],
+  "variables": [
+    {
+      "name": "_ready",
+      "type": "bool",
+      "value": false
+    },
+    {
+      "name": "_playing",
+      "type": "text",
+      "value": "model:2:Wolf_Skeleton|Wolf_Idle_"
+    },
+    {
+      "name": "_desired",
+      "type": "text",
+      "value": "model:2:Wolf_Skeleton|Wolf_Idle_"
+    }
+  ],
   "python": {
     "file": "bp-demo-000001.py",
-    "sha256": "d276b6982615a3b12d487730db2eca0f4310fe8858d6cf7600ea1ce52d8afd64"
+    "sha256": "b961ece544cfa96d7300d1905fd8c95e34fb5848f6dbab794f30997cb407b2cd"
   }
 }

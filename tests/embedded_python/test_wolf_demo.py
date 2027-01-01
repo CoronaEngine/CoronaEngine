@@ -26,6 +26,24 @@ def test_project_and_scene_are_consistent():
             assert actor.get("mechanics", {}).get("body_type")
 
 
+def test_all_gameplay_is_reproducible_from_editor_blueprints(monkeypatch):
+    import blueprint_sdk
+    import blueprint_service
+
+    blueprint_sdk.install(monkeypatch)
+    folder = DEMO / "blueprints"
+    graphs = sorted(folder.glob("*.json"))
+    assert {p.stem for p in graphs} == {p.stem for p in folder.glob("*.py")}
+    for path in graphs:
+        document = json.loads(path.read_text(encoding="utf-8"))
+        args = blueprint_service._validate_save(document)
+        generated = blueprint_service._generate(*args)
+        module = path.with_suffix(".py")
+        assert generated == module.read_text(encoding="utf-8")
+        assert document["python"] == {
+            "file": module.name, "sha256": hashlib.sha256(module.read_bytes()).hexdigest()}
+
+
 def test_blueprint_module_matches_document_and_handlers():
     document = json.loads((DEMO / "blueprints/bp-demo-000001.json").read_text(encoding="utf-8"))
     module_path = DEMO / "blueprints" / document["python"]["file"]
@@ -171,7 +189,8 @@ def test_exported_demo_contains_scripts_and_meshes(tmp_path):
     for row in scene["actors"]:
         assert (package / row["route"]).is_file()
     assert (package / "assets/grove.mtl").is_file()
-    assert (package / "blueprints/quest.py").is_file()
+    assert (package / "blueprints/bp-demo-000002.py").is_file()
+    assert not (package / "blueprints/quest.py").exists()
     assert (package / "ui/index.html").is_file()
     assert not list(package.rglob("*.pyc"))
 
@@ -267,4 +286,21 @@ def test_wolf_faces_camera_on_same_move_and_ignores_map_motion(tmp_path):
     step(events=[dict(kind="mouse", event="move", dx=-200)])
     assert heading() == pytest.approx(-0.25)
     assert game.controller.yaw == pytest.approx(-0.25)
+    game.stop()
+
+
+def test_wolf_graph_drives_locomotion_after_asset_ready(tmp_path):
+    game, actors, step = _run_demo(tmp_path)
+    guid = "g-wolf-player-0001"
+    wolf = actors[guid]
+    clips = []
+    wolf.play_animation = lambda clip, blend: clips.append(clip)
+    wolf.set_animation_loop = lambda loop: None
+    game.runtime.asset_ready({"target": guid})
+    step(events=[dict(kind="keyDown", code="KeyW")])
+    step()
+    step(events=[dict(kind="keyDown", code="ShiftLeft", modifier_mask=2)])
+    step(events=[dict(kind="keyUp", code="KeyW")])
+    assert [clip.split("|")[-1] for clip in clips] == [
+        "Wolf_Idle_", "Wolf_Walk_cycle_", "Wolf_Run_Cycle_", "Wolf_Idle_"]
     game.stop()

@@ -4,7 +4,12 @@
 
 __blueprint_id__ = "bp-demo-000001"
 __blueprint_name__ = "Wolf Demo"
-__line_map__ = {12: "n2", 13: "n3", 14: "n19", 20: "n5", 21: "n5", 22: "n5", 23: "n6", 24: "n6", 25: "n6", 26: "n7", 32: "n9", 33: "n9", 34: "n9", 35: "n10", 36: "n10", 37: "n10", 43: "n12", 44: "n13", 45: "n20", 51: "n15", 55: "n17", 56: "n21"}
+__line_map__ = {17: "n2", 18: "n3", 19: "n4", 25: "n6", 26: "n6", 27: "n6", 28: "n7", 29: "n7", 30: "n7", 31: "n8", 38: "n10", 39: "n10", 40: "n10", 41: "n11", 42: "n11", 43: "n11", 44: "n12", 45: "n13", 51: "n15", 52: "n16", 53: "n17", 59: "n19", 63: "n21", 64: "n22", 68: "n24", 69: "n24", 74: "n27", 75: "n41", 76: "n46", 77: "n48", 78: "n48", 79: "n48", 80: "n50"}
+
+# ---- 变量 ---------------------------------------------------------------
+_ready = False
+_playing = "model:2:Wolf_Skeleton|Wolf_Idle_"
+_desired = "model:2:Wolf_Skeleton|Wolf_Idle_"
 
 # ---- 事件处理 -----------------------------------------------------------
 # @node n1 当游戏开始
@@ -13,7 +18,7 @@ def start_1(ctx):
     ctx.set_hud("提示", "移动后开始计时")
     ctx.log("demo started")
 
-# @node n4 当对象就绪
+# @node n5 当对象就绪
 def asset_ready_1(ctx, event):
     if event.get("target") != "g-wolf-elder-0001":
         return
@@ -25,8 +30,9 @@ def asset_ready_1(ctx, event):
         _bp_actor.set_animation_loop(True)
     ctx.log("Elder is waiting")
 
-# @node n8 当对象就绪
+# @node n9 当对象就绪
 def asset_ready_2(ctx, event):
+    global _playing, _ready
     if event.get("target") != "g-wolf-player-0001":
         return
     _bp_actor = ctx.actor("g-wolf-player-0001")
@@ -35,8 +41,10 @@ def asset_ready_2(ctx, event):
     _bp_actor = ctx.actor("g-wolf-player-0001")
     if _bp_actor is not None:
         _bp_actor.set_animation_loop(True)
+    _ready = True
+    _playing = "model:2:Wolf_Skeleton|Wolf_Idle_"
 
-# @node n11 当进入区域
+# @node n14 当进入区域
 def trigger_enter_1(ctx, event):
     if event.get("target") != "g-wolf-elder-0001":
         return
@@ -44,20 +52,37 @@ def trigger_enter_1(ctx, event):
     ctx.broadcast("The elder is nearby")
     ctx.log("elder nearby")
 
-# @node n14 当离开区域
+# @node n18 当离开区域
 def trigger_exit_1(ctx, event):
     if event.get("target") != "g-wolf-elder-0001":
         return
     ctx.set_hud("提示", "长老在北方等你")
 
-# @node n16 当交互
+# @node n20 当交互
 def interact_1(ctx, event):
     ctx.set_hud("提示", "长老在等待三枚星晶")
     ctx.log("elder interaction")
 
+# @node n23 控制器更新前
+def control_1(ctx, event):
+    if ctx.controller is not None:
+        ctx.controller.update(event.get("dt", 0), frozenset() if ctx.input.text_active else ctx.input.held_keys, event.get("dx", 0), event.get("dy", 0))
+
+# @node n25 每帧执行
+def tick_1(ctx, dt):
+    global _desired, _playing
+    if _ready:
+        _desired = (((("model:3:Wolf_Skeleton|Wolf_Run_Cycle_") if (ctx.input.modifiers.shift) else ("model:5:Wolf_Skeleton|Wolf_Walk_cycle_"))) if ((((ctx.input.keys.held("KeyW")) or (ctx.input.keys.held("KeyS"))) or ((ctx.input.keys.held("KeyA")) or (ctx.input.keys.held("KeyD")))) and ((not (ctx.input.text_active)))) else ("model:2:Wolf_Skeleton|Wolf_Idle_"))
+        if (not (((_playing) == (_desired)))):
+            _bp_actor = ctx.actor("g-wolf-player-0001")
+            if _bp_actor is not None:
+                _bp_actor.play_animation(_desired, 0.18)
+            _playing = _desired
+
 HANDLERS = {
+    "control": [control_1],
     "start": [start_1],
-    "tick": [],
+    "tick": [tick_1],
     "key_down": [],
     "key_up": [],
     "interact": [interact_1],
