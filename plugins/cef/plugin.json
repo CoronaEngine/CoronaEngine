@@ -1,6 +1,7 @@
 {
   "name": "cef",
   "target": "corona_cef_plugin",
+  "migrate_from_defaults": ["python"],
   "binary_sdk": {
     "version": "143.0.14.gdd46a37.chromium143.0.7499.193",
     "url": "https://cef-builds.spotifycdn.com/cef_binary_143.0.14+gdd46a37+chromium-143.0.7499.193_{asset}.tar.bz2",

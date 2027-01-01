@@ -201,3 +201,29 @@ def test_packages_include_only_selected_plugin_trees(tmp_path: Path):
         if sys.platform == "win32":
             assert not (dest / "libcef.dll").exists()
             assert not (dest / "icudtl.dat").exists()
+
+
+def test_legacy_default_migration_is_narrow_and_idempotent(tmp_path):
+    from build_tools.scripts.seed_startup_config import seed, manifest_default
+
+    root = SCRIPT.parents[2] / "plugins"
+    manifests = [(root / name / "plugin.json", f"corona_{name}_plugin") for name in ("cef", "python")]
+    cef, python = [manifest_default(*m) for m in manifests]
+    src, dest = tmp_path / "defaults.json", tmp_path / "CoronaEngine.json"
+    _write(src, {})
+    for original in ([], [dict(python, enabled=False)], [dict(python, options={"test": 1})],
+                     [dict(python, path="custom")], [python, dict(cef, enabled=False)],
+                     [python, {"name": "clock", "path": "clock"}]):
+        _write(dest, {"plugins": original})
+        before = dest.read_bytes()
+        seed(src, dest, [], manifests)
+        assert dest.read_bytes() == before
+
+    _write(dest, {"plugins": [python], "display": {"width": 800}})
+    seed(src, dest, [], manifests[1:])
+    assert json.loads(dest.read_text())["plugins"] == [python]
+    seed(src, dest, [], manifests)
+    assert json.loads(dest.read_text()) == {"plugins": [cef, python], "display": {"width": 800}}
+    before = dest.read_bytes()
+    seed(src, dest, [], manifests)
+    assert dest.read_bytes() == before
