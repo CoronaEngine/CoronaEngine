@@ -2,7 +2,7 @@
 import json
 from pathlib import Path
 
-import game_runtime  # noqa: E402
+from game import runtime as game_runtime  # noqa: E402
 
 
 class FakeContext:

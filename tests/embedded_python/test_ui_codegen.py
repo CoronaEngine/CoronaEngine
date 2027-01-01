@@ -7,7 +7,7 @@ import math
 
 import pytest
 
-import ui_codegen  # noqa: E402
+from ui import codegen as ui_codegen  # noqa: E402
 
 
 def _document():

@@ -21,8 +21,12 @@ Python 不持有场景：它调用的每个读操作都回到 C++，每个写操
 
 ```
 main.py → host/bootstrap.py → host/lifecycle.py, host/loop.py, host/native.py
-host/mcp.py → mcp_server/server.py → mcp_server/tools.py → interface_registry.py
-blueprint_codegen.py → blueprint_catalog.py → interface_registry.py
+game/runtime.py → blueprint/runtime.py, shared/project_service.py
+editor/play_session.py → game/runtime.py
+blueprint/service.py → blueprint/codegen.py, editor/transactions.py
+ui/service.py → ui/codegen.py, editor/transactions.py
+host/mcp.py → mcp_server/server.py → mcp_server/tools.py → shared/interface_registry.py
+blueprint/codegen.py → blueprint/catalog.py → shared/interface_registry.py
 ```
 
 MCP 和蓝图通过 `host/native.py` 加载 SDK，将其传给共享注册表。

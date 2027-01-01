@@ -7,7 +7,7 @@ import math
 
 import pytest
 
-import game_controller  # noqa: E402
+from game import controller as game_controller  # noqa: E402
 
 from blueprint_fakes import ReflectedContext
 

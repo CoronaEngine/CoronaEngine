@@ -9,7 +9,7 @@ import threading
 from websockets.asyncio.server import serve
 from websockets.exceptions import ConnectionClosed
 
-import signals
+from shared import signals
 
 
 def error(code, message, data=None):
@@ -126,7 +126,7 @@ class UiRpc:
 
     def drain(self):
         if self.disconnected is not None:
-            import editor_leases
+            from editor import leases as editor_leases
             editor_leases.cleanup()
             while not self.disconnected.empty():
                 editor_leases.cleanup(self.disconnected.get_nowait())

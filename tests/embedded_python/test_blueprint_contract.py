@@ -8,7 +8,7 @@ real statements, generators resumed once per frame, variables surviving calls).
 
 import pytest
 
-import blueprint_codegen  # noqa: E402
+from blueprint import codegen as blueprint_codegen  # noqa: E402
 import blueprint_sdk  # noqa: E402
 
 

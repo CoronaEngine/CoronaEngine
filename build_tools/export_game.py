@@ -91,10 +91,13 @@ def _legacy_plugins(platform_name: str) -> list[dict]:
     for path in sources:
         data = _read_json(path)
         if data.get("legacy_player") is True:
+            player = dict(data["player"])
+            if "legacy_required_files" in data:
+                player["required_files"] = data["legacy_required_files"]
             result.append({
                 "name": data["name"],
                 "module": f"plugins/{data['name']}/{data['target']}{suffix}",
-                "player": data["player"],
+                "player": player,
             })
     return result
 
@@ -330,7 +333,7 @@ def _validate_project(project: Path) -> dict:
     try:
         from archive import project_v2
         from archive.errors import ArchiveParseError
-        from game_controller import load_game_config
+        from game.controller import load_game_config
     except ImportError as error:
         raise ExportError(f"无法加载工程校验器: {error}") from error
     try:
@@ -412,7 +415,7 @@ def _refresh_generated_ui(destination: Path) -> None:
         return
 
     _ensure_embedded_python()
-    import ui_codegen
+    from ui import codegen as ui_codegen
 
     try:
         content = ui_codegen.compile_document(model).encode("utf-8")

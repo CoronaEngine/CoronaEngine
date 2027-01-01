@@ -7,10 +7,10 @@ import threading
 from uuid import uuid4
 from zipfile import ZipFile, ZIP_DEFLATED
 
-import editor_operations as operations
-from errors import BridgeError
-import project_service
-import signals
+from editor import operations
+from shared.errors import BridgeError
+from shared import project_service
+from shared import signals
 
 _lock = threading.Lock()
 _job = None

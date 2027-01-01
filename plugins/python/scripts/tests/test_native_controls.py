@@ -4,7 +4,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from errors import BridgeError
+from shared.errors import BridgeError
 from host import native
 
 

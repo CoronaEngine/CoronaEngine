@@ -145,7 +145,7 @@ world.apply_lighting(world.environment, {"directionals": [], "environments": []}
 assert not world.has_authored_lighting
 
 assert inspect.signature(world.create_actor).return_annotation is ce.Actor
-import signals
+from shared import signals
 from host import native
 native.install(ce)
 with signals.operation_scope(signals.OperationOrigin("sdk-test", transaction_id="outer")):
@@ -381,10 +381,10 @@ temp = world.create_actor("temp")
 temp.destroy()
 expired(lambda: temp.name)
 assert world.actor_count == 1
-import project_service
+from shared import project_service
 
 from mcp_server import tools as mcp
-from errors import BridgeError
+from shared.errors import BridgeError
 import json
 assert mcp.engine_info()["version"] == ce.engine.state().version
 assert [row["id"] for row in mcp.scene_list()["scenes"]] == [sid]
@@ -447,7 +447,8 @@ row = saved["actors"][0]
 assert row["transform"]["position"] == [4, 5, 6] and abs(row["transform"]["rotation"]["yaw"] - 0.5) < 0.001
 assert row["materials"][0]["double_sided"] is False and row["materials"][0]["metallic"] == 0
 # Execute generated Blueprint code against real proxies with no string dispatcher.
-import blueprint_codegen, blueprint_runtime
+from blueprint import codegen as blueprint_codegen
+from blueprint import runtime as blueprint_runtime
 nodes = [
     ("on_start", {}),
     ("set_position", {"ACTOR": "typed", "X": 8, "Y": 2, "Z": 7}),

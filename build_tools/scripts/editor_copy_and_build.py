@@ -365,7 +365,7 @@ def main(argv: list[str] | None = None) -> int:
             echo(f"[editor-copy] Removed deployed dev assets: {stale}")
 
     # Ship the same Player composer as the CLI, only with the Python editor.
-    if python_dir and (python_dir / "editor_package.py").is_file():
+    if python_dir and (python_dir / "editor/package.py").is_file():
         shutil.copy2(Path(__file__).resolve().parents[1] / "export_game.py", dest_root / "player_export.py")
 
     # Run npm build last

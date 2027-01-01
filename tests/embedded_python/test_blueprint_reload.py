@@ -1,7 +1,7 @@
 """Blueprint hot reload: replace changed modules without replaying the whole game."""
 from pathlib import Path
 
-import blueprint_runtime  # noqa: E402
+from blueprint import runtime as blueprint_runtime  # noqa: E402
 
 
 class FakeContext:

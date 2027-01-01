@@ -2,10 +2,10 @@
 
 import pytest
 
-import game_runtime  # noqa: E402
-import play_session  # noqa: E402
-import signals  # noqa: E402
-from errors import BridgeError  # noqa: E402
+from game import runtime as game_runtime  # noqa: E402
+from editor import play_session  # noqa: E402
+from shared import signals  # noqa: E402
+from shared.errors import BridgeError  # noqa: E402
 
 
 class FakeProject:

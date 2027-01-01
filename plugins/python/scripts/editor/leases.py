@@ -4,9 +4,9 @@ from dataclasses import dataclass, replace
 from time import monotonic
 from uuid import uuid4
 
-import project_service
-import signals
-from errors import BridgeError
+from shared import project_service
+from shared import signals
+from shared.errors import BridgeError
 
 TTL = 30
 
@@ -25,7 +25,7 @@ _session = None
 
 
 def _event(context, lease, action):
-    import editor_operations
+    from editor import operations as editor_operations
     with signals.operation_scope(lease.origin):
         editor_operations.record(context, lease.domain, "edit." + action, lease.target,
                                  status="lifecycle", editId=lease.edit_id)
@@ -65,7 +65,7 @@ def _target(context, domain, target):
     if domain == "ui" and doc == "ui":
         return {"documentId": "ui"}
     if domain == "blueprint":
-        from blueprint_service import _blueprint_id
+        from blueprint.service import _blueprint_id
         return {"documentId": _blueprint_id(doc)}
     if domain == "scene" and type(doc) is int and doc == context.scene_handle:
         kind = target.get("kind", "actor")
@@ -131,7 +131,7 @@ def _check(context, domain, target, key=None):
         if not whole_scene and (item.domain != domain or any(
                 scope[k] != item.target[k] for k in scope.keys() & item.target.keys())):
             continue
-        import editor_operations
+        from editor import operations as editor_operations
         editor_operations.record(context, domain, "edit.conflict", scope, status="conflict",
                                  blockedBy=item.edit_id)
         label = item.origin.agent_id or item.origin.user_id or item.origin.client_id[-8:]
@@ -269,6 +269,7 @@ def record_scope(context, payload, edits):
     return signals.operation_scope(origin)
 
 
+project_service.set_before_close(lambda: cleanup(closing=True))
 signals.register("editor.lease", control)
 
 

@@ -16,13 +16,13 @@ import os
 import time
 from pathlib import Path
 
-import blueprint_runtime
-import game_controller
-import game_paths
-import project_service
-import signals
+from blueprint import runtime as blueprint_runtime
+from game import controller as game_controller
+from game import paths as game_paths
+from shared import project_service
+from shared import signals
 from host import native
-from input_state import InputState
+from game.input_state import InputState
 
 logger = logging.getLogger("game")
 

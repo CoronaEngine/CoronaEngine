@@ -3,7 +3,7 @@ from copy import deepcopy
 import json
 from uuid import uuid4
 
-from interface_registry import InterfaceRegistry
+from shared.interface_registry import InterfaceRegistry
 
 SCHEMA = "corona.ui/1"
 VISIBLE_WHEN = {"always": "始终显示", "playing": "游玩中", "menu": "暂停菜单",

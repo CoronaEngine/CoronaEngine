@@ -8,12 +8,23 @@
     "project": "corona.project/1",
     "required_files": [
       "CabbageEditor/main.py",
-      "CabbageEditor/game_runtime.py",
+      "CabbageEditor/game/runtime.py",
       "CabbageEditor/host/bootstrap.py",
       "CabbageEditor/host/ui_rpc.py",
-      "CabbageEditor/blueprint_codegen.py",
-      "CabbageEditor/blueprint_catalog.py",
-      "CabbageEditor/interface_registry.py"
+      "CabbageEditor/blueprint/codegen.py",
+      "CabbageEditor/blueprint/catalog.py",
+      "CabbageEditor/shared/interface_registry.py",
+      "CabbageEditor/blueprint/runtime.py",
+      "CabbageEditor/blueprint_runtime.py"
     ]
-  }
+  },
+  "legacy_required_files": [
+    "CabbageEditor/main.py",
+    "CabbageEditor/game_runtime.py",
+    "CabbageEditor/host/bootstrap.py",
+    "CabbageEditor/host/ui_rpc.py",
+    "CabbageEditor/blueprint_codegen.py",
+    "CabbageEditor/blueprint_catalog.py",
+    "CabbageEditor/interface_registry.py"
+  ]
 }

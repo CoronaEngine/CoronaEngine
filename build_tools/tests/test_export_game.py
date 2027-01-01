@@ -236,7 +236,31 @@ def test_packaged_game_can_import_without_editor_tree(tmp_path):
             target = tmp_path / path.relative_to(source)
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(path, target)
-    check = "import sys; sys.path.insert(0, sys.argv[1]); import game_runtime, host.ui_rpc"
+    player = json.loads((source.parent / "plugin.json").read_text(encoding="utf-8"))["player"]
+    for required in player["required_files"]:
+        assert (tmp_path / Path(required).relative_to("CabbageEditor")).is_file()
+    for excluded in ("editor", "ui", "mcp_server", "blueprint/service.py", "host/mcp.py", "tests"):
+        assert not (tmp_path / excluded).exists()
+    check = """
+import sys
+sys.path.insert(0, sys.argv[1])
+from game.runtime import GameRuntime
+from host import ui_rpc
+from blueprint import runtime
+# Existing generated scripts use this public module name.
+import blueprint_runtime
+assert blueprint_runtime.BlueprintRuntime is runtime.BlueprintRuntime
+assert blueprint_runtime.vector_value is runtime.vector_value
+assert blueprint_runtime.clip_value is runtime.clip_value
+# Restart closes a live project without ever loading editor lease services.
+from types import SimpleNamespace
+from shared import project_service
+closed = []
+project_service._project = {"world": SimpleNamespace(destroy=lambda: closed.append(True))}
+project_service.close_project()
+assert closed == [True] and project_service._project is None
+assert "editor" not in sys.modules
+"""
     subprocess.run([sys.executable, "-I", "-B", "-c", check, str(tmp_path)], check=True)
 
 

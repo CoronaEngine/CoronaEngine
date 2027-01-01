@@ -12,7 +12,7 @@ import math
 import re
 from string import Template
 
-import ui_catalog as catalog
+from ui import catalog
 
 SCHEMA = catalog.SCHEMA
 VISIBLE_WHEN = tuple(catalog.VISIBLE_WHEN)

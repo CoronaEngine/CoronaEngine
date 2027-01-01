@@ -1,6 +1,6 @@
 import json
 
-import project_service  # noqa: E402
+from shared import project_service  # noqa: E402
 
 
 def test_external_assets_are_published_with_a_manifest(tmp_path):

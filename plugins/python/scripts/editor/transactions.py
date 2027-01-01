@@ -9,12 +9,12 @@ import logging
 from pathlib import Path
 from uuid import uuid4
 
-import editor_leases
-import editor_scene
-import project_service
-import signals
+from editor import leases as editor_leases
+from editor import scene as editor_scene
+from shared import project_service
+from shared import signals
 from archive.portable import atomic_replace
-from errors import BridgeError
+from shared.errors import BridgeError
 
 LIMIT = 64 * 1024 * 1024
 
@@ -120,7 +120,7 @@ def committed(callback):
 
 
 def _log(context, action, **details):
-    import editor_operations
+    from editor import operations as editor_operations
     editor_operations.record(context, "project", action, {}, **details)
 
 

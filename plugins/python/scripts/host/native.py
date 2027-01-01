@@ -6,7 +6,7 @@ engine. It becomes a typed refusal at the point of use.
 
 from importlib import import_module
 
-from errors import BridgeError
+from shared.errors import BridgeError
 
 # A marker has to be a name the module actually binds. ``send_log`` is host support, so it
 # survives engine generations that come and go above it.

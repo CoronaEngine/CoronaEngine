@@ -9,7 +9,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass, replace
 from uuid import uuid4
 
-from errors import BridgeError
+from shared.errors import BridgeError
 
 
 @dataclass(frozen=True)

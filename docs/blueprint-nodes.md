@@ -4,11 +4,11 @@
 
 ## 加入引擎能力
 
-`plugins/python/scripts/blueprint_catalog.py` 的 `build_catalog` 遍历 `Actor`、`Camera` 和 `Scene` 的反射成员。标为 `editor=false` 的成员以及销毁当前场景的操作不进入目录。
+`plugins/python/scripts/blueprint/catalog.py` 的 `build_catalog` 遍历 `Actor`、`Camera` 和 `Scene` 的反射成员。标为 `editor=false` 的成员以及销毁当前场景的操作不进入目录。
 
 - 标量属性生成读取节点，可写属性还生成设置节点。只读属性没有设置端口。
 - 只接收数值、文本或布尔值且返回 `void` 的普通方法自动生成动作。例如 `Actor.set_foot_plant` 对应 `sdk.Actor.set_foot_plant`，参数名决定 `arg_` 前缀的输入端口，参数默认值来自反射签名。
-- 对象与结构体参数需要显式适配。参考 `SDK_ADAPTERS`、`_COMPOUND` 和 `blueprint_codegen.py` 中的 `create_actor`。已有节点保留旧图的类型和端口 ID。更改反射签名时同时检查旧图兼容性。
+- 对象与结构体参数需要显式适配。参考 `SDK_ADAPTERS`、`_COMPOUND` 和 `blueprint/codegen.py` 中的 `create_actor`。已有节点保留旧图的类型和端口 ID。更改反射签名时同时检查旧图兼容性。
 
 ## 加入 Python 节点
 

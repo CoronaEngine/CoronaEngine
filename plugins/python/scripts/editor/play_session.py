@@ -12,11 +12,11 @@ from __future__ import annotations
 
 import logging
 
-import editor_operations
-import game_runtime
-import project_service
-import signals
-from errors import BridgeError
+from editor import operations as editor_operations
+from game import runtime as game_runtime
+from shared import project_service
+from shared import signals
+from shared.errors import BridgeError
 
 logger = logging.getLogger("play")
 

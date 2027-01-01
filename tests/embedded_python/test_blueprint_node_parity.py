@@ -3,10 +3,10 @@ import json
 from types import SimpleNamespace
 
 import blueprint_sdk
-import blueprint_catalog
-import blueprint_codegen
-import blueprint_service  # noqa: F401
-import signals
+from blueprint import catalog as blueprint_catalog
+from blueprint import codegen as blueprint_codegen
+from blueprint import service as blueprint_service  # noqa: F401
+from shared import signals
 
 
 def catalog():

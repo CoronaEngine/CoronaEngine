@@ -27,8 +27,8 @@ INSTRUCTIONS = (
 
 
 def disconnect_clients():
-    import editor_chat
-    import editor_leases
+    from editor import chat as editor_chat
+    from editor import leases as editor_leases
 
     editor_leases.cleanup(external=True)
     editor_chat.disconnect_agents()

@@ -7,7 +7,7 @@ GUIDs, generator semantics and the diagnostics that block a save.
 
 import pytest
 
-import blueprint_codegen  # noqa: E402
+from blueprint import codegen as blueprint_codegen  # noqa: E402
 import blueprint_sdk  # noqa: E402
 
 
@@ -416,7 +416,7 @@ def _read_value(kind, port, ctx, **fields):
 
 def test_graph_reads_physical_buttons_mouse_and_vectors():
     from types import SimpleNamespace
-    from input_state import InputState
+    from game.input_state import InputState
 
     ctx = SimpleNamespace(input=InputState())
     ctx.input.apply(dict(kind="keyDown", code="KeyZ", scancode="W"))
@@ -449,8 +449,8 @@ def test_graph_camera_animation_and_clip_boundaries():
 
 
 def test_record_and_replay_graph_uses_the_input_stream():
-    from blueprint_runtime import BlueprintContext
-    from input_state import InputState
+    from blueprint.runtime import BlueprintContext
+    from game.input_state import InputState
 
     ctx = BlueprintContext(None, sdk=object())
     ctx.input = InputState()

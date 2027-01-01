@@ -13,7 +13,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 
-import ui_codegen  # noqa: E402
+from ui import codegen as ui_codegen  # noqa: E402
 
 HARNESS = Path(__file__).with_name("ui_runtime_harness.mjs")
 NODE = shutil.which("node")

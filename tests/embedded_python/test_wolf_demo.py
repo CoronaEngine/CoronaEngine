@@ -26,7 +26,7 @@ def test_project_and_scene_are_consistent():
 
 def test_all_gameplay_is_reproducible_from_editor_blueprints(monkeypatch):
     import blueprint_sdk
-    import blueprint_service
+    from blueprint import service as blueprint_service
 
     blueprint_sdk.install(monkeypatch)
     folder = DEMO / "blueprints"
@@ -59,8 +59,8 @@ def _run_demo(tmp_path):
     """Use real session, controller, scripts and game.json with a deterministic scene."""
     from types import SimpleNamespace
     from blueprint_fakes import Vec3
-    from blueprint_runtime import BlueprintContext
-    from game_runtime import GameRuntime
+    from blueprint.runtime import BlueprintContext
+    from game.runtime import GameRuntime
 
     actors = {}
     triggers = {}
@@ -195,7 +195,7 @@ def test_exported_demo_contains_scripts_and_meshes(tmp_path):
 
 def test_interactables_are_opt_in(tmp_path):
     import pytest
-    from game_controller import load_game_config
+    from game.controller import load_game_config
 
     path = tmp_path / "game.json"
     path.write_text('{"player":"p"}')

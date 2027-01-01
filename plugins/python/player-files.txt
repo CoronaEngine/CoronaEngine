@@ -10,22 +10,14 @@ host/native.py
 host/scene_events.py
 host/logging.py
 host/lifecycle.py
-config/__init__.py
-config/app_config.py
-config/paths_config.py
-config/runtime_config.py
+config/
 archive/
-# The runtime recompiles older blueprint graphs in memory.
+shared/
+game/
+# Existing generated scripts import this compatibility module. Older graphs
+# are recompiled in memory, so the compiler and catalog ship with the Player.
 blueprint_runtime.py
-blueprint_codegen.py
-blueprint_catalog.py
-interface_registry.py
-collision.py
-errors.py
-game_controller.py
-game_paths.py
-game_runtime.py
-input_state.py
-input_stream.py
-project_service.py
-signals.py
+blueprint/__init__.py
+blueprint/runtime.py
+blueprint/codegen.py
+blueprint/catalog.py

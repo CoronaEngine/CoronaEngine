@@ -6,7 +6,7 @@ serialized IDs of older graphs and flatten compound values for the canvas.
 import json
 
 from host import native
-from interface_registry import InterfaceRegistry, SCALARS
+from shared.interface_registry import InterfaceRegistry, SCALARS
 
 
 def port(id, label, type, default=None):

@@ -7,9 +7,9 @@ from pathlib import Path
 
 import pytest
 
-import blueprint_codegen  # noqa: E402
-import game_runtime  # noqa: E402
-from errors import BridgeError  # noqa: E402
+from blueprint import codegen as blueprint_codegen  # noqa: E402
+from game import runtime as game_runtime  # noqa: E402
+from shared.errors import BridgeError  # noqa: E402
 
 
 class FakeContext:
@@ -414,7 +414,7 @@ def test_independent_input_and_event_metadata(tmp_path):
 
 
 def test_script_mouse_requests_and_cancel():
-    from input_state import InputState
+    from game.input_state import InputState
     import pytest
     requests, warps = [], []
     state = InputState(set_mouse=lambda *args: requests.append(args),
@@ -440,7 +440,7 @@ def test_script_mouse_requests_and_cancel():
 
 
 def test_pointer_geometry_changes_and_repeat_are_not_new_presses():
-    from input_state import InputState
+    from game.input_state import InputState
     state = InputState()
     state.apply(dict(kind="pointerState", x=40, y=50, viewport_width=80, viewport_height=100,
                      scale_x=1.5, scale_y=2, modifier_mask=16))

@@ -8,8 +8,8 @@ from pathlib import Path
 
 import pytest
 
-import blueprint_codegen  # noqa: E402
-import game_runtime  # noqa: E402
+from blueprint import codegen as blueprint_codegen  # noqa: E402
+from game import runtime as game_runtime  # noqa: E402
 
 from blueprint_fakes import ReflectedContext, Vec3, SimpleNamespace
 

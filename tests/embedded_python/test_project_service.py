@@ -5,11 +5,11 @@ from types import SimpleNamespace
 
 import pytest
 
-import project_service  # noqa: E402
-import signals  # noqa: E402
+from shared import project_service  # noqa: E402
+from shared import signals  # noqa: E402
 from archive import live  # noqa: E402
 from archive.project import create_project  # noqa: E402
-from errors import BridgeError  # noqa: E402
+from shared.errors import BridgeError  # noqa: E402
 
 def _write_v2_world(root):
     create_project({"path": str(root), "name": "World"})
@@ -264,6 +264,20 @@ def test_close_destroys_the_scene(engine, project):
 
     assert opened["scene"] not in engine.scenes
     assert project_service.current() is None
+
+
+def test_close_releases_editor_leases(engine, project):
+    from editor import leases
+
+    opened = project_service.open_project(str(project))
+    session = project_service.operation_session()
+    target = {"documentId": opened["scene"], "objectId": opened["actors"]["g1"], "property": "animation"}
+    with signals.operation_scope(signals.OperationOrigin("editor")):
+        lease = leases.control({"action": "begin", "session": session.token,
+                                "domain": "scene", "target": target})
+    assert lease["leaseId"] in leases._active
+    project_service.close_project()
+    assert lease["leaseId"] not in leases._active
 
 
 def test_a_missing_path_is_refused(engine, tmp_path):
@@ -550,11 +564,11 @@ def test_cli_project_path_is_only_consumed_once_on_startup(monkeypatch):
 def test_the_registered_signal_names_are_stable():
     # Import the same editor services as host.bootstrap so the
     # expected set does not depend on which test file pytest collected first.
-    import blueprint_service  # noqa: F401
-    import ui_service  # noqa: F401
-    import editor_scene  # noqa: F401
-    import editor_chat  # noqa: F401
-    import editor_package  # noqa: F401
+    from blueprint import service as blueprint_service  # noqa: F401
+    from ui import service as ui_service  # noqa: F401
+    from editor import scene as editor_scene  # noqa: F401
+    from editor import chat as editor_chat  # noqa: F401
+    from editor import package as editor_package  # noqa: F401
 
     editor_names = {
         "editor.chat", "editor.package", "editor.mcp",

@@ -2,16 +2,16 @@
 
 引擎接口在 [SDK 反射注册处](../../../src/sdk/reflection/registration.cpp) 声明。
 [Python 绑定](../src/python/reflection_bindings.py) 把 SDK 方法、属性、参数名、默认值和元数据发布到 `CoronaEngine`。
-[InterfaceRegistry](interface_registry.py) 读取这些描述，并将各调用方的 Python 扩展合并到同一份视图。同名冲突会报错。
+[InterfaceRegistry](shared/interface_registry.py) 读取这些描述，并将各调用方的 Python 扩展合并到同一份视图。同名冲突会报错。
 
 | 调用方 | 生成规则 | Python 扩展 |
 |---|---|---|
-| 蓝图和代码生成 | 读取标量属性、写入可写属性、调用标量参数的普通无返回值方法 | [blueprint_catalog.py](blueprint_catalog.py) 声明事件、流程、表达式和旧图适配器 |
+| 蓝图和代码生成 | 读取标量属性、写入可写属性、调用标量参数的普通无返回值方法 | [blueprint/catalog.py](blueprint/catalog.py) 声明事件、流程、表达式和旧图适配器 |
 | MCP | 读取标量属性，调用声明了编辑范围的标量参数无返回值方法 | [mcp_server/tools.py](mcp_server/tools.py) 用 `@_tool` 注册服务，用 `@_tool(member="Actor.visible")` 绑定特定 SDK 适配器 |
 
 ## UI 控件与 MCP 编辑
 
-[ui_catalog.py](ui_catalog.py) 是 UI 控件定义的来源。每个控件的 `defaults` 提供必填字段和初始值，`id` 在创建时生成，`optional` 列出可选字段。样式定义描述输入类型、范围、选项和 CSS 单位。编辑器随 `ui.load` 接收目录，MCP 用 `ui_get_schema` 获取相同内容。文档校验和 HTML 生成共用 [ui_codegen.py](ui_codegen.py)。
+[ui/catalog.py](ui/catalog.py) 是 UI 控件定义的来源。每个控件的 `defaults` 提供必填字段和初始值，`id` 在创建时生成，`optional` 列出可选字段。样式定义描述输入类型、范围、选项和 CSS 单位。编辑器随 `ui.load` 接收目录，MCP 用 `ui_get_schema` 获取相同内容。文档校验和 HTML 生成共用 [ui/codegen.py](ui/codegen.py)。
 
 1. 调用 `ui_get_schema` 和 `ui_load`。编辑前使用 `edit_begin` 申请 `domain="ui"`、`target={"documentId":"ui"}`，随后重新读取 `ui_load`。
 2. 给写工具传入当前 `session`、`revision` 和 `lease_ids`。每次成功保存后使用返回的新 `revision`。保留 `transactionId` 和可能返回的私有 `historyKey` 以便撤销。

@@ -4,11 +4,11 @@ from math import isfinite
 from struct import pack, unpack
 from uuid import uuid4
 
-import editor_leases
-import editor_operations as operations
-import project_service
-import signals
-from errors import BridgeError
+from editor import leases as editor_leases
+from editor import operations
+from shared import project_service
+from shared import signals
+from shared.errors import BridgeError
 from host import native
 
 _AXES = {f"transform.{part}.{i}": (part, i) for part in ("position", "scale") for i in range(3)}

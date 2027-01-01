@@ -4,7 +4,7 @@ from types import SimpleNamespace as NS
 
 import pytest
 
-from errors import BridgeError
+from shared.errors import BridgeError
 from host import native
 from mcp_server import tools
 
@@ -147,8 +147,8 @@ def test_tool_names_are_unique():
 
 
 def test_actor_history_is_owned_and_preserves_unrelated_changes(world, tmp_path, monkeypatch):
-    import project_service
-    import signals
+    from shared import project_service
+    from shared import signals
     monkeypatch.setattr(project_service, "_project", {"root": tmp_path, "scene": 1})
     actor = world.actors[0]
     alice = signals.OperationOrigin("mcp-a", user_id="alice", agent_id="agent-a")
@@ -177,8 +177,8 @@ def test_actor_history_is_owned_and_preserves_unrelated_changes(world, tmp_path,
 
 def test_direct_stateless_undo_requires_private_key_and_recovers_after_torn_log(world, tmp_path, monkeypatch):
     import json
-    import project_service
-    import signals
+    from shared import project_service
+    from shared import signals
     monkeypatch.setattr(project_service, "_project", {"root": tmp_path, "scene": 1})
     log = tmp_path / "logs/operations.jsonl"
     log.parent.mkdir()
@@ -208,9 +208,9 @@ def test_direct_stateless_undo_requires_private_key_and_recovers_after_torn_log(
 
 
 def test_edit_lease_transactions_and_expiry(world, tmp_path, monkeypatch):
-    import editor_leases
-    import project_service
-    import signals
+    from editor import leases as editor_leases
+    from shared import project_service
+    from shared import signals
     monkeypatch.setattr(project_service, "_project", {"root": tmp_path, "scene": 1})
     now = [1.]
     monkeypatch.setattr(editor_leases, "monotonic", lambda: now[0])
@@ -255,9 +255,9 @@ def test_edit_lease_transactions_and_expiry(world, tmp_path, monkeypatch):
 def test_simultaneous_claims_have_one_winner_and_disconnect_releases(world, tmp_path, monkeypatch):
     from concurrent.futures import ThreadPoolExecutor
     from threading import Barrier
-    import editor_leases
-    import project_service
-    import signals
+    from editor import leases as editor_leases
+    from shared import project_service
+    from shared import signals
     monkeypatch.setattr(project_service, "_project", {"root": tmp_path, "scene": 1})
     session = tools.edit_status(1)["session"]
     barrier = Barrier(2)
@@ -283,8 +283,8 @@ def test_simultaneous_claims_have_one_winner_and_disconnect_releases(world, tmp_
 
 
 def test_camera_leases_are_distinct_and_structural_writes_exclude_all_cameras(world, tmp_path, monkeypatch):
-    import project_service
-    import signals
+    from shared import project_service
+    from shared import signals
     monkeypatch.setattr(project_service, "_project", {"root": tmp_path, "scene": 1})
     owner = signals.OperationOrigin("camera-editor")
     other = signals.OperationOrigin("camera-agent")
@@ -324,8 +324,8 @@ def test_camera_leases_are_distinct_and_structural_writes_exclude_all_cameras(wo
 
 
 def test_collection_leases_protect_import_creation_and_scene_lifetime(world, tmp_path, monkeypatch):
-    import project_service
-    import signals
+    from shared import project_service
+    from shared import signals
     monkeypatch.setattr(project_service, "_project", {"root": tmp_path, "scene": 1})
     session = tools.edit_status(1)["session"]
     for kind, calls in [
@@ -357,8 +357,8 @@ def _two_actors(world):
 
 
 def test_batch_guarded_history_and_logging(world, tmp_path, monkeypatch):
-    import project_service
-    import signals
+    from shared import project_service
+    from shared import signals
     monkeypatch.setattr(project_service, "_project", {"root": tmp_path, "scene": 1})
     edits = _two_actors(world)
     first, second = world.actors
@@ -397,8 +397,8 @@ def test_batch_guarded_history_and_logging(world, tmp_path, monkeypatch):
 
 
 def test_batch_rejects_busy_stale_and_duplicate_before_first_write(world, tmp_path, monkeypatch):
-    import project_service
-    import signals
+    from shared import project_service
+    from shared import signals
     monkeypatch.setattr(project_service, "_project", {"root": tmp_path, "scene": 1})
     edits = _two_actors(world)
     with signals.operation_scope(signals.OperationOrigin("user")):
@@ -422,8 +422,8 @@ def test_batch_rejects_busy_stale_and_duplicate_before_first_write(world, tmp_pa
 
 
 def test_batch_rolls_back_already_written_fields_without_overwriting_foreign_edits(world, tmp_path, monkeypatch):
-    import project_service
-    import signals
+    from shared import project_service
+    from shared import signals
     monkeypatch.setattr(project_service, "_project", {"root": tmp_path, "scene": 1})
     edits = _two_actors(world)
     first = world.actors[0]
@@ -460,7 +460,7 @@ def test_batch_rolls_back_already_written_fields_without_overwriting_foreign_edi
 
 def test_mcp_batch_history_credential(world, tmp_path, monkeypatch):
     import asyncio
-    import project_service
+    from shared import project_service
     Client = pytest.importorskip("fastmcp").Client
     from mcp_server.server import build_server
     monkeypatch.setattr(project_service, "_project", {"root": tmp_path, "scene": 1})
@@ -487,8 +487,8 @@ def test_mcp_batch_history_credential(world, tmp_path, monkeypatch):
 
 
 def test_generated_commands_honor_actor_leases(world, tmp_path, monkeypatch):
-    import project_service
-    import signals
+    from shared import project_service
+    from shared import signals
 
     class Actor:
         def wave(self, weight=0.5):

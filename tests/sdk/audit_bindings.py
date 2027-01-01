@@ -51,7 +51,7 @@ def audit(api, js):
         assert sorted(k.lower() for k in api["types"][name]["values"]) == sorted(values), name
 
     # A change in SDK names or signatures must not silently orphan saved graphs.
-    import blueprint_catalog
+    from blueprint import catalog as blueprint_catalog
     catalog = blueprint_catalog.build_catalog(ce)
     missing = {n["type"] for n in blueprint_catalog.SDK_ADAPTERS} - catalog.keys()
     assert not missing, missing

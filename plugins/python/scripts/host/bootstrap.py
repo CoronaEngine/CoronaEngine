@@ -78,7 +78,7 @@ def run():
     """
     global _game_runtime, _play
 
-    import game_runtime
+    from game import runtime as game_runtime
 
     project = game_runtime.game_project_from_environment()
     if project is not None:
@@ -92,7 +92,7 @@ def run():
     editor.initialize_runtime()
     editor.start_runtime()
 
-    from play_session import PlaySession
+    from editor.play_session import PlaySession
 
     _play = PlaySession()
     _play.register()
@@ -123,7 +123,7 @@ class _Host:
 
 def _poll_project_animations():
     try:
-        import project_service
+        from shared import project_service
 
         project_service.poll_animations()
     except Exception:
@@ -194,14 +194,14 @@ class _EditorSession:
 
 def _dispatch_editor(method, params):
     # Service imports register their methods on the runtime thread.
-    import project_service  # noqa: F401
-    import blueprint_service  # noqa: F401
-    import ui_service  # noqa: F401
-    import editor_operations  # noqa: F401
-    import editor_chat  # noqa: F401
-    import editor_package  # noqa: F401
-    import editor_scene  # noqa: F401
-    import signals
+    from shared import project_service  # noqa: F401
+    from blueprint import service as blueprint_service  # noqa: F401
+    from ui import service as ui_service  # noqa: F401
+    from editor import operations as editor_operations  # noqa: F401
+    from editor import chat as editor_chat  # noqa: F401
+    from editor import package as editor_package  # noqa: F401
+    from editor import scene as editor_scene  # noqa: F401
+    from shared import signals
 
     return signals.dispatch(method, params)
 
@@ -213,7 +213,7 @@ def loop():
     game = _game_runtime is not None
     if game:
         # The player payload excludes editor-only service modules.
-        import signals
+        from shared import signals
 
         def dispatch(name, params):
             if _game_runtime.exiting or native.require().engine.state().should_exit:

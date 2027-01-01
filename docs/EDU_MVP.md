@@ -35,7 +35,7 @@ python tests/tools/assistant_agent.py --agent QA --scene 1 --model local-model
 PBRT 与 Mitsuba 3 的贴图导入修复需要重新编译引擎。现有反射函数 `texture.import` 返回 uint64，避免高位为 1 的贴图 ID 写入材质时被拒绝。Gizmo 仅读取选中对象的模型空间包围盒，用当前平移、旋转、缩放计算中心。带额外仿射基的偏心模型还需单独验证。
 
 - 前端入口在 `CoronaEditor/editor/Frontend/src/App.vue`。对话、打包和离线规则分别在 `components/AssistantPanel.vue`、`components/ExportPanel.vue` 和 `core/assistant.ts`。对话轮询只负责后台回复和在线状态，场景更新仍走引擎事件。
-- 存档服务在 `plugins/python/scripts/editor_chat.py`、`editor_package.py`。通过 `editor.chat`、`editor.package` 访问，依赖启用 Python 的存档服务。对话存放在运行中存档的 `logs/assistant.json`。隐式操作日志在 `logs/operations.jsonl`，未增加日志面板。配对码不写入对话文件。
+- 存档服务在 `plugins/python/scripts/editor/chat.py`、`editor/package.py`。通过 `editor.chat`、`editor.package` 访问，依赖启用 Python 的存档服务。对话存放在运行中存档的 `logs/assistant.json`。隐式操作日志在 `logs/operations.jsonl`，未增加日志面板。配对码不写入对话文件。
 - 外部写入沿用 `plugins/python/scripts/mcp_server/tools.py`。先读取 `edit_status`，按需使用 `edit_begin`、`edit_renew`、`edit_finish`，场景用 `actor_commit`，蓝图和 UI 用 `document_commit`，模型导入用 `model_import`。配对名称只用于日志展示，不能作为撤销授权。无法唯一映射名称时保留客户端来源。
 - 游戏打包沿用 `build_tools/export_game.py`。启动编辑器前将 `CORONA_PLAYER_RUNTIME` 指向已安装的 Player Runtime 目录或 ZIP，默认检查工作目录的 `PlayerRuntime`。Windows Release 构建完成后可执行下面的安装命令。导出位于当前存档的 `exports`，请等待完成再退出编辑器。分享前检查日志中可能包含的对象、用户和文件信息。
 

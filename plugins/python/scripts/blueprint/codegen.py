@@ -9,7 +9,7 @@ from __future__ import annotations
 import json
 import math
 
-import blueprint_catalog
+from blueprint import catalog as blueprint_catalog
 
 INDENT = "    "
 EVENT_NODE_KIND = blueprint_catalog.EVENT_NODE_KIND

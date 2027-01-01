@@ -3,13 +3,13 @@ from zipfile import ZipFile
 
 import pytest
 
-import editor_chat
-import editor_operations
-import editor_package
-import project_service
-from errors import BridgeError
+from editor import chat as editor_chat
+from editor import operations as editor_operations
+from editor import package as editor_package
+from shared import project_service
+from shared.errors import BridgeError
 from mcp_server import tools
-import signals
+from shared import signals
 
 
 @pytest.fixture
@@ -20,7 +20,7 @@ def archive(tmp_path, monkeypatch):
 
 def test_mcp_disconnect_keeps_manual_leases(archive):
     pytest.importorskip("fastmcp")
-    import editor_leases
+    from editor import leases as editor_leases
     from mcp_server.server import disconnect_clients
 
     request = dict(session=archive.token, domain="scene", action="begin")

@@ -13,7 +13,7 @@ from time import sleep
 from .errors import ArchiveParseError
 from .portable import atomic_replace, asset_layout, validate_assets
 from .arguments import require_keys
-from errors import BridgeError
+from shared.errors import BridgeError
 
 _lock = RLock()
 _categories = {"Models", "Actors", "Audio", "Images", "Scripts", "Terrain"}

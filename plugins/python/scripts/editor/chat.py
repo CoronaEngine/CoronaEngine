@@ -7,10 +7,10 @@ import secrets
 import time
 from uuid import uuid4
 
-import editor_operations as operations
-from errors import BridgeError
-import project_service
-import signals
+from editor import operations
+from shared.errors import BridgeError
+from shared import project_service
+from shared import signals
 
 BUILTIN = "教学助手"
 # Pairing credentials and presence expire when the open project changes.

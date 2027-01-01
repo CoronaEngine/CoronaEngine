@@ -9,16 +9,16 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
-import editor_operations as operations
-import editor_transactions as transactions
+from editor import operations
+from editor import transactions
 from pathlib import Path
 
-import project_service
-import signals
-import ui_catalog
-import ui_codegen
+from shared import project_service
+from shared import signals
+from ui import catalog as ui_catalog
+from ui import codegen as ui_codegen
 from archive.portable import atomic_replace
-from errors import BridgeError
+from shared.errors import BridgeError
 
 FOLDER = "ui"
 DOCUMENT_FILE = "ui.json"

@@ -3,7 +3,7 @@ import json
 import os
 from pathlib import Path
 
-import game_paths  # noqa: E402
+from game import paths as game_paths  # noqa: E402
 
 
 def write_project(root: Path, project_id: str) -> None:

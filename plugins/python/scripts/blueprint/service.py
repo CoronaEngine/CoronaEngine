@@ -7,14 +7,14 @@ import re
 import time
 from pathlib import Path
 
-import editor_operations as operations
-import editor_transactions as transactions
-import blueprint_catalog
-import blueprint_codegen
-import project_service
-import signals
+from editor import operations
+from editor import transactions
+from blueprint import catalog as blueprint_catalog
+from blueprint import codegen as blueprint_codegen
+from shared import project_service
+from shared import signals
 from archive.portable import atomic_replace
-from errors import BridgeError
+from shared.errors import BridgeError
 
 SCHEMA = "corona.blueprint/1"
 FOLDER = "blueprints"

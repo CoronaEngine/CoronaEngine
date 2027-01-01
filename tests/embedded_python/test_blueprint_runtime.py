@@ -9,8 +9,8 @@ from pathlib import Path
 
 import pytest
 
-import blueprint_codegen  # noqa: E402
-import blueprint_runtime  # noqa: E402
+from blueprint import codegen as blueprint_codegen  # noqa: E402
+from blueprint import runtime as blueprint_runtime  # noqa: E402
 import blueprint_sdk  # noqa: E402
 
 

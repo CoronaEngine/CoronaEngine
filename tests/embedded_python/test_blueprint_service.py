@@ -8,11 +8,11 @@ import hashlib
 
 import pytest
 
-import blueprint_service  # noqa: E402
-import project_service  # noqa: E402
-import signals  # noqa: E402
+from blueprint import service as blueprint_service  # noqa: E402
+from shared import project_service  # noqa: E402
+from shared import signals  # noqa: E402
 from archive.project import create_project  # noqa: E402
-from errors import BridgeError  # noqa: E402
+from shared.errors import BridgeError  # noqa: E402
 
 
 @pytest.fixture

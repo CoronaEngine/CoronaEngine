@@ -140,8 +140,8 @@ state = {
 }
 scene_path.write_text(json.dumps(state), encoding="utf-8")
 
-import project_service
-import signals
+from shared import project_service
+from shared import signals
 
 def dispatch(name, payload):
     return signals.dispatch(name, payload)

@@ -1,6 +1,6 @@
 import pytest
 
-import collision  # noqa: E402
+from game import collision  # noqa: E402
 
 
 BOX = {"min": [-1.0, -1.0, -1.0], "max": [1.0, 1.0, 1.0]}

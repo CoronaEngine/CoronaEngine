@@ -14,7 +14,7 @@ from archive.errors import ArchiveParseError  # noqa: E402
 from archive.parser import parse_archive  # noqa: E402
 from archive.project import create_project, project_info, update_metadata  # noqa: E402
 from archive.writer import save_scene  # noqa: E402
-from errors import BridgeError  # noqa: E402
+from shared.errors import BridgeError  # noqa: E402
 
 
 @pytest.fixture

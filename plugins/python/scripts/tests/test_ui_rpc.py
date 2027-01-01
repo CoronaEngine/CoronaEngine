@@ -147,7 +147,7 @@ def test_bounded_queue_rejects_excess_work():
 
 def test_game_loop_dispatches_only_game_methods(monkeypatch):
     from host import bootstrap
-    import signals
+    from shared import signals
 
     calls = []
     from types import SimpleNamespace
@@ -223,7 +223,7 @@ def test_native_engine_calls_never_enter_the_business_queue(game):
 
 
 def test_connection_identity_survives_queue_without_leaking_between_clients():
-    import signals
+    from shared import signals
 
     def inspect_origin(method, params):
         origin = signals.current_origin()

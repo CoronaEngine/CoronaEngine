@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 
 from archive.project import create_project_in  # noqa: E402
-from errors import BridgeError  # noqa: E402
+from shared.errors import BridgeError  # noqa: E402
 
 
 def _request(base: Path, stem: str = "creative_world") -> dict:

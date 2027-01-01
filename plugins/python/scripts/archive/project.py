@@ -7,7 +7,7 @@ import time
 from .arguments import require_keys
 from .errors import ArchiveParseError
 from . import project_v2
-from errors import BridgeError
+from shared.errors import BridgeError
 
 
 def _project_root(path) -> Path:

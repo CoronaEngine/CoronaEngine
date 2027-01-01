@@ -14,19 +14,26 @@ import threading
 from pathlib import Path
 from typing import NamedTuple
 
-import signals
+from shared import signals
 from host import native
 from archive import assets as asset_store
 from archive import live
 from archive.errors import ArchiveParseError
 from archive.parser import parse_archive
 from archive.writer import save_scene
-from errors import BridgeError
+from shared.errors import BridgeError
 
 _log = logging.getLogger(__name__)
 
 _lock = threading.RLock()
 _project = None
+_before_close = None
+
+
+def set_before_close(handler):
+    """Let the editor release its session state while the project is still available."""
+    global _before_close
+    _before_close = handler
 
 
 def _require_project():
@@ -358,7 +365,7 @@ def save_project(*, metadata=None):
         except (ArchiveParseError, OSError, ValueError) as error:
             raise BridgeError("SAVE_FAILED", str(error)) from error
         project["parsed"] = parse_archive(project["root"])
-        import editor_operations
+        from editor import operations as editor_operations
         editor_operations.record(operation_session(), "project", "save", {"documentId": project["scene"]})
         return written
 
@@ -373,8 +380,8 @@ def close_project():
             _project["world"].destroy()
         except (ReferenceError, RuntimeError, ValueError) as error:
             raise BridgeError("SERVICE_FAILED", f"closing scene failed: {error}") from error
-        import editor_leases
-        editor_leases.cleanup(closing=True)
+        if _before_close is not None:
+            _before_close()
         _project = None
 
 
@@ -408,7 +415,7 @@ def actor_animation_get(payload):
 def actor_animation_set(payload):
     with _lock:
         actor = _animation_actor(payload)
-        import editor_leases
+        from editor import leases as editor_leases
         context = operation_session()
         live_actor = next((a for a in _project["world"].actors if a.guid == actor["actor_guid"]), None)
         if live_actor is None:

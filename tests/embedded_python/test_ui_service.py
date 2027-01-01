@@ -9,10 +9,10 @@ from pathlib import Path
 
 import pytest
 
-import project_service  # noqa: E402
-import signals  # noqa: E402
-import ui_service  # noqa: E402
-from errors import BridgeError  # noqa: E402
+from shared import project_service  # noqa: E402
+from shared import signals  # noqa: E402
+from ui import service as ui_service  # noqa: E402
+from shared.errors import BridgeError  # noqa: E402
 
 
 def _document():
@@ -310,7 +310,7 @@ def test_payload_cannot_claim_another_user_or_agent(project):
 
 
 def _document_batch():
-    import blueprint_service
+    from blueprint import service as blueprint_service
     ui = ui_service.load_document()
     blueprint_id = "bp-abc-123456"
     graph = {"version": 1, "nodes": [
@@ -432,7 +432,7 @@ def test_mixed_task_conflict_and_stateless_ticket(project, monkeypatch):
 
 
 def test_failed_transaction_preserves_intervening_file_write(project):
-    import editor_transactions
+    from editor import transactions as editor_transactions
     path = project / "external.txt"
     path.write_bytes(b"before")
     with pytest.raises(BridgeError) as failure:
@@ -445,7 +445,7 @@ def test_failed_transaction_preserves_intervening_file_write(project):
 
 
 def test_mixed_task_late_scene_failure_restores_documents(project, monkeypatch):
-    import editor_scene
+    from editor import scene as editor_scene
     from mcp_server import tools
     actor, batch = _mixed_batch(monkeypatch)
     bp = project / "blueprints/bp-abc-123456.json"

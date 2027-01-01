@@ -7,7 +7,7 @@ from script_paths import SCRIPTS
 
 sys.path.insert(0, str(SCRIPTS))
 
-import blueprint_catalog
+from blueprint import catalog as blueprint_catalog
 
 
 def method(owner, *types):

@@ -9,7 +9,7 @@ misspelled or retired key such as ``code`` is refused instead of ignored.
 """
 from __future__ import annotations
 
-from errors import BridgeError
+from shared.errors import BridgeError
 
 
 def require_keys(request, required=(), optional=()):

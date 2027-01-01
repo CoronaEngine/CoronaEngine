@@ -2,7 +2,7 @@
 import math
 from types import MappingProxyType
 
-from input_stream import InputStream
+from game.input_stream import InputStream
 
 
 _MODIFIERS = ("ctrl", "shift", "alt", "meta", "caps_lock", "num_lock", "scroll_lock")

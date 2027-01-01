@@ -7,10 +7,10 @@ from threading import RLock
 import time
 from uuid import uuid4
 
-import editor_leases
-import project_service
-import signals
-from errors import BridgeError
+from editor import leases as editor_leases
+from shared import project_service
+from shared import signals
+from shared.errors import BridgeError
 
 _lock = RLock()
 _recent = deque(maxlen=1000)
@@ -83,7 +83,7 @@ def record(context, domain, action, target, *, source="user", status="success", 
         source = origin.source
     agent = origin.agent_id if origin else None
     if source == "external-agent" and not agent and origin:
-        from editor_chat import paired_name
+        from editor.chat import paired_name
         agent = paired_name(session, origin.client_id)
     if source == "user" and (action.startswith("agent.") or
                              (origin and origin.task_id and origin.task_id.startswith(("assistant-", "edu-")))):
