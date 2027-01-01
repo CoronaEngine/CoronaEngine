@@ -8,8 +8,8 @@
 | `bootstrap.py` | 一次性初始化（`sys.path`、日志、关停钩子）与两个入口 `run` / `loop` |
 | `lifecycle.py` | `CoronaEditor` 状态机、`faulthandler` 看门狗、单帧 `update_runtime` |
 | `loop.py` | 帧循环：轮询 `should_stop`、60 Hz tick、空闲睡眠、退出时 shutdown |
-| `native.py` | 唯一的 C++ 边界：模块加载、反射 SDK、`should_stop` |
-| `logging.py` | 日志级别映射、`send_log` handler、stdout/stderr 接管 |
+| `native.py` | 模块加载、反射 SDK、读取 `_context.should_stop()` |
+| `logging.py` | 日志级别映射、调用 `log.write`、stdout/stderr 接管 |
 | `mcp.py` | 可选：按工具栏开关或 `CORONA_MCP` 管理 FastMCP 线程 |
 
 ## 规则

@@ -1,5 +1,6 @@
 #include <services/reflection/registry.h>
 #include <host/host_modules.h>
+#include <host/plugin_host/plugin_host.h>
 
 #include <reflection/registration.h>
 
@@ -8,6 +9,7 @@
 
 namespace Corona::Host {
 bool register_modules(std::string* error, bool presentation) {
+    if (!install_script_api(error)) return false;
     auto& registry = Reflection::runtime_registry();
     if (!Corona::Sdk::SceneReflection::install(registry)) {
         if (error) *error = "scene reflection registration failed";

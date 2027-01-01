@@ -1,5 +1,6 @@
 """Host controls remain independent of reflection registration."""
 
+import logging
 from types import SimpleNamespace
 
 import pytest
@@ -27,8 +28,20 @@ def test_missing_module_is_native_unavailable():
     assert error.value.code == "NATIVE_UNAVAILABLE"
 
 
+def test_logging_uses_reflection_and_only_downgrades_optional_tool_errors():
+    from host.logging import CppLoggingHandler
+
+    messages = []
+    native.install(SimpleNamespace(log=SimpleNamespace(write=lambda *args: messages.append(args))))
+    handler = CppLoggingHandler()
+    for text in ("Failed to load tools from config: missing api_key", "missing asset"):
+        handler.emit(logging.LogRecord("test", logging.ERROR, __file__, 1, text, (), None))
+    assert messages == [("WARNING", "Failed to load tools from config: missing api_key"),
+                        ("ERROR", "missing asset")]
+
+
 def test_should_stop_reports_the_host_flag():
-    native.install(SimpleNamespace(should_stop=lambda: True))
+    native.install(SimpleNamespace(_context=SimpleNamespace(should_stop=lambda: True)))
     assert native.should_stop() is True
 
 

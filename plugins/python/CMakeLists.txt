@@ -38,12 +38,11 @@ add_library(corona_python_plugin_core STATIC
     src/plugin_logging.h
     src/script_system.cpp
     src/script_system.h
-    src/python/host_support_bindings.cpp
+    src/python/runtime_context.h
     src/python/dynamic_bindings.cpp
     src/python/dynamic_bindings.h
     src/python/python_api.cpp
     src/python/python_api.h
-    src/python/engine_scripts.h
     src/python/python_lifecycle.h
     src/python/python_path_config.cpp
     src/python/python_path_config.h
@@ -73,7 +72,7 @@ target_link_libraries(corona_python_plugin_core PUBLIC
     nlohmann_json::nlohmann_json
     corona::python::runtime
 )
-target_link_libraries(corona_python_plugin_core PRIVATE corona_python_paths)
+target_link_libraries(corona_python_plugin_core PRIVATE corona_python_paths pfr::pfr)
 target_compile_features(corona_python_plugin_core PUBLIC cxx_std_20)
 
 add_library(corona_python_plugin MODULE

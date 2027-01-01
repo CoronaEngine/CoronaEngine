@@ -48,41 +48,37 @@ def game_project_from_environment():
 
 
 def _native_take_input():
-    module = native.load()
-    if module is None or not hasattr(module, "input_take"):
-        return []
-    return module.input_take()
+    api = getattr(native.load(), "input", None)
+    return api.take() if api is not None else []
 
 
 def _native_input_stats():
-    module = native.load()
-    if module is not None and hasattr(module, "input_stats"):
-        return module.input_stats()
-    return {}
+    api = getattr(native.load(), "input", None)
+    return api.stats() if api is not None else {}
 
 
 def _native_set_input_mode(mode):
-    module = native.load()
-    if module is not None and hasattr(module, "input_mode"):
-        module.input_mode(mode)
+    api = getattr(native.load(), "input", None)
+    if api is not None:
+        api.set_mode(mode)
 
 
 def _native_set_text_input(enabled):
-    module = native.load()
-    if module is not None and hasattr(module, "input_text"):
-        module.input_text(enabled)
+    api = getattr(native.load(), "input", None)
+    if api is not None:
+        api.set_text_enabled(enabled)
 
 
 def _native_set_mouse(*args):
-    module = native.load()
-    if module is not None and hasattr(module, "input_mouse"):
-        module.input_mouse(*args)
+    api = getattr(native.load(), "input", None)
+    if api is not None:
+        api.set_mouse_mode(*args)
 
 
 def _native_warp_mouse(x, y):
-    module = native.load()
-    if module is not None and hasattr(module, "input_warp"):
-        module.input_warp(x, y)
+    api = getattr(native.load(), "input", None)
+    if api is not None:
+        api.warp(x, y)
 
 
 def _is_saveable(name, value):

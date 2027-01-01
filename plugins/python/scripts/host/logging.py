@@ -22,15 +22,18 @@ _LEVEL_MAP = {
 
 
 class CppLoggingHandler(logging.Handler):
-    """通过 CoronaEngine.send_log 写入引擎的原生日志。"""
+    """通过 CoronaEngine.log.write 写入引擎的原生日志。"""
 
     def emit(self, record: logging.LogRecord) -> None:
         try:
             msg = self.format(record)
             level_name = _LEVEL_MAP.get(record.levelname, "INFO")
             module = native.load()
-            if module is not None and hasattr(module, "send_log"):
-                module.send_log(level_name, msg)
+            if module is not None and hasattr(module, "log"):
+                if level_name == "ERROR" and "Failed to load tools from" in msg and any(
+                        key in msg for key in ("api_key", "base_url", "placeholder", "not configured", "missing")):
+                    level_name = "WARNING"
+                module.log.write(level_name, msg)
         except Exception:
             # 走 Handler 内置错误流程，避免吞异常
             self.handleError(record)

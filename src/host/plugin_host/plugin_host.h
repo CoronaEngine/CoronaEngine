@@ -25,6 +25,9 @@ class PluginShutdownGuard {
     std::jthread watchdog_;
 };
 
+// Install the same reflected API for the application and standalone hosts.
+bool install_script_api(std::string* error = nullptr);
+
 struct PluginHostToken;
 
 enum class PluginState { Disabled, Pending, Active, Failed, Blocked, Stopped };

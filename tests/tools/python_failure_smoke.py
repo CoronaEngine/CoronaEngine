@@ -129,9 +129,9 @@ def verify(engine: Path, work: Path):
 def run(): pass
 def loop():
     while not ce.engine.state().initialized: time.sleep(.005)
-    ce.script_succeeded()
+    ce._context.script_succeeded()
     ce.engine.exit()
-    while not ce.should_stop(): time.sleep(.005)
+    while not ce._context.should_stop(): time.sleep(.005)
 """
     check("shutdown-error", stop + "    raise RuntimeError('late failure')\n", "runtime failure:")
     check("cooperative-stop", stop + "    return {}\n", "Engine shutdown complete", expected=0)

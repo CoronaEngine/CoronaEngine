@@ -106,6 +106,10 @@ Player 的 `runtime-manifest.json` 会记录已构建插件的名称、实际模
 - `corona.script_command` 只在运行脚本命令时提供。插件核对 `provider` 后读取 UTF-8 路径 `file` 或代码 `expression`，两者只有一个非空。执行成功后调用 `succeeded(user)`。未报告成功或随后发生运行错误时，宿主以失败码退出。
 - `corona.ui_rpc` 只在图形会话提供。脚本插件启动本地 RPC 服务后发布端口和令牌，停止前传入空字符串撤销。宿主同步复制数据，页面插件通过原有 `corona.application` 接口读取当前值。命令、返回状态和页面连接令牌都不经进程环境传递。
 
+宿主通过反射注册 `input.*` 和 `log.*`。Python 插件自动生成对应接口，原有 `input_take`、`send_log` 等名称通过 `legacy_alias` 指向同一函数。光标的 `rgba` 参数由 `bytes_parameter` 标记，Python 传入 `bytes`，底层按长度传递，保留零字节。
+
+脚本插件可以复用 [script_context.h](../src/abi/script_context.h) 访问命令行和 UI 服务。Python 插件将这些服务和本地生命周期回调合并为私有的 `CoronaEngine._context`，仅供宿主脚本调用。原先从模块顶层调用的 `script_command`、`script_succeeded`、`publish_ui_rpc_endpoint`、`python_runtime_phase`、`should_stop` 都已移入该对象。
+
 升级时需一起更新宿主、Python 插件和嵌入脚本。只有 Python 插件及其路径测试会收到 CPython 版本和路径编译宏。未启用插件时，构建工具只查找解释器。
 
 ## CEF 浏览器插件

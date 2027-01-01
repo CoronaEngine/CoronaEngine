@@ -38,7 +38,7 @@ def _build(module, types, functions, previous, previous_classes):
             return
         root = parts[0]
         if root in vars(module) and vars(module)[root] is not previous.get(root, _missing):
-            return  # Host-support functions and user attributes have priority.
+            return  # Runtime context and user attributes have priority.
         scope = exports
         for part in parts[:-1]:
             group = scope.setdefault(part, SimpleNamespace())
@@ -122,6 +122,7 @@ def _build(module, types, functions, previous, previous_classes):
     def function(info):
         owner = names.get(info["owner"])
         method = owner is not None
+        binary_parameter = info["metadata"].get("bytes_parameter", "")
         params = []
         if method:
             params.append(inspect.Parameter("self", inspect.Parameter.POSITIONAL_ONLY))
@@ -139,12 +140,15 @@ def _build(module, types, functions, previous, previous_classes):
             if required and optional:
                 kind = inspect.Parameter.KEYWORD_ONLY
             optional = optional or not required
-            params.append(inspect.Parameter(name, kind,
-                          default=inspect.Parameter.empty if required else unpack(default),
-                          annotation=classes[type_id]))
+            binary = binary_parameter == name
+            value = inspect.Parameter.empty if required else unpack(default)
+            if binary and not required:
+                value = value.encode()
+            params.append(inspect.Parameter(name, kind, default=value,
+                                            annotation=bytes if binary else classes[type_id]))
         fixed = params[int(method):]
         native = info["bind"]([p.name for p in fixed],
-                              sum(p.kind != p.KEYWORD_ONLY for p in fixed))
+                              sum(p.kind != p.KEYWORD_ONLY for p in fixed), binary_parameter)
         if info["variadic"]:
             tail = "args"
             while tail in used:
@@ -253,6 +257,12 @@ def _build(module, types, functions, previous, previous_classes):
             del cls.__factory__, cls.__signature__
     for name, binding in bindings.items():
         publish(name, binding)
+    # An alias points to the same callable. It never duplicates a registry entry
+    # or shadows a canonical name.
+    for binding in bindings.values():
+        alias = binding.__metadata__.get("legacy_alias")
+        if alias:
+            publish(alias, binding)
     for name, value in previous.items():
         if name not in exports and vars(module).get(name) is value:
             delattr(module, name)

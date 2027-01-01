@@ -1,5 +1,6 @@
 add_library(corona_plugin_host STATIC
     plugin_host.cpp
+    script_api.cpp
 )
 add_library(corona::host::plugin_host ALIAS corona_plugin_host)
 

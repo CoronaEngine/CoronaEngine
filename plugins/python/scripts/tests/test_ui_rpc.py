@@ -84,7 +84,7 @@ def test_editor_loop_publishes_endpoint_and_releases_it(monkeypatch):
     published = []
     monkeypatch.setenv("CORONA_UI_RPC", "inherited")
     monkeypatch.setattr(bootstrap.native, "require", lambda: SimpleNamespace(
-        publish_ui_rpc_endpoint=published.append))
+        _context=SimpleNamespace(publish_ui_rpc_endpoint=published.append)))
 
     def run_loop(engine, session, *, phase, drain):
         port, token = published[-1].split(":")
@@ -105,7 +105,7 @@ def test_editor_loop_revokes_endpoint_on_failure(monkeypatch):
     published = []
     monkeypatch.setattr(bootstrap, "_game_runtime", None)
     monkeypatch.setattr(bootstrap.native, "require", lambda: SimpleNamespace(
-        publish_ui_rpc_endpoint=published.append))
+        _context=SimpleNamespace(publish_ui_rpc_endpoint=published.append)))
 
     def fail(*args, **kwargs):
         raise RuntimeError("loop stopped")
@@ -155,7 +155,7 @@ def test_game_loop_dispatches_only_game_methods(monkeypatch):
     engine = SimpleNamespace(state=lambda: SimpleNamespace(should_exit=False))
     published = []
     monkeypatch.setattr(bootstrap.native, "require", lambda: SimpleNamespace(
-        engine=engine, publish_ui_rpc_endpoint=published.append))
+        engine=engine, _context=SimpleNamespace(publish_ui_rpc_endpoint=published.append)))
     monkeypatch.setattr(signals, "dispatch", lambda name, params: calls.append(name) or {"state": "playing"})
 
     def run_loop(engine, session, *, phase, drain):

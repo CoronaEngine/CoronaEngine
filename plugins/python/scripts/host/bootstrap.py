@@ -229,7 +229,7 @@ def loop():
 
     with UiRpc(dispatch, game=game) as rpc:
         # Only bootstrap information crosses the native boundary.
-        publish = native.require().publish_ui_rpc_endpoint
+        publish = native.require()._context.publish_ui_rpc_endpoint
         publish(f"{rpc.port}:{rpc.token}")
         try:
             return host_loop.run_loop(_Host, session, phase=phase, drain=rpc.drain)

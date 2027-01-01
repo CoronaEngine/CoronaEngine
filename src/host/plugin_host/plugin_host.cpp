@@ -416,7 +416,12 @@ extern "C" abi_status ABI_CALL host_register_system_provider(
 
 extern "C" const reflection_api* ABI_CALL host_get_reflection_api(
     void* plugin_token, uint32_t version) {
-    return token_from(plugin_token) ? Reflection::api(version) : nullptr;
+    if (!token_from(plugin_token) || version != ABI_VERSION) return nullptr;
+    try {
+        return install_script_api() ? Reflection::api(version) : nullptr;
+    } catch (...) {
+        return nullptr;
+    }
 }
 
 extern "C" void ABI_CALL host_get_input_stats(void* token, input_queue_stats* output) {

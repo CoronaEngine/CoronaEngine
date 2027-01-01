@@ -8,9 +8,7 @@ from importlib import import_module
 
 from shared.errors import BridgeError
 
-# A marker has to be a name the module actually binds. ``send_log`` is host support, so it
-# survives engine generations that come and go above it.
-LOADER_MARKERS = ("send_log",)
+LOADER_MARKERS = ("__reflection__",)
 
 _module = None
 _loaded = False
@@ -71,7 +69,7 @@ def should_stop():
     """True once the host asked the loop to stop; a missing binding refuses, once."""
     global _stop_warning_logged
     module = load()
-    stop = getattr(module, "should_stop", None) if module is not None else None
+    stop = getattr(getattr(module, "_context", None), "should_stop", None)
     if not callable(stop):
         if not _stop_warning_logged:
             _stop_warning_logged = True

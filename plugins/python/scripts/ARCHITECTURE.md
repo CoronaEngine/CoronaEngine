@@ -14,8 +14,12 @@ Python 不持有场景：它调用的每个读操作都回到 C++，每个写操
 
 | 面 | 谁装 | 谁调 |
 |---|---|---|
-| 宿主支持：`send_log`、`python_runtime_phase`、`should_stop` | `host_support_bindings.cpp` | `host/logging.py`、`host/lifecycle.py`、`host/native.py` |
-| 场景接口 | `reflection_bindings.py` 生成 `CoronaEngine` 命名空间与反射对象 | 编辑器、蓝图、MCP |
+| 公开脚本接口，包括场景、`input.*`、`log.*` | `reflection_bindings.py` 根据宿主反射表生成命名空间、签名和对象 | 游戏运行时、编辑器、按元数据筛选的蓝图和 MCP |
+| 私有运行时上下文 `CoronaEngine._context` | `dynamic_bindings.cpp` 自动遍历 `runtime_context.h` 中的服务表 | `main.py` 和 `host/` 内的命令行、退出、诊断与 UI 通信 |
+
+新增公共能力在 C++ 反射注册处声明。宿主输入和日志的注册位于 `src/host/plugin_host/script_api.cpp`。
+新增会话能力在内部服务表声明。两条路径都由通用代码生成 Python 接口，插件内禁止逐函数编写 nanobind 绑定。
+游戏运行时每帧只调用一次 `input.take()`，项目脚本使用 `ctx.input` 共享这一帧的事件。
 
 ## 目录与依赖方向
 

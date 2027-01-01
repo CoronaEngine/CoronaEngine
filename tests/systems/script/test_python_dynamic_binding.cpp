@@ -134,11 +134,42 @@ int main() {
     Corona::Host::enqueue_input_event(commit);
     check(PyRun_SimpleString(R"PY(
 import CoronaEngine as ce
-ce.input_text(True)
+import inspect
+index = ce.__reflection__["functions"]
+assert index["input.take"] is ce.input.take
+assert index["log.info"] is ce.log.info
+assert ce.input.take.__metadata__["editor"] is False
+private = {"should_stop", "script_command", "python_runtime_phase", "publish_ui_rpc_endpoint", "script_succeeded"}
+assert private <= vars(ce._context).keys()
+assert private.isdisjoint(index) and private.isdisjoint(vars(ce))
+rgba = inspect.signature(ce.input.set_mouse_mode).parameters["rgba"]
+assert rgba.annotation is bytes and rgba.default == b""
+assert ce._context.should_stop() is False
+assert ce._context.script_command() is None
+assert ce.input_take is ce.input.take and ce.send_log is ce.log.write
+ce.log.info("automatic binding smoke")
+ce.input.set_mouse_mode(relative=True)
+try:
+    ce.input.set_mouse_mode(rgba="abcd", width=1, height=1)
+    raise AssertionError("Unicode cursor data accepted")
+except TypeError:
+    pass
+ce.input.set_mouse_mode(False, True, False, "default", b"\x00\xff\x00\xff", 1, 1, 0, 0)
+try:
+    ce.input.set_mouse_mode(False, True, False, "default", b"\x00", 1, 1, 0, 0)
+    raise AssertionError("malformed cursor accepted")
+except ValueError:
+    pass
+ce.input.set_mouse_mode(rgba=b"\x00\xff\x00\xff", width=1, height=1)
+)PY") == 0, "reflected input and runtime context");
+    const auto custom = Corona::Host::game_mouse();
+    check(custom->rgba == std::vector<unsigned char>{0, 255, 0, 255}, "binary cursor round trip");
+    check(PyRun_SimpleString(R"PY(
+ce.input.set_text_enabled(True)
 ce.input_mouse(False, True, True, "pointer", b"", 0, 0, 0, 0)
 ce.input_warp(11.0, 22.0)
-key, commit = ce.input_take()
-stats = ce.input_stats()
+key, commit = ce.input.take()
+stats = ce.input.stats()
 assert stats["events_received"] >= 2 and stats["events_processed"] >= 2
 assert stats["queue_size"] == 0 and stats["capacity"] >= stats["queue_peak"] >= 2
 assert stats["latency_ms"] >= 0

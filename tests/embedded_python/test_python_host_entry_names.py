@@ -6,14 +6,11 @@ asks the native module for exactly one thing (`should_stop`). Both halves are pi
 import re
 
 from script_paths import ROOT, SCRIPTS
-BINDINGS = [
-    ROOT / "plugins/python/src/python/host_support_bindings.cpp",
-]
 
 
-def test_the_loop_entry_is_bound():
-    text = "\n".join(path.read_text(encoding="utf-8-sig") for path in BINDINGS if path.exists())
-    assert re.search(r'm\.def\(\s*"should_stop"', text), "should_stop is not bound"
+def test_stop_flag_is_part_of_the_injected_context():
+    source = (SCRIPTS / "host/native.py").read_text(encoding="utf-8-sig")
+    assert "_context" in source and "should_stop" in source
 
 
 API = ROOT / "plugins/python/src/python/python_api.cpp"

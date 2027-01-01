@@ -55,6 +55,7 @@ def audit(api, js):
     catalog = blueprint_catalog.build_catalog(ce)
     missing = {n["type"] for n in blueprint_catalog.SDK_ADAPTERS} - catalog.keys()
     assert not missing, missing
+    assert "sdk.input.take" not in catalog
     assert "sdk.Actor.set_foot_plant" in catalog
     assert "sdk.get.Scene.actor_count" in catalog
 
@@ -62,6 +63,7 @@ def audit(api, js):
     registered = {tool.__name__: tool for tool in tools.registered_tools()}
     assert {"actor_set_visible", "actor_play_animation", "actor_set_foot_plant",
             "scene_stop_sound", "scene_get_actor_count", "blueprint_catalog"} <= registered.keys()
+    assert "input_take" not in registered
     assert "actor_get_model_path" not in registered
     assert inspect.signature(registered["actor_play_animation"]).parameters["blend_seconds"].default == 0.2
     assert set(tools._extensions) <= registered.keys(), tools._extensions.keys() - registered.keys()

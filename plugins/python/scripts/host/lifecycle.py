@@ -113,7 +113,7 @@ class CoronaEditor:
     def _set_native_runtime_phase(cls, phase):
         try:
             module = native.load()
-            setter = getattr(module, "python_runtime_phase", None) if module is not None else None
+            setter = getattr(getattr(module, "_context", None), "python_runtime_phase", None)
             if callable(setter):
                 setter(str(phase))
         except Exception:

@@ -1,6 +1,7 @@
 #include <nlohmann/json.hpp>
 #include <cmath>
 #include <limits>
+#include <stdexcept>
 
 #include "detail/state.h"
 
@@ -138,6 +139,8 @@ CallResult Registry::dispatch(FunctionId id, const ObjectRef* ref, const Argumen
         if (active->alive && !active->alive(object.get()))
             return {ErrorCode::Object, "expired object", info.name};
         return execute(*active, object.get(), args, ctx);
+    } catch (const std::invalid_argument& e) {
+        return {ErrorCode::Argument, e.what(), info.name};
     } catch (const std::exception& e) {
         return {ErrorCode::Exception, e.what(), info.name};
     } catch (...) {

@@ -1,6 +1,11 @@
 #include "dynamic_bindings.h"
 
-#include <plugin_runtime.h>
+#include "runtime_context.h"
+
+#include <boost/pfr/core.hpp>
+#include <boost/pfr/core_name.hpp>
+#include <nanobind/stl/optional.h>
+#include <nanobind/stl/pair.h>
 #include <nanobind/eval.h>
 #include <nanobind/stl/string.h>
 #include <nanobind/stl/vector.h>
@@ -142,7 +147,7 @@ nb::object dispatch(auto operation) {
 
 nb::object invoke(const Binding::Snapshot& view, const reflection_function& f,
                   uint64_t instance, nb::tuple args, nb::dict kwargs,
-                  std::span<const std::string> aliases, size_t limit) {
+                  std::span<const std::string> aliases, size_t limit, std::string_view binary) {
     Arguments storage(view);
     std::vector<std::string> keywords;
     for (auto [key, value] : kwargs) {
@@ -151,17 +156,27 @@ nb::object invoke(const Binding::Snapshot& view, const reflection_function& f,
         if (!text) nb::raise_python_error();
         keywords.emplace_back(text, static_cast<size_t>(size));
     }
-    auto encode = [&](reflection_id type, nb::handle arg) {
+    auto encode = [&](reflection_id type, nb::handle arg, std::string_view name) {
         // Legacy non-optional arguments treat None as an omitted default.
         if (arg.ptr() == Py_Ellipsis || (arg.is_none() &&
             (!type.serial || view.type(type).kind != REFLECTION_OPTIONAL)))
             return reflection_value{VALUE_MISSING};
+        // Borrow exactly the byte count, including embedded NULs. All other
+        // strings follow the normal UTF-8 conversion in Arguments::encode.
+        if (!binary.empty() && name == binary) {
+            if (!nb::isinstance<nb::bytes>(arg)) throw nb::type_error("expected bytes");
+            return Binding::string_value({PyBytes_AS_STRING(arg.ptr()),
+                                          static_cast<size_t>(PyBytes_GET_SIZE(arg.ptr()))});
+        }
+        if (nb::isinstance<nb::bytes>(arg)) throw nb::type_error("unexpected bytes argument");
         return storage.encode(arg);
     };
     return dispatch([&] {
         auto values = Binding::bind_arguments(f, args.size(), keywords,
-            [&](reflection_id type, size_t i) { return encode(type, args[i]); },
-            [&](reflection_id type, const std::string& key) { return encode(type, kwargs[key.c_str()]); },
+            [&](reflection_id type, size_t i) {
+                return encode(type, args[i], i < aliases.size() ? std::string_view(aliases[i]) : std::string_view{});
+            },
+            [&](reflection_id type, const std::string& key) { return encode(type, kwargs[key.c_str()], key); },
             aliases, limit);
         return storage.invoke(f, instance, values);
     });
@@ -181,10 +196,10 @@ nb::dict describe(const Snapshot& view, const reflection_function& f) {
         params.append(nb::make_tuple(p.name, reflection_key(p.type), p.default_value.type == VALUE_MISSING,
                                      convert(p.default_value)));
     }
-    info["bind"] = nb::cpp_function([view, fn = &f](std::vector<std::string> names, size_t limit) {
-        return nb::cpp_function([view, fn, names = std::move(names), limit]
+    info["bind"] = nb::cpp_function([view, fn = &f](std::vector<std::string> names, size_t limit, std::string binary) {
+        return nb::cpp_function([view, fn, names = std::move(names), limit, binary = std::move(binary)]
                                 (nb::handle obj, nb::tuple args, nb::dict kwargs) {
-            return invoke(*view, *fn, obj.is_none() ? 0 : native_value(obj).handle, args, kwargs, names, limit);
+            return invoke(*view, *fn, obj.is_none() ? 0 : native_value(obj).handle, args, kwargs, names, limit, binary);
         }, nb::arg("instance").none(), nb::arg("args"), nb::arg("kwargs"));
     });
     info["params"] = params;
@@ -269,6 +284,15 @@ nb::object read_consistent(nb::callable project) {
     throw std::runtime_error("scene changed repeatedly during read");
 }
 
+template<class Service>
+void project_service(nb::handle context, const Service& service) {
+    boost::pfr::for_each_field(service, [&](auto callback, auto index) {
+        constexpr auto name = boost::pfr::get_name<decltype(index)::value, Service>();
+        if (nb::hasattr(context, name.data())) throw std::logic_error("duplicate runtime service name");
+        context.attr(name.data()) = nb::cpp_function(callback, nb::name(name.data()));
+    });
+}
+
 void refresh(nb::handle module) {
     auto view = snapshot();
     nb::list types, functions;
@@ -282,6 +306,10 @@ void refresh(nb::handle module) {
 }  // namespace
 
 void install_dynamic_bindings(nb::module_& module) {
+    auto context = nb::module_::import_("types").attr("SimpleNamespace")();
+    std::apply([&](const auto&... services) { (project_service(context, services), ...); }, runtime_context());
+    module.attr("_context") = context;
+
     nb::dict state;
     state["__name__"] = module.attr("__name__");
     // PyEval_EvalCode does not insert this key for nested imports.

@@ -3,7 +3,6 @@
 #include <plugin_paths.h>
 #include <plugin_runtime.h>
 #include "python/python_api.h"
-#include "python/engine_scripts.h"
 #include <python/python_error_handler.h>
 #include <python/python_path_config.h>
 #include <nanobind/stl/string.h>
