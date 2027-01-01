@@ -70,7 +70,6 @@
 #include "base/sensor/sensor.h"
 #include "gpu_runtime/runtime.h"
 #include "vision/vision_geometry_adapter.h"
-#include "vision/vision_material_adapter.h"
 #include "vision/vision_geometry_sync_policy.h"
 #include "vision/vision_skinning_bridge.h"
 #include "vision/vision_camera_adapter.h"
@@ -697,7 +696,6 @@ struct OpticsSystem::VisionPipelineRuntime {
     std::unique_ptr<Vision::VisionSkinningBridge> skinning;
     std::vector<Vision::VisionInstanceTransform> instance_transforms;
     Vision::VisionMaterialBindings material_bindings;
-    Vision::StandardMaterialSlots standard_materials;
     std::unordered_set<EntityId> maskable_optics;
     bool transforms_pending{};
     bool visibility_pending{};
@@ -873,7 +871,6 @@ struct OpticsSystem::VisionPipelineRuntime {
     void reset_pipeline(ocarina::SP<vision::Pipeline> next_pipeline,
                         Corona::CameraVisionRenderMode next_mode) {
         commit_and_clear_contexts();
-        standard_materials.clear();
         pipeline = std::move(next_pipeline);
         mode = next_mode;
         scene_gpu_transform_version = 0;
@@ -1977,11 +1974,6 @@ Vision::VisionBuildResult OpticsSystem::rebuild_vision_scene(VisionPipelineRunti
         result = Vision::build_vision_geometry(scene, runtime.authored_media.get(),
                                                runtime.engine_geometry_available ? &runtime.material_bindings : nullptr);
         if (!result.complete()) return result;
-        if (!runtime.standard_materials.empty()) {
-            runtime.standard_materials.clear();
-            scene.material_registry().remove_unused_elements();
-        }
-        runtime.standard_materials = Vision::prepare_standard_materials(scene);
         if (runtime.scene_resource && !result.materials_only) {
             sync_logical_instances_from_pipeline_scene(*runtime.scene_resource, scene);
         }
@@ -2831,7 +2823,6 @@ bool OpticsSystem::initialize_engine_built_vision_runtime(VisionPipelineRuntime&
                          build_result.candidate_count, build_result.instance_count, build_result.skipped_no_data,
                          build_result.invalid_data, build_result.complete());
         }
-        auto standard_materials = Vision::prepare_standard_materials(scene);
         sync_logical_instances_from_pipeline_scene(*scene_resource, scene);
 
         const auto env = engine_vision_environment();
@@ -2843,7 +2834,6 @@ bool OpticsSystem::initialize_engine_built_vision_runtime(VisionPipelineRuntime&
         }
 
         runtime.reset_pipeline(std::move(pipeline), key.mode);
-        runtime.standard_materials = std::move(standard_materials);
         runtime.bind_dynamic_geometry(build_result);
         runtime.pipeline->activate_global_context();
         const auto current_signature = compute_vision_scene_signature();

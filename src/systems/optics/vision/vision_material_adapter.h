@@ -5,7 +5,6 @@
 
 #include <array>
 #include <memory>
-#include <vector>
 
 // Forward declarations
 namespace vision {
@@ -38,12 +37,6 @@ namespace Corona::Systems::Vision {
 std::shared_ptr<::vision::Material> create_vision_material(
     const OpticsDevice& optics,
     const MeshDevice& mesh_dev);
-
-// Hold missing topology representatives across Scene::prepare (including
-// lighting-only rebuilds). They are never assigned to a shape.
-using StandardMaterialSlots = std::vector<std::shared_ptr<::vision::Material>>;
-StandardMaterialSlots prepare_standard_materials(::vision::Scene& scene);
-
 void attach_vision_emission(::vision::Scene& scene, ::vision::ShapeInstance& instance,
     const OpticsDevice& optics, const MeshDevice& mesh, unsigned instance_index);
 

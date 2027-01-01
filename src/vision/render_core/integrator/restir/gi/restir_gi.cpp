@@ -1,6 +1,5 @@
 #include "gpu_runtime/runtime.h"
 #include "restir_gi.h"
-#include "base/scattering/pt_material_callable.h"
 #include "base/sensor/primary_jitter.h"
 #include "../di/common.h"
 #include "../denoiser_signals.h"
@@ -1196,7 +1195,7 @@ void ReSTIRGI::compile_initial_samples(const AreaLightPoint &area_point) noexcep
     bool mapped_normals = false;
     scene().materials().for_each_instance([&](const SP<Material> &material) {
         const auto *slot = material->input_slot("normal");
-        mapped_normals |= material_program(material.get()) || (slot && slot->valid());
+        mapped_normals |= slot && slot->valid();
     });
     OC_INFO_FORMAT("GI endpoint normal diagnostic: mode={}, material_normal={}, native_grazing_adjust={}",
                    endpoint_normal_mode, endpoint_normal_mode == "shading-facing", endpoint_normal_mode == "shading-facing");
@@ -1662,28 +1661,17 @@ void ReSTIRGI::compile_initial_samples(const AreaLightPoint &area_point) noexcep
         }
         if (work_counters) path_work_counters_.write(index, *work_counters);
     };
-    const auto material_source = pt_material_callable(scene(), device());
-    auto compile_fill = [&](bool camera_only, bool inline_only = false) {
+    auto compile_fill = [&](bool camera_only) {
         Kernel kernel = [&](Uint frame_index, Uint di_active, Float gi_factor, Uint history_limit) {
-            if (!inline_only && !material_source.empty()) Function::current()->set_ray_callable(material_source);
             fill(frame_index, di_active, gi_factor, history_limit, camera_only);
         };
         kernel.function()->set_block_dim(camera_only ? 16u : 8u, camera_only ? 2u : 4u, 1u);
         const auto *label = camera_only ? "ReSTIR GI camera PT initial candidates"
                                         : "ReSTIR GI shared PT initial candidates";
-        if (inline_only) {
-            (void)device().compile(kernel, label, {.reuse_static_program = true});
-            return;
-        }
         auto &out = camera_only ? restir_gi_camera_samples_.emplace() : restir_gi_initial_samples_;
         ocarina::gpu::KernelCompileBatch::submit(device(), out, std::move(kernel), label,
                                                    {.reuse_static_program = true});
     };
-    // Only the offline package builder needs both implementations.
-    if (!material_source.empty() && std::getenv("CORONA_BAKE_PT_VARIANTS")) {
-        compile_fill(false, true);
-        if (reuse_camera_hit) compile_fill(true, true);
-    }
     restir_gi_camera_samples_.reset();
     compile_fill(false);
     if (reuse_camera_hit) compile_fill(true);
