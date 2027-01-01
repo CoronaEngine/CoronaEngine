@@ -63,3 +63,20 @@ def test_shutdown_stops_play_before_the_editor(monkeypatch):
     assert bootstrap._EditorSession.shutdown_runtime() == {"runtime_state": "stopped"}
     assert FakePlay.shutdowns == 1
     assert FakeEditor.shutdowns == 1
+
+
+def test_expired_play_scene_is_ignored_only_during_host_shutdown(monkeypatch):
+    from types import SimpleNamespace
+    import pytest
+
+    def expired():
+        raise ReferenceError("expired object")
+
+    state = SimpleNamespace(should_exit=False)
+    host = SimpleNamespace(engine=SimpleNamespace(state=lambda: state))
+    monkeypatch.setattr(bootstrap.native, "require", lambda: host)
+    monkeypatch.setattr(bootstrap, "_play", SimpleNamespace(active=True, update=expired))
+    with pytest.raises(ReferenceError, match="expired object"):
+        bootstrap._EditorSession.update_runtime()
+    state.should_exit = True
+    bootstrap._EditorSession.update_runtime()

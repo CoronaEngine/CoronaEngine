@@ -171,12 +171,17 @@ class _EditorSession:
 
     @staticmethod
     def update_runtime():
-        if _play is not None and _play.active:
-            _play.update()
-        else:
-            editor.update_runtime()
-        scene_events.dispatch()
-        _poll_project_animations()
+        try:
+            if _play is not None and _play.active:
+                _play.update()
+            else:
+                editor.update_runtime()
+            scene_events.dispatch()
+            _poll_project_animations()
+        except ReferenceError:
+            # Closing the host can retire the active scene mid-frame, as in _GameSession.
+            if not native.require().engine.state().should_exit:
+                raise
 
     @staticmethod
     def shutdown_runtime():
