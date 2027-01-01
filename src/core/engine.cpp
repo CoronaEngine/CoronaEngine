@@ -207,7 +207,7 @@ bool EngineRuntime::initialize(const EngineOptions& options) {
     }
 
     presentation_pump_ = PresentationPump{};
-    html_system_.reset();
+    presentation_system_.reset();
 
     // 0. 让本运行时拥有命令通道实例：通道随运行时创建/销毁，而不是活到进程退出。
     context_ = std::make_unique<RuntimeContext>();
@@ -258,11 +258,9 @@ bool EngineRuntime::initialize(const EngineOptions& options) {
     // 3. 初始化所有系统
     auto* sys_mgr = kernel_->system_manager();
     if (!sys_mgr || !sys_mgr->initialize_all()) {
-        // HTML starts its loop during initialization, before UI creates its views.
-        // A later provider can fail before the runtime reaches normal shutdown.
-        if (html_system_ && html_system_->get_state() == Kernel::SystemState::running) {
-            html_system_->shutdown();
-        }
+        // The manager skips the failed provider and all uninitialized ones.
+        // Release successful systems in reverse order while services still exist.
+        if (sys_mgr) sys_mgr->shutdown_all();
         CFW_LOG_CRITICAL("Failed to initialize systems");
         return false;
     }
@@ -273,14 +271,14 @@ bool EngineRuntime::initialize(const EngineOptions& options) {
     // 此时按名字 get_system() 会重入同一把非递归锁。装配失败是启动错误：场景系统
     // 不再退回"一个系统一条线程"的旧装配。
     if (!configure_systems_dag(sys_mgr, options)) {
-        if (html_system_) html_system_->shutdown();
+        sys_mgr->shutdown_all();
         CFW_LOG_CRITICAL("Failed to assemble the systems DAG");
         return false;
     }
 
     // 辅助任务线程池：显式在初始化末尾启动，线程数在日志里一眼可见。
     // 池承担几何/LOD 构建、LOD 落盘、拾取回读、网格运动完成、GPU 预热等任务，
-    // HTML 的消息循环由宿主模块管理，不使用辅助任务线程池驱动。
+    // presentation 的消息循环由宿主模块管理，不使用辅助任务线程池驱动。
     {
         auto& pool = Corona::Concurrency::ThreadPool::instance();
         pool.start();
@@ -393,8 +391,8 @@ void EngineRuntime::shutdown() {
         if (presentation_pump_.stop) {
             presentation_pump_.stop();
         }
-        // Close HTML after UI releases its views, while scene commands can still settle.
-        if (html_system_) html_system_->stop();
+        // Close presentation after UI releases its views, while scene commands can still settle.
+        if (presentation_system_) presentation_system_->stop();
 
         // 结构命令通道：先关入口，并把未消费的请求以失败结算。DAG 的 stop 钩子会
         // 再调用一次（幂等）。放在 stop_all() 之前 —— 入口一关，之后到达的创建请求
@@ -422,7 +420,7 @@ void EngineRuntime::shutdown() {
     // runtime just destroyed. Both go stale here: a later poll must not touch either.
     exit_requests_.reset();
     presentation_pump_ = PresentationPump{};
-    html_system_.reset();
+    presentation_system_.reset();
 
     initialized_.store(false);
     set_engine_system_registration_open(true);
@@ -522,15 +520,15 @@ bool EngineRuntime::register_systems(std::uint32_t systems) {
         sys_mgr->register_system(std::make_shared<Systems::NetworkSystem>());
     }
 
-    // HTML owns its event loop outside the scene DAG. Only UI supplies the presentation pump.
+    // Presentation owns its event loop outside the scene DAG. Only UI supplies the presentation pump.
     if ((systems & kEngineSystemHtml) != 0) {
-        html_system_ = create_engine_system(kEngineSystemHtml, nullptr);
-        if (!html_system_) {
+        presentation_system_ = create_engine_system(kEngineSystemHtml, nullptr);
+        if (!presentation_system_) {
             CFW_LOG_CRITICAL(
-                "[Engine] HTML system was requested but no HTML host module is registered");
+                "[Engine] presentation system was requested but no presentation host module is registered");
             return false;
         }
-        sys_mgr->register_system(html_system_);
+        sys_mgr->register_system(presentation_system_);
     }
 
     if ((systems & kEngineSystemUi) != 0) {
@@ -541,6 +539,21 @@ bool EngineRuntime::register_systems(std::uint32_t systems) {
             return false;
         }
         sys_mgr->register_system(ui_system);
+    }
+
+    if ((systems & kEngineSystemExtension) != 0) {
+        for (const auto& provider : engine_extension_providers()) {
+            if (sys_mgr->get_system(provider.name)) {
+                CFW_LOG_ERROR("[Engine] Duplicate system name: {}", provider.name);
+                return false;
+            }
+            auto system = provider.create();
+            if (!system || system->get_name() != provider.name) {
+                CFW_LOG_ERROR("[Engine] Invalid extension system: {}", provider.name);
+                return false;
+            }
+            sys_mgr->register_system(std::move(system));
+        }
     }
 
     CFW_LOG_NOTICE("All core systems registered successfully");
@@ -617,7 +630,7 @@ void EngineRuntime::tick() {
 }
 
 bool EngineRuntime::pump_ui() {
-    if (!running_.load() || (!presentation_pump_.update && !html_system_)) {
+    if (!running_.load() || (!presentation_pump_.update && !presentation_system_)) {
         return false;
     }
     if (owner_thread_ != std::this_thread::get_id()) {
@@ -632,10 +645,8 @@ bool EngineRuntime::pump_ui() {
         return false;
     }
     if (!presentation_pump_.update) {
-#if !defined(_WIN32)
-        // With native UI present its host already pumps HTML on these platforms.
-        html_system_->update();
-#endif
+        // Without a native event loop the host drives presentation here.
+        presentation_system_->update();
         return false;
     }
     presentation_pump_.update();

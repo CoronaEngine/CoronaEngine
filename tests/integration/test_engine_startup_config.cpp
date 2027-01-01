@@ -28,6 +28,14 @@ int main(int argc, char* argv[]) {
         fs::create_directories(directory);
         const fs::path path = directory / fs::path(L"启动配置.json");
         fs::remove(path);
+        Corona::Startup::StartupConfig headless;
+        headless.plugins = {{.name = "base"}, {.name = "middle", .dependencies = {"base"}},
+                            {.name = "custom", .dependencies = {"middle"}}, {.name = "unrelated"}};
+        Corona::Startup::select_headless_plugins(headless, "custom");
+        expect(headless.plugins.size() == 3 && headless.plugins.back().name == "custom",
+               "headless script includes transitive providers");
+        Corona::Startup::select_headless_plugins(headless, {});
+        expect(headless.plugins.empty(), "plain headless has no plugins");
         const auto missing = read_startup_config(path, nullptr);
         expect(!missing.file_loaded && !missing.switch_profile, "Missing file must default to off");
         write_config(path, R"({"profiling":{"switch_profile":true}})");
@@ -67,12 +75,15 @@ int main(int argc, char* argv[]) {
         expect(read_startup_config(path, nullptr).plugins.empty(),
                "Empty plugin list must be accepted");
 
-        write_config(path, R"({"plugins":[{"name":"python","path":"plugins/python/corona_python_plugin","enabled":false,"options":{"alpha":1}}]})");
+        write_config(path, R"({"plugins":[{"name":"python","path":"plugins/python/corona_python_plugin","enabled":false,"required":false,"dependencies":["core"],"options":{"alpha":1}}]})");
         const auto plugin_config = read_startup_config(path, nullptr);
         expect(plugin_config.plugins.size() == 1, "Plugin entry must be parsed");
+        expect(plugin_config.plugins[0].dependencies == std::vector<std::string>{"core"},
+               "plugin dependencies must round-trip");
         expect(plugin_config.plugins[0].name == "python", "Plugin name must round-trip");
         expect(plugin_config.plugins[0].path == "plugins/python/corona_python_plugin",
                "Plugin path must round-trip");
+        expect(plugin_config.plugins[0].required == false, "Explicit optional plugin");
         expect(!plugin_config.plugins[0].enabled, "Plugin enabled=false must round-trip");
         expect(plugin_config.plugins[0].options == R"({"alpha":1})",
                "Plugin options must be serialized as compact JSON");
@@ -80,10 +91,15 @@ int main(int argc, char* argv[]) {
         write_config(path, R"({"plugins":[{"name":"python","path":"p"}]})");
         const auto plugin_defaults = read_startup_config(path, nullptr);
         expect(plugin_defaults.plugins.size() == 1 && plugin_defaults.plugins[0].enabled &&
-                   plugin_defaults.plugins[0].options == "{}",
+                   plugin_defaults.plugins[0].options == "{}" && !plugin_defaults.plugins[0].required.has_value(),
                "Plugin defaults must be enabled=true and options={}");
 
+        write_config(path, R"({"plugins":[{"name":"worker","path":"p","required":true}]})");
+        expect(read_startup_config(path, nullptr).plugins[0].required == true, "Explicit required plugin");
+
         for (const auto* invalid_plugin : {
+                 R"({"plugins":[{"name":"worker","path":"p","required":0}]})",
+                 R"({"plugins":[{"name":"worker","path":"p","required":"false"}]})",
                  R"({"plugins":{}})",
                  R"({"plugins":[1]})",
                  R"({"plugins":[{}]})",
@@ -93,6 +109,8 @@ int main(int argc, char* argv[]) {
                  R"({"plugins":[{"name":"python","path":""}]})",
                  R"({"plugins":[{"name":1,"path":"p"}]})",
                  R"({"plugins":[{"name":"python","path":"p","enabled":"true"}]})",
+                 R"({"plugins":[{"name":"python","path":"p","dependencies":"name"}]})",
+                 R"({"plugins":[{"name":"python","path":"p","dependencies":[""]}]})",
                  R"({"plugins":[{"name":"python","path":"p","options":[]}]})",
                  R"({"plugins":[{"name":"python","path":"p","extra":true}]})"}) {
             write_config(path, invalid_plugin);

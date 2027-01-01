@@ -7,6 +7,8 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <string_view>
+#include <vector>
 
 namespace Corona {
 
@@ -19,11 +21,13 @@ struct EngineSystemProvider {
     PresentationPump pump{};
 };
 
-/// Register the host module that provides an optional system bit (UI, HTML or Script).
+/// Register the host module that provides an optional system bit (UI, presentation, Script or named extension).
 /// Registration is process-wide, happens before engine.initialize(), and rejects
 /// duplicates so the first provider stays in effect.
 bool register_engine_system_provider(EngineSystemProvider provider);
-bool unregister_engine_system_provider(std::uint32_t bit);
+bool unregister_engine_system_provider(std::uint32_t bit, std::string_view name = {});
+/// Snapshot in registration order. Invoke factories outside the registry lock.
+std::vector<EngineSystemProvider> engine_extension_providers();
 void clear_engine_system_providers();
 /// Providers are selected while the engine initializes. Close registration once
 /// initialization consumes them; shutdown reopens it for tests/recovery.

@@ -434,7 +434,7 @@ struct AnimationState {
 // World
 // ============================================================================
 
-// The SDK defaults to the scene set. Native UI and HTML are independently selectable
+// The SDK defaults to the scene set. Native UI and presentation are independently selectable
 // when their respective host providers are registered.
 inline constexpr std::uint32_t kSystemGeometry = 1u << 0;
 inline constexpr std::uint32_t kSystemMechanics = 1u << 1;
@@ -444,7 +444,8 @@ inline constexpr std::uint32_t kSystemAcoustics = 1u << 4;
 inline constexpr std::uint32_t kSystemScript = 1u << 5;  ///< embedded Python (main.run / loop)
 inline constexpr std::uint32_t kSystemNetwork = 1u << 6;
 inline constexpr std::uint32_t kSystemUi = 1u << 7;    ///< SDL window and input routing
-inline constexpr std::uint32_t kSystemHtml = 1u << 8;  ///< Offscreen HTML service
+inline constexpr std::uint32_t kSystemExtension = 1u << 9;  ///< Named plugin systems
+inline constexpr std::uint32_t kSystemHtml = 1u << 8;  ///< Offscreen presentation service
 
 inline constexpr std::uint32_t kSystemsScene =
     kSystemGeometry | kSystemMechanics | kSystemOptics | kSystemAcoustics;
@@ -809,7 +810,7 @@ class Engine {
     /// Pump the native UI frame once. Only the thread that called `initialize()` may call
     /// this: the UI stack is bound to that thread, and pumping from elsewhere is refused with a
     /// log line. Returns false without a native UI, even if this call services a host-driven
-    /// HTML loop. Windows runs HTML on its own thread.
+    /// presentation client.
     bool pump_ui();
 
     /// Ask the host loop to stop after the current frame. Only sets a flag, so a signal handler

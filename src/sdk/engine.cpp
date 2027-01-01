@@ -64,6 +64,7 @@ std::uint32_t to_runtime_systems(std::uint32_t systems) {
     if ((systems & kSystemNetwork) != 0) runtime |= Corona::kEngineSystemNetwork;
     if ((systems & kSystemUi) != 0) runtime |= Corona::kEngineSystemUi;
     if ((systems & kSystemHtml) != 0) runtime |= Corona::kEngineSystemHtml;
+    if ((systems & kSystemExtension) != 0) runtime |= Corona::kEngineSystemExtension;
     return runtime;
 }
 
@@ -133,7 +134,9 @@ Status Engine::initialize(const EngineDesc& desc) {
     if ((desc.systems & ~Corona::Sdk::kSystemsScene) != 0) return Status::InvalidArgument;
     impl_->owned = std::make_unique<Corona::SceneRuntime>();
 #else
-    if (((desc.systems & kSystemScript) != 0 &&
+    if (((desc.systems & kSystemExtension) != 0 &&
+         !Corona::has_engine_system_provider(Corona::kEngineSystemExtension)) ||
+        ((desc.systems & kSystemScript) != 0 &&
          !Corona::has_engine_system_provider(Corona::kEngineSystemScript)) ||
         ((desc.systems & kSystemHtml) != 0 &&
          !Corona::has_engine_system_provider(Corona::kEngineSystemHtml)) ||

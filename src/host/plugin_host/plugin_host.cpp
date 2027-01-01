@@ -11,13 +11,22 @@
 #include <utils/runtime_paths.h>
 
 #include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
 #include <cstdint>
 #include <filesystem>
+#include <map>
 #include <memory>
 #include <mutex>
+#include <set>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <thread>
 #include <unordered_set>
 #include <utility>
 #include <vector>
@@ -33,6 +42,73 @@
 
 namespace Corona::Host {
 
+bool PluginSession::fail_startup(std::string message) {
+    startup_error = std::move(message);
+    active = false;
+    // A system or presentation client may fail after the DLLs initialized.
+    // Do not start later consumers, even if their system priorities differ.
+    std::vector<PluginSession*> pending{this};
+    while (!pending.empty()) {
+        auto* current = pending.back();
+        pending.pop_back();
+        for (auto& weak : current->consumers) {
+            if (auto child = weak.lock(); child && child->active.exchange(false))
+                pending.push_back(child.get());
+        }
+    }
+    return !required_for_startup;
+}
+
+// One registry per host. Table storage belongs to the publisher. Plugins
+// may borrow only host services or services from declared dependencies.
+struct PluginRegistry {
+    struct Service {
+        std::string owner;
+        const void* table;
+        std::size_t size;
+    };
+    std::mutex mutex;
+    std::map<std::pair<std::string, std::uint32_t>, Service> services;
+    struct Version {
+        std::string text;
+        std::shared_ptr<PluginSession> session;
+    };
+    std::map<std::string, Version, std::less<>> versions;
+
+    bool publish(const std::string& owner, const char* name, std::uint32_t version,
+                 const void* table, std::size_t size) {
+        if (!name || !*name || !version || !table || !size) return false;
+        std::lock_guard lock(mutex);
+        return services.try_emplace(std::make_pair(name, version), Service{owner, table, size}).second;
+    }
+
+    const void* lookup(const char* name, std::uint32_t version, std::size_t size,
+                       const std::vector<std::string>* dependencies = nullptr) {
+        if (!name || !*name) return nullptr;
+        std::lock_guard lock(mutex);
+        auto it = services.find({name, version});
+        if (it == services.end() || it->second.size < size) return nullptr;
+        const auto& owner = it->second.owner;
+        if (!owner.empty()) {
+            const auto version_it = versions.find(owner);
+            if (version_it == versions.end() || !version_it->second.session->active) return nullptr;
+        }
+        if (dependencies && !owner.empty() &&
+            std::ranges::find(*dependencies, owner) == dependencies->end()) return nullptr;
+        return it->second.table;
+    }
+
+    void remove(const std::string& owner) {
+        std::lock_guard lock(mutex);
+        std::erase_if(services, [&](const auto& entry) { return entry.second.owner == owner; });
+        versions.erase(owner);
+    }
+};
+
+namespace {
+struct PluginProviderBinding;
+}
+
 struct PluginHostToken {
     plugin_host_api api{};
     plugin_environment environment{};
@@ -44,7 +120,17 @@ struct PluginHostToken {
     Abi::Data options;
     Abi::Views views;
     reflection_value config{};
-    std::vector<std::uint32_t> registered_bits;
+    std::vector<std::pair<std::uint32_t, std::string>> systems;
+    std::vector<std::shared_ptr<PluginProviderBinding>> bindings;
+    PluginRegistry* registry{};
+    std::shared_ptr<PluginSession> session = std::make_shared<PluginSession>();
+    std::vector<std::string> dependencies;
+    const std::thread::id owner = std::this_thread::get_id();
+    bool initializing{true};
+    // Writers serialize with token retirement. Once published, the message
+    // is immutable and only the lifecycle thread consumes the notification.
+    std::string failure;
+    std::atomic<bool> failure_pending{false};
 };
 
 namespace {
@@ -76,8 +162,9 @@ const std::string* name_from(const PluginHostToken* token) {
 
 class PluginSystemAdapter final : public Kernel::SystemBase {
    public:
-    PluginSystemAdapter(system_provider provider, void* state, std::string name)
-        : provider_(provider), state_(state), name_(std::move(name)) {
+    PluginSystemAdapter(system_provider provider, void* state, std::string name,
+                        std::shared_ptr<PluginSession> session)
+        : provider_(provider), state_(state), name_(std::move(name)), session_(std::move(session)) {
         set_target_fps(provider_.target_fps);
     }
 
@@ -97,30 +184,64 @@ class PluginSystemAdapter final : public Kernel::SystemBase {
 
     bool initialize(Kernel::ISystemContext* context) override {
         (void)context;
-        if (provider_.initialize == nullptr) {
-            return true;
+        if (!session_->active) {
+            skipped_ = true;
+            return !session_->required_for_startup;
         }
-        return provider_.initialize(state_) == ABI_OK;
+        if (!provider_.initialize) return true;
+        const auto status = provider_.initialize(state_);
+        if (status == ABI_OK) return true;
+        skipped_ = true;
+        return session_->fail_startup("system " + name_ + " initialization failed (status " +
+                                      std::to_string(status) + ")");
+    }
+
+    void start() override {
+        if (!session_->active) return;
+        // UI updates are driven exclusively by the owner's presentation pump.
+        if (provider_.bit == SYSTEM_UI) Kernel::SystemBase::start_inline();
+        else Kernel::SystemBase::start();
     }
 
     void update() override {
-        if (provider_.update != nullptr) {
+        if (session_->active && provider_.update != nullptr) {
             provider_.update(state_);
         }
     }
 
     void stop() override {
+        if (skipped_ || get_state() == Kernel::SystemState::stopped) return;
         if (provider_.stop != nullptr) {
             provider_.stop(state_);
         }
-        Kernel::SystemBase::stop();
+        if (!provider_.on_stop_timeout) {
+            Kernel::SystemBase::stop();
+            return;
+        }
+        constexpr auto timeout = std::chrono::seconds(3);
+        if (Kernel::SystemBase::stop_for(timeout)) return;
+
+        // The worker may still access its system, services and executable code.
+        // Neither destruction nor detaching the thread is safe at this point.
+        std::fprintf(stderr, "[PluginHost] System %s did not stop within %lld seconds\n",
+                     name_.c_str(), static_cast<long long>(timeout.count()));
+        std::fflush(stderr);
+        provider_.on_stop_timeout(state_);
+        CFW_LOG_CRITICAL("[PluginHost] System {} shutdown timed out, terminating process", name_);
+        CFW_LOG_FLUSH();
+#if defined(_WIN32)
+        ::TerminateProcess(::GetCurrentProcess(), EXIT_FAILURE);
+#endif
+        std::_Exit(EXIT_FAILURE);
     }
 
     void shutdown() override {
-        if (provider_.shutdown != nullptr) {
+        if (!skipped_ && provider_.shutdown != nullptr) {
             provider_.shutdown(state_);
         }
     }
+
+    bool active() const { return session_->active; }
 
     void* raw_state() const {
         return state_;
@@ -130,6 +251,8 @@ class PluginSystemAdapter final : public Kernel::SystemBase {
     system_provider provider_{};
     void* state_{nullptr};
     std::string name_;
+    std::shared_ptr<PluginSession> session_;
+    bool skipped_ = false;
 };
 
 namespace {
@@ -183,18 +306,31 @@ extern "C" abi_status ABI_CALL host_register_system_provider(
         return ABI_INVALID_ARGUMENT;
     }
     if (provider->header.version != ABI_VERSION ||
-        provider->header.size < sizeof(system_provider)) {
+        provider->header.size < offsetof(system_provider, on_stop_timeout)) {
         return ABI_INVALID_ARGUMENT;
     }
-    if (provider->bit != kEngineSystemScript) {
+    if (token->owner != std::this_thread::get_id()) return ABI_WRONG_THREAD;
+    if (!token->initializing) return ABI_NOT_READY;
+    if (provider->bit == SYSTEM_UI && (!provider->pump_update || !provider->pump_is_running))
+        return ABI_INVALID_ARGUMENT;
+    if (provider->bit != kEngineSystemScript && provider->bit != kEngineSystemUi &&
+        provider->bit != kEngineSystemHtml && provider->bit != kEngineSystemExtension) {
         return ABI_UNSUPPORTED;
     }
+    if (provider->bit == SYSTEM_EXTENSION &&
+        (provider->pump_update || provider->pump_is_running || provider->pump_stop))
+        return ABI_UNSUPPORTED;
     if (provider->name == nullptr || provider->name[0] == '\0' ||
         provider->create == nullptr) {
         return ABI_INVALID_ARGUMENT;
     }
 
-    system_provider copy = *provider;
+    // Older ABI v7 modules supply only the original prefix. A partially
+    // supplied function pointer must never become callable.
+    system_provider copy{};
+    const auto bytes = provider->header.size >= sizeof(copy) ? sizeof(copy)
+                                                            : offsetof(system_provider, on_stop_timeout);
+    std::memcpy(&copy, provider, bytes);
     const std::string name(copy.name);
     // The descriptor name is borrowed only for this call. The adapter owns a
     // copy; callbacks keep their original user state.
@@ -204,9 +340,9 @@ extern "C" abi_status ABI_CALL host_register_system_provider(
     EngineSystemProvider engine_provider;
     engine_provider.bit = copy.bit;
     engine_provider.name = name;
-    engine_provider.create = [copy, binding, name]() -> std::shared_ptr<Kernel::ISystem> {
+    engine_provider.create = [copy, binding, name, session = token->session]() -> std::shared_ptr<Kernel::ISystem> {
         void* state = copy.create(copy.userdata);
-        auto adapter = std::make_shared<PluginSystemAdapter>(copy, state, name);
+        auto adapter = std::make_shared<PluginSystemAdapter>(copy, state, name, session);
         {
             std::lock_guard lock(binding->mutex);
             binding->adapter = adapter;
@@ -218,13 +354,13 @@ extern "C" abi_status ABI_CALL host_register_system_provider(
         copy.pump_stop != nullptr) {
         engine_provider.pump.update = [copy, binding]() {
             auto adapter = adapter_from(binding);
-            if (adapter != nullptr && copy.pump_update != nullptr) {
+            if (adapter != nullptr && adapter->active() && copy.pump_update != nullptr) {
                 copy.pump_update(adapter->raw_state());
             }
         };
         engine_provider.pump.is_running = [copy, binding]() {
             auto adapter = adapter_from(binding);
-            if (adapter == nullptr || copy.pump_is_running == nullptr) {
+            if (adapter == nullptr || !adapter->active() || copy.pump_is_running == nullptr) {
                 return false;
             }
             return copy.pump_is_running(adapter->raw_state()) != 0;
@@ -237,10 +373,13 @@ extern "C" abi_status ABI_CALL host_register_system_provider(
         };
     }
 
+    token->bindings.push_back(binding);
+    token->systems.emplace_back(copy.bit, name);
     if (!register_engine_system_provider(std::move(engine_provider))) {
+        token->bindings.pop_back();
+        token->systems.pop_back();
         return ABI_INVALID_ARGUMENT;
     }
-    token->registered_bits.push_back(copy.bit);
     return ABI_OK;
 }
 
@@ -345,6 +484,57 @@ extern "C" void ABI_CALL host_request_show_window(void* plugin_token) {
     Corona::Host::request_show_window();
 }
 
+extern "C" abi_status ABI_CALL host_register_service(void* key, const char* name,
+        std::uint32_t version, const void* table, std::size_t size) {
+    auto* token = token_from(key);
+    if (!token || !token->registry) return ABI_INVALID_ARGUMENT;
+    if (token->owner != std::this_thread::get_id()) return ABI_WRONG_THREAD;
+    if (!token->initializing) return ABI_NOT_READY;
+    try {
+        return token->registry->publish(token->name, name, version, table, size)
+                   ? ABI_OK : ABI_INVALID_ARGUMENT;
+    } catch (...) {
+        return ABI_INTERNAL;
+    }
+}
+
+extern "C" const void* ABI_CALL host_get_service(void* key, const char* name,
+        std::uint32_t version, std::size_t size) {
+    auto* token = token_from(key);
+    if (!token || !token->registry) return nullptr;
+    try {
+        return token->registry->lookup(name, version, size, &token->dependencies);
+    } catch (...) {
+        return nullptr;
+    }
+}
+
+extern "C" const char* ABI_CALL host_plugin_version(void* key, const char* name) {
+    auto* token = token_from(key);
+    if (!token || !token->registry || !name) return nullptr;
+    auto& registry = *token->registry;
+    std::lock_guard lock(registry.mutex);
+    const auto it = registry.versions.find(name);
+    return it == registry.versions.end() || !it->second.session->active ? nullptr : it->second.text.c_str();
+}
+
+extern "C" abi_status ABI_CALL host_report_failure(void* key, const char* message) noexcept {
+    if (!key || !message || !*message) return ABI_INVALID_ARGUMENT;
+    try {
+        std::lock_guard lock(token_registry_mutex());
+        auto* token = static_cast<PluginHostToken*>(key);
+        if (!live_tokens().contains(token)) return ABI_INVALID_ARGUMENT;
+        if (!token->registry) return ABI_NOT_READY;
+        if (token->failure.empty()) {
+            token->failure = message;
+            token->failure_pending.store(true, std::memory_order_release);
+        }
+        return ABI_OK;
+    } catch (...) {
+        return ABI_INTERNAL;
+    }
+}
+
 PluginContext::PluginContext(std::string name) : token_(std::make_unique<PluginHostToken>()) {
     token_->name = std::move(name);
     {
@@ -358,6 +548,10 @@ PluginContext::PluginContext(std::string name) : token_(std::make_unique<PluginH
     token_->api.get_reflection_api = &host_get_reflection_api;
     token_->api.input_drain = &host_input_drain;
     token_->api.get_input_stats = &host_get_input_stats;
+    token_->api.register_service = &host_register_service;
+    token_->api.get_service = &host_get_service;
+    token_->api.plugin_version = &host_plugin_version;
+    token_->api.report_failure = &host_report_failure;
     token_->api.set_game_input_mode = &host_set_game_input_mode;
     token_->api.game_input_mode = &host_game_input_mode;
     token_->api.request_show_window = &host_request_show_window;
@@ -377,8 +571,10 @@ PluginContext::~PluginContext() {
         std::lock_guard lock(token_registry_mutex());
         live_tokens().erase(token_.get());
     }
-    for (const auto bit : token_->registered_bits) {
-        (void)unregister_engine_system_provider(bit);
+    token_->session->active = false;
+    if (token_->registry) token_->registry->remove(token_->name);
+    for (const auto& [bit, name] : token_->systems) {
+        (void)unregister_engine_system_provider(bit, name);
     }
 }
 
@@ -408,6 +604,7 @@ void PluginContext::set_environment(const std::string& executable_directory,
     token_->editor_directory = editor_directory;
     token_->plugin_directory = plugin_directory;
     token_->options = config_json.empty() ? Abi::Data::object() : Abi::Data::parse(config_json);
+    if (!token_->options.is_object()) throw std::invalid_argument("plugin options must be an object");
     token_->views = {};
     token_->config = token_->views.encode(token_->options);
     token_->environment.executable_directory = token_->executable_directory.c_str();
@@ -565,7 +762,11 @@ struct PluginHost::Impl {
         plugin_desc plugin{};
     };
 
+    PluginRegistry registry;
+    std::map<std::string, PluginInfo, std::less<>> info;
     std::vector<LoadedPlugin> loaded;
+    std::vector<std::string> config_order;
+    std::shared_ptr<PluginSession> initializing;
 };
 
 PluginHost::PluginHost() : impl_(std::make_unique<Impl>()) {}
@@ -576,119 +777,357 @@ PluginHost::~PluginHost() {
 
 bool PluginHost::load(const std::vector<Corona::Startup::PluginConfig>& plugins,
                       std::string* error) {
-    if (error != nullptr) {
-        error->clear();
+    std::string local_error;
+    if (!error) error = &local_error;
+    error->clear();
+    if (!impl_->loaded.empty()) {
+        if (error) *error = "plugins already loaded; shutdown before a new session";
+        return false;
+    }
+    auto& info = impl_->info;
+    info.clear();
+    impl_->config_order.clear();
+    auto fail = [&](const std::string& name, const std::string& message) {
+        if (error) *error = "plugin '" + name + "': " + message;
+        if (info.contains(name)) {
+            info.at(name).state = PluginState::Failed;
+            info.at(name).error = *error;
+        }
+        return false;
+    };
+
+    // Validate the whole graph before executing any module code. Break ties by
+    // configuration order so independent plugins keep deterministic startup.
+    std::map<std::string, std::size_t> indices;
+    for (std::size_t i = 0; i < plugins.size(); ++i) {
+        const auto& config = plugins[i];
+        if (config.name.empty() || !indices.emplace(config.name, i).second)
+            return fail(config.name, "empty or duplicate name");
+        impl_->config_order.push_back(config.name);
+        auto& record = info[config.name];
+        record.name = config.name;
+        record.state = config.enabled ? PluginState::Pending : PluginState::Disabled;
+        record.required = config.required;
+        record.dependencies = config.dependencies;
+    }
+    std::vector<std::vector<std::size_t>> consumers(plugins.size());
+    std::vector<std::size_t> remaining(plugins.size());
+    std::set<std::size_t> ready;
+    for (std::size_t i = 0; i < plugins.size(); ++i) {
+        const auto& config = plugins[i];
+        if (!config.enabled) continue;
+        std::unordered_set<std::string> unique;
+        for (const auto& dep : config.dependencies) {
+            if (!unique.insert(dep).second) return fail(config.name, "duplicate dependency " + dep);
+            const auto it = indices.find(dep);
+            if (it == indices.end() || !plugins[it->second].enabled) {
+                auto& record = info.at(config.name);
+                record.state = PluginState::Blocked;
+                record.error = (it == indices.end() ? "missing dependency " : "disabled dependency ") + dep;
+                continue;
+            }
+            consumers[it->second].push_back(i);
+            ++remaining[i];
+        }
+        if (!remaining[i]) ready.insert(i);
+    }
+    std::vector<std::size_t> order;
+    while (!ready.empty()) {
+        const auto index = *ready.begin();
+        ready.erase(ready.begin());
+        order.push_back(index);
+        for (auto next : consumers[index]) {
+            if (--remaining[next] == 0) ready.insert(next);
+        }
+    }
+    auto blocked = [&](PluginInfo& record) {
+        if (record.state == PluginState::Pending) {
+            for (const auto& dep : record.dependencies) {
+                const auto& provider = info.at(dep);
+                if (provider.state != PluginState::Blocked && provider.state != PluginState::Failed) continue;
+                record.state = PluginState::Blocked;
+                record.error = "unavailable dependency " + dep;
+                break;
+            }
+        }
+        return record.state == PluginState::Blocked;
+    };
+    auto fatal = [&](const PluginInfo& record) {
+        if (!record.required.value_or(true)) return false;
+        *error = "plugin '" + record.name + "': " + record.error;
+        return true;
+    };
+    // Nodes left by Kahn's algorithm are cycles or downstream from a cycle.
+    for (std::size_t i = 0; i < remaining.size(); ++i) {
+        if (!remaining[i]) continue;
+        auto& record = info.at(plugins[i].name);
+        record.state = PluginState::Blocked;
+        record.error = "dependency cycle in startup graph";
+        if (fatal(record)) return false;
+    }
+    // Resolve all statically unavailable branches before executing module code.
+    for (auto index : order) {
+        auto& record = info.at(plugins[index].name);
+        if (blocked(record) && fatal(record)) return false;
     }
 
-    for (const auto& config : plugins) {
-        if (!config.enabled) {
+    impl_->loaded.reserve(order.size());
+    for (auto index : order) {
+        const auto& config = plugins[index];
+        auto& status = info.at(config.name);
+        if (blocked(status)) {
+            if (!fatal(status)) continue;
+            shutdown();
+            return false;
+        }
+        std::string message;
+        bool loaded = false;
+        try {
+            loaded = load_one(config, &message);
+        } catch (const std::exception& exception) {
+            message = "plugin '" + config.name + "': " + exception.what();
+        }
+        if (loaded) {
+            auto& token = *impl_->loaded.back().context->token_;
+            auto& registry = impl_->registry;
+            std::lock_guard lock(registry.mutex);
+            registry.versions.emplace(config.name, PluginRegistry::Version{status.version, token.session});
+            for (const auto& dep : config.dependencies)
+                registry.versions.at(dep).session->consumers.push_back(token.session);
+            for (const auto& [key, service] : registry.services) {
+                if (service.owner == config.name)
+                    status.services.push_back({key.first, key.second, service.size});
+            }
+            status.state = PluginState::Active;
             continue;
         }
-
-        const auto configured_path =
-            std::filesystem::path(Corona::Utils::utf8_to_path(config.path));
-        const auto resolved = resolve_plugin_path(config.path, error);
-        if (resolved.empty()) {
-            if (error != nullptr) {
-                if (error->empty()) {
-                    *error = "plugin path could not be resolved: " +
-                             Corona::Utils::path_to_utf8(configured_path);
-                }
-                *error = "plugin '" + config.name + "': " + *error;
-            }
+        status.state = PluginState::Failed;
+        status.error = message;
+        if (config.required.value_or(true)) {
+            *error = message;
+            shutdown();
             return false;
         }
-        const std::string resolved_text = Corona::Utils::path_to_utf8(resolved);
-
-        std::string module_error;
-        void* module_handle = load_plugin_module(resolved, &module_error);
-        if (module_handle == nullptr) {
-            if (error != nullptr) {
-                *error = "plugin '" + config.name + "': " + module_error;
-            }
-            return false;
-        }
-        register_plugin_dll_directory(resolved.parent_path());
-
-        plugin_entry_fn entry = resolve_plugin_entry(module_handle, &module_error);
-        if (entry == nullptr) {
-            if (error != nullptr) {
-                *error = "plugin '" + config.name + "' (" + resolved_text + "): " + module_error;
-            }
-            return false;
-        }
-
-        plugin_desc plugin{};
-        const abi_status entry_status = entry(ABI_VERSION, &plugin, sizeof(plugin));
-        if (entry_status != ABI_OK) {
-            if (error != nullptr) {
-                *error = "plugin '" + config.name + "' (" + resolved_text +
-                         ") entry rejected ABI version " +
-                         std::to_string(ABI_VERSION) + " (status " +
-                         std::to_string(entry_status) + ")";
-            }
-            return false;
-        }
-        if (!validate_plugin_descriptor(plugin, &module_error)) {
-            if (error != nullptr) {
-                *error = "plugin '" + config.name + "' (" + resolved_text + "): " + module_error;
-            }
-            return false;
-        }
-        if (config.name != plugin.name) {
-            if (error != nullptr) {
-                *error = "plugin name mismatch: configuration '" + config.name +
-                         "', module '" + plugin.name + "' (" + resolved_text + ")";
-            }
-            return false;
-        }
-
-        auto context = std::make_unique<PluginContext>(config.name);
-        const auto resolved_directory = resolved.parent_path();
-        const auto executable_directory = Corona::Utils::executable_directory();
-        context->set_environment(Corona::Utils::path_to_utf8(executable_directory),
-                                 Corona::Utils::path_to_utf8(executable_directory),
-                                 Corona::Utils::path_to_utf8(Corona::Utils::editor_directory()),
-                                 Corona::Utils::path_to_utf8(resolved_directory),
-                                 config.options);
-
-        const abi_status initialize_status =
-            plugin.initialize(plugin.state, context->api(), context->token(),
-                              context->environment());
-        if (initialize_status != ABI_OK) {
-            if (error != nullptr) {
-                *error = "plugin '" + config.name + "' (" + resolved_text +
-                         ") initialize failed (status " +
-                         std::to_string(initialize_status) + ")";
-            }
-            return false;
-        }
-
-        Impl::LoadedPlugin loaded;
-        loaded.context = std::move(context);
-        loaded.plugin = plugin;
-        impl_->loaded.push_back(std::move(loaded));
     }
-
+    // Mandatory consumers also need all their providers during system startup.
+    for (auto it = impl_->loaded.rbegin(); it != impl_->loaded.rend(); ++it) {
+        auto& token = *it->context->token_;
+        if (token.session->required_for_startup) {
+            for (const auto& name : token.dependencies)
+                impl_->registry.versions.at(name).session->required_for_startup = true;
+        }
+    }
     return true;
 }
 
-void PluginHost::shutdown() {
-    if (!impl_) {
-        return;
+bool PluginHost::load_one(const Corona::Startup::PluginConfig& config, std::string* error) {
+    const auto configured_path =
+        std::filesystem::path(Corona::Utils::utf8_to_path(config.path));
+    const auto resolved = resolve_plugin_path(config.path, error);
+    if (resolved.empty()) {
+        if (error != nullptr) {
+            if (error->empty()) {
+                *error = "plugin path could not be resolved: " +
+                         Corona::Utils::path_to_utf8(configured_path);
+            }
+            *error = "plugin '" + config.name + "': " + *error;
+        }
+        return false;
     }
-    for (auto it = impl_->loaded.rbegin(); it != impl_->loaded.rend(); ++it) {
-        auto& loaded = *it;
-        if (loaded.context != nullptr && loaded.plugin.shutdown != nullptr) {
-            const abi_status shutdown_status = loaded.plugin.shutdown(
+    const std::string resolved_text = Corona::Utils::path_to_utf8(resolved);
+
+    std::string module_error;
+    void* module_handle = load_plugin_module(resolved, &module_error);
+    if (module_handle == nullptr) {
+        if (error != nullptr) {
+            *error = "plugin '" + config.name + "': " + module_error;
+        }
+        return false;
+    }
+    register_plugin_dll_directory(resolved.parent_path());
+
+    plugin_entry_fn entry = resolve_plugin_entry(module_handle, &module_error);
+    if (entry == nullptr) {
+        if (error != nullptr) {
+            *error = "plugin '" + config.name + "' (" + resolved_text + "): " + module_error;
+        }
+        return false;
+    }
+
+    plugin_desc plugin{};
+    const abi_status entry_status = entry(ABI_VERSION, &plugin, sizeof(plugin));
+    if (entry_status != ABI_OK) {
+        if (error != nullptr) {
+            *error = "plugin '" + config.name + "' (" + resolved_text +
+                     ") entry rejected ABI version " +
+                     std::to_string(ABI_VERSION) + " (status " +
+                     std::to_string(entry_status) + ")";
+        }
+        return false;
+    }
+    if (!validate_plugin_descriptor(plugin, &module_error)) {
+        if (error != nullptr) {
+            *error = "plugin '" + config.name + "' (" + resolved_text + "): " + module_error;
+        }
+        return false;
+    }
+    if (config.name != plugin.name) {
+        if (error != nullptr) {
+            *error = "plugin name mismatch: configuration '" + config.name +
+                     "', module '" + plugin.name + "' (" + resolved_text + ")";
+        }
+        return false;
+    }
+
+    auto context = std::make_unique<PluginContext>(config.name);
+    context->token_->registry = &impl_->registry;
+    context->token_->dependencies = config.dependencies;
+    const auto resolved_directory = resolved.parent_path();
+    const auto executable_directory = Corona::Utils::executable_directory();
+    context->set_environment(Corona::Utils::path_to_utf8(executable_directory),
+                             Corona::Utils::path_to_utf8(executable_directory),
+                             Corona::Utils::path_to_utf8(Corona::Utils::editor_directory()),
+                             Corona::Utils::path_to_utf8(resolved_directory),
+                             config.options);
+
+    impl_->info.at(config.name).version = plugin.version;
+    context->token_->session->required_for_startup = config.required.value_or(true);
+    const auto initialize_status = [&] {
+        impl_->initializing = context->token_->session;
+        struct Reset {
+            std::shared_ptr<PluginSession>& slot;
+            ~Reset() { slot.reset(); }
+        } reset{impl_->initializing};
+        return plugin.initialize(plugin.state, context->api(), context->token(), context->environment());
+    }();
+    context->token_->initializing = false;
+    if (initialize_status != ABI_OK) {
+        if (error != nullptr) {
+            *error = "plugin '" + config.name + "' (" + resolved_text +
+                     ") initialize failed (status " +
+                     std::to_string(initialize_status) + ")";
+        }
+        return false;
+    }
+
+    auto& status = impl_->info.at(config.name);
+    for (const auto& system : context->token_->systems) status.systems |= system.first;
+    Impl::LoadedPlugin loaded;
+    loaded.context = std::move(context);
+    loaded.plugin = plugin;
+    impl_->loaded.push_back(std::move(loaded));
+    return true;
+}
+
+std::shared_ptr<PluginSession> PluginHost::initializing_session() const {
+    return impl_->initializing;
+}
+
+std::vector<PluginInfo> PluginHost::plugins() const {
+    std::vector<PluginInfo> records;
+    records.reserve(impl_->config_order.size());
+    for (const auto& name : impl_->config_order) records.push_back(impl_->info.at(name));
+    return records;
+}
+
+bool PluginHost::has_system(std::uint32_t systems) const {
+    std::uint32_t available = 0;
+    for (const auto& plugin : impl_->loaded) {
+        const auto& token = *plugin.context->token_;
+        if (token.session->active) available |= impl_->info.at(token.name).systems;
+    }
+    return systems && (available & systems) == systems;
+}
+
+std::vector<PluginFailure> PluginHost::take_failures() {
+    std::vector<PluginFailure> failures;
+    collect_failures(&failures);
+    return failures;
+}
+
+void PluginHost::collect_failures(std::vector<PluginFailure>* output) {
+    // Load order is topological. Once a provider fails, all downstream
+    // consumers see its terminal state in the same pass, even for diamonds.
+    std::vector<PluginHostToken*> affected;
+    for (const auto& loaded : impl_->loaded) {
+        auto& token = *loaded.context->token_;
+        const bool reported = token.failure_pending.load(std::memory_order_acquire);
+        if (!reported && affected.empty() && token.session->startup_error.empty()) continue;
+        if (reported) token.failure_pending.store(false, std::memory_order_relaxed);
+        auto& status = impl_->info.at(token.name);
+        if (status.state != PluginState::Active) continue;
+        if (reported || !token.session->startup_error.empty()) {
+            status.state = PluginState::Failed;
+            status.error = reported ? token.failure : token.session->startup_error;
+        } else {
+            for (const auto& dep : status.dependencies) {
+                if (impl_->info.at(dep).state == PluginState::Active) continue;
+                status.state = PluginState::Blocked;
+                status.error = "unavailable dependency " + dep;
+                break;
+            }
+            if (status.state == PluginState::Active) continue;
+        }
+        token.session->active = false;
+        affected.push_back(&token);
+        if (output) output->push_back({token.name, status.error, status.systems,
+                                       status.required.value_or(false)});
+    }
+    // A dependent may already be inside update() with a borrowed service.
+    // Stop consumers first. Module storage stays live until normal shutdown.
+    for (auto it = affected.rbegin(); it != affected.rend(); ++it) {
+        for (const auto& binding : (*it)->bindings) {
+            if (auto adapter = adapter_from(binding)) {
+                const auto state = adapter->get_state();
+                if (state == Kernel::SystemState::running || state == Kernel::SystemState::paused)
+                    adapter->stop();
+            }
+        }
+    }
+}
+
+void PluginHost::shutdown() {
+    if (!impl_) return;
+    collect_failures(nullptr);
+    // Destroy each context immediately after its callback, while all of its
+    // dependencies are still available.
+    while (!impl_->loaded.empty()) {
+        auto& loaded = impl_->loaded.back();
+        auto& status = impl_->info.at(loaded.context->name());
+        abi_status shutdown_status = ABI_OK;
+        if (loaded.plugin.shutdown != nullptr) {
+            shutdown_status = loaded.plugin.shutdown(
                 loaded.plugin.state, loaded.context->api(), loaded.context->token());
             if (shutdown_status != ABI_OK) {
                 CFW_LOG_ERROR("[Plugin:{}] shutdown failed (status {})",
                               loaded.context->name(), shutdown_status);
             }
         }
+        // A custom host may shut down without a final poll. At this point
+        // the plugin has joined all reporters and its message is immutable.
+        auto& token = *loaded.context->token_;
+        if (token.failure_pending.load(std::memory_order_acquire) && status.error.empty())
+            status.error = std::move(token.failure);
+        if (shutdown_status != ABI_OK && status.error.empty())
+            status.error = "shutdown failed (status " + std::to_string(shutdown_status) + ")";
+        if (status.state == PluginState::Active)
+            status.state = status.error.empty() ? PluginState::Stopped : PluginState::Failed;
+        impl_->loaded.pop_back();
     }
-    impl_->loaded.clear();
+}
+
+const PluginInfo* PluginHost::find_plugin(std::string_view name) const {
+    const auto it = impl_->info.find(name);
+    return it == impl_->info.end() ? nullptr : &it->second;
+}
+
+bool PluginHost::provide_service(const char* name, std::uint32_t version,
+                                 const void* table, std::size_t size) {
+    return impl_->loaded.empty() && impl_->registry.publish({}, name, version, table, size);
+}
+
+const void* PluginHost::get_service(const char* name, std::uint32_t version, std::size_t size) const {
+    return impl_->registry.lookup(name, version, size);
 }
 
 std::size_t PluginHost::plugin_count() const {

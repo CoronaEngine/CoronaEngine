@@ -111,6 +111,9 @@ typedef struct reflection_value {
 #define SYSTEM_NETWORK   (1u << 6)
 #define SYSTEM_UI        (1u << 7)
 #define SYSTEM_HTML      (1u << 8)
+/* Multiple named systems may share this flag. They run on normal system
+ * threads, not on the UI pump. Use a unique, plugin-qualified name. */
+#define SYSTEM_EXTENSION (1u << 9)
 #define SYSTEMS_SCENE \
     (SYSTEM_GEOMETRY | SYSTEM_MECHANICS | SYSTEM_OPTICS | SYSTEM_ACOUSTICS)
 
@@ -313,6 +316,10 @@ typedef struct system_provider {
     void (ABI_CALL* pump_update)(void* state);
     int (ABI_CALL* pump_is_running)(void* state);
     void (ABI_CALL* pump_stop)(void* state);
+    /* Optional v7 tail. A provider opting in must make stop() signal-only.
+     * The host bounds the worker join and calls this diagnostic hook on the
+     * lifecycle thread if the worker is stuck. Never wait for the worker here. */
+    void (ABI_CALL* on_stop_timeout)(void* state);
 } system_provider;
 
 typedef void (ABI_CALL* input_event_fn)(void* user, const input_event* event);
@@ -338,6 +345,22 @@ typedef struct plugin_host_api {
     void (ABI_CALL* set_game_mouse)(void* plugin_token, const game_mouse_settings* settings);
     void (ABI_CALL* warp_game_mouse)(void* plugin_token, double x, double y);
     void (ABI_CALL* get_input_stats)(void* plugin_token, input_queue_stats* output);
+    /* Optional v7 tail. Check header.size before accessing these fields.
+     * Register a borrowed immutable function table during initialize only.
+     * A consumer must list the publishing plugin in its dependencies. The
+     * table remains valid through the consumer's shutdown, never beyond it.
+     * Service versions are exact, independent of the host ABI version. */
+    abi_status (ABI_CALL* register_service)(void* plugin_token, const char* name,
+        uint32_t version, const void* table, size_t size);
+    const void* (ABI_CALL* get_service)(void* plugin_token, const char* name,
+        uint32_t version, size_t minimum_size);
+    /* Borrowed version of a currently initialized plugin, or NULL. */
+    const char* (ABI_CALL* plugin_version)(void* plugin_token, const char* name);
+    /* Optional v7 tail. Report a terminal runtime failure from any thread.
+     * The host copies the first nonempty UTF-8 message per plugin session.
+     * Repeated reports are idempotent. Only the host decides whether to exit.
+     * During initialization return a failure status instead. */
+    abi_status (ABI_CALL* report_failure)(void* plugin_token, const char* message);
 } plugin_host_api;
 
 typedef struct plugin_desc {

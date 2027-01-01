@@ -3,13 +3,29 @@
 #include <utils/path_utils.h>
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <cstdlib>
 #include <fstream>
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <unordered_set>
 
 namespace Corona::Startup {
+
+void select_headless_plugins(StartupConfig& config, std::string_view provider) {
+    std::unordered_set<std::string> selected;
+    if (!provider.empty()) selected.emplace(provider);
+    std::size_t count;
+    do {
+        count = selected.size();
+        for (const auto& plugin : config.plugins) {
+            if (plugin.enabled && selected.contains(plugin.name))
+                selected.insert(plugin.dependencies.begin(), plugin.dependencies.end());
+        }
+    } while (selected.size() != count);
+    std::erase_if(config.plugins, [&](const auto& plugin) { return !selected.contains(plugin.name); });
+}
 
 std::filesystem::path default_startup_config_path() {
     return std::filesystem::current_path() / "CoronaEngine.json";
@@ -85,13 +101,24 @@ StartupConfig read_startup_config(const std::filesystem::path& path,
                             }
                             plugin.path = value.get<std::string>();
                             has_path = true;
-                        } else if (key == "enabled") {
+                        } else if (key == "enabled" || key == "required") {
                             if (!value.is_boolean()) {
                                 throw std::runtime_error(
                                     "plugins[" + std::to_string(index) +
-                                    "].enabled must be a boolean (true/false)");
+                                    "]." + key + " must be a boolean (true/false)");
                             }
-                            plugin.enabled = value.get<bool>();
+                            if (key == "enabled") plugin.enabled = value.get<bool>();
+                            else plugin.required = value.get<bool>();
+                        } else if (key == "dependencies") {
+                            if (!value.is_array()) {
+                                throw std::runtime_error("plugin dependencies must be an array");
+                            }
+                            for (const auto& dep : value) {
+                                if (!dep.is_string() || dep.get_ref<const std::string&>().empty()) {
+                                    throw std::runtime_error("plugin dependency must be a non-empty name");
+                                }
+                                plugin.dependencies.push_back(dep.get<std::string>());
+                            }
                         } else if (key == "options") {
                             if (!value.is_object()) {
                                 throw std::runtime_error(

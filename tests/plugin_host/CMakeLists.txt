@@ -4,10 +4,21 @@ target_compile_features(corona_test_plugin_ok PRIVATE cxx_std_20)
 target_link_libraries(corona_test_plugin_ok PRIVATE nlohmann_json::nlohmann_json)
 set_target_properties(corona_test_plugin_ok PROPERTIES PREFIX "")
 
+add_library(corona_test_plugin_consumer MODULE fixture_plugin.cpp)
+target_include_directories(corona_test_plugin_consumer PRIVATE ${PROJECT_SOURCE_DIR}/src ${PROJECT_SOURCE_DIR}/include)
+target_compile_features(corona_test_plugin_consumer PRIVATE cxx_std_20)
+target_compile_definitions(corona_test_plugin_consumer PRIVATE CORONA_TEST_CONSUMER=1)
+target_link_libraries(corona_test_plugin_consumer PRIVATE nlohmann_json::nlohmann_json)
+set_target_properties(corona_test_plugin_consumer PROPERTIES PREFIX "")
+
 add_library(corona_test_plugin_bad_abi MODULE fixture_bad_abi.cpp)
 target_include_directories(corona_test_plugin_bad_abi PRIVATE ${PROJECT_SOURCE_DIR}/include)
 target_compile_features(corona_test_plugin_bad_abi PRIVATE cxx_std_20)
 set_target_properties(corona_test_plugin_bad_abi PROPERTIES PREFIX "")
+
+add_library(corona_test_plugin_legacy MODULE fixture_legacy_v7.c)
+target_compile_features(corona_test_plugin_legacy PRIVATE c_std_11)
+set_target_properties(corona_test_plugin_legacy PROPERTIES PREFIX "")
 
 add_library(corona_test_plugin_no_entry MODULE fixture_no_entry.cpp)
 target_include_directories(corona_test_plugin_no_entry PRIVATE ${PROJECT_SOURCE_DIR}/include)
@@ -29,7 +40,9 @@ target_compile_definitions(corona_plugin_host_tests PRIVATE
     CORONA_TEST_PLUGIN_DIR="$<TARGET_FILE_DIR:corona_test_plugin_ok>"
 )
 add_dependencies(corona_plugin_host_tests
+    corona_test_plugin_legacy
     corona_test_plugin_ok
+    corona_test_plugin_consumer
     corona_test_plugin_bad_abi
     corona_test_plugin_no_entry
 )

@@ -1,7 +1,9 @@
 #pragma once
 
 #include <filesystem>
+#include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace Corona::Startup {
@@ -11,6 +13,9 @@ struct PluginConfig {
     std::string path;
     bool enabled{true};
     std::string options{"{}"};
+    std::vector<std::string> dependencies;
+    // Unspecified keeps strict startup and the legacy mode-specific runtime policy.
+    std::optional<bool> required;
 };
 
 struct StartupConfig {
@@ -20,6 +25,9 @@ struct StartupConfig {
     bool from_environment{false};
     std::vector<PluginConfig> plugins;
 };
+
+/// Keep a headless script runtime and its transitive dependencies only.
+void select_headless_plugins(StartupConfig& config, std::string_view provider);
 
 // Resolve the application configuration from the process's current working directory.
 std::filesystem::path default_startup_config_path();

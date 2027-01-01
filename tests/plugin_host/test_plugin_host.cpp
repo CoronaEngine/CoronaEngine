@@ -20,6 +20,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -300,6 +301,13 @@ int main() {
                       api->input_drain != nullptr && api->set_game_input_mode != nullptr &&
                       api->game_input_mode != nullptr && api->request_show_window != nullptr,
                   "host API table is complete");
+            int foreign = 0;
+            check(api->report_failure &&
+                  api->report_failure(nullptr, "error") == ABI_INVALID_ARGUMENT &&
+                  api->report_failure(&foreign, "error") == ABI_INVALID_ARGUMENT &&
+                  api->report_failure(context.token(), nullptr) == ABI_INVALID_ARGUMENT &&
+                  api->report_failure(context.token(), "") == ABI_INVALID_ARGUMENT,
+                  "failure reports require a valid token and a reason");
         }
     }
 
@@ -313,6 +321,13 @@ int main() {
         std::string transient_name = "PluginScript";
         auto provider = make_trace_provider(&trace);
         provider.name = transient_name.c_str();
+        // Simulate a pre-timeout ABI v7 module. The original provider prefix
+        // must still be accepted without reading the optional callback.
+        provider.header.size = offsetof(system_provider, on_stop_timeout);
+        --provider.header.size;
+        check(context.api()->register_system_provider(context.token(), &provider) == ABI_INVALID_ARGUMENT,
+              "truncated provider rejected");
+        ++provider.header.size;
         check(context.api()->register_system_provider(context.token(), &provider) == ABI_OK,
               "provider registration succeeds");
         std::string().swap(transient_name);
@@ -549,6 +564,248 @@ int main() {
     std::error_code ec;
     std::filesystem::remove(log_path, ec);
 
+    // Only UI owns a presentation pump. It must not start a second worker loop.
+    {
+        ProviderTrace trace;
+        PluginContext context("ui-test");
+        auto provider = make_trace_provider(&trace);
+        provider.bit = SYSTEM_UI;
+        provider.name = "PluginUI";
+        const auto publish = context.api()->register_system_provider;
+        abi_status result = ABI_OK;
+        std::thread worker([&] { result = publish(context.token(), &provider); });
+        worker.join();
+        check(result == ABI_WRONG_THREAD, "providers must register on the lifecycle thread");
+        check(publish(context.token(), &provider) == ABI_OK, "UI provider slot available");
+        Corona::PresentationPump pump;
+        auto ui = Corona::create_engine_system(SYSTEM_UI, &pump);
+        if (ui && pump.update && pump.is_running) {
+            ui->start();
+            pump.update();
+            ui->stop();
+            check(pump.is_running() && trace.has("pump_update") && !trace.has("update"),
+                  "UI uses the main-thread pump");
+        } else {
+            check(false, "UI must provide a pump");
+        }
+        provider.bit = SYSTEM_HTML;
+        provider.name = "PluginHTML";
+        provider.pump_update = nullptr;
+        provider.pump_is_running = nullptr;
+        provider.pump_stop = nullptr;
+        check(publish(context.token(), &provider) == ABI_OK, "HTML provider slot available");
+    }
+    check(!Corona::has_engine_system_provider(SYSTEM_UI) &&
+          !Corona::has_engine_system_provider(SYSTEM_HTML), "presentation slots reclaimed");
+
+    // Extension names are independent of the singleton Script/UI/HTML slots.
+    {
+        PluginContext context("extension-test");
+        ProviderTrace trace;
+        auto provider = make_trace_provider(&trace);
+        auto publish = context.api()->register_system_provider;
+        provider.bit = SYSTEM_MECHANICS;
+        check(publish(context.token(), &provider) == ABI_UNSUPPORTED, "built-ins are protected");
+        provider.bit = SYSTEM_EXTENSION;
+        provider.pump_update = nullptr;
+        provider.pump_is_running = nullptr;
+        provider.pump_stop = nullptr;
+        provider.name = "extension.first";
+        check(publish(context.token(), &provider) == ABI_OK, "add named system");
+        check(publish(context.token(), &provider) != ABI_OK, "reject duplicate system");
+        provider.bit = SYSTEM_HTML;
+        check(publish(context.token(), &provider) != ABI_OK, "reject a name reused in another slot");
+        provider.bit = SYSTEM_EXTENSION;
+        provider.name = "extension.second";
+        check(publish(context.token(), &provider) == ABI_OK, "add second named system");
+        auto providers = Corona::engine_extension_providers();
+        check(providers.size() == 2 && providers.front().create()->get_name() == "extension.first",
+              "named factories retain registration order");
+    }
+    check(Corona::engine_extension_providers().empty(), "context removes all its extensions");
+
+    {
+        PluginHost host;
+        std::string error;
+        auto producer = make_config("test_ok", "corona_test_plugin_ok", log_path);
+        auto consumer = make_config("consumer", "corona_test_plugin_consumer", log_path);
+        consumer.dependencies = {"test_ok"};
+        auto disabled = producer;
+        disabled.enabled = false;
+        check(!host.load({consumer}, &error) && error.find("missing") != std::string::npos,
+              "reject missing dependency");
+        check(!host.load({consumer, disabled}, &error) && error.find("disabled") != std::string::npos,
+              "reject disabled dependency");
+        check(!host.load({producer, producer}, &error), "reject duplicate plugin name");
+        producer.dependencies = {"consumer"};
+        check(!host.load({producer, consumer}, &error) && error.find("cycle") != std::string::npos,
+              "reject dependency cycle");
+        check(read_log(log_path).empty(), "invalid graphs execute no plugin code");
+        producer.dependencies.clear();
+
+        const int value = 7;
+        check(host.provide_service("host.value", 2, &value, sizeof(value)), "publish host service");
+        check(!host.provide_service("host.value", 2, &value, sizeof(value)), "no service replacement");
+        check(host.load({consumer, producer}, &error), "dependencies load before consumer");
+        const auto* info = host.find_plugin("test_ok");
+        check(info && info->state == PluginState::Active && info->version == "1.0", "version and state");
+        check(!host.find_plugin("unknown"), "absent plugin");
+        check(host.get_service("fixture.value", 1, sizeof(int)) &&
+              !host.get_service("fixture.value", 2, sizeof(int)) &&
+              !host.get_service("fixture.value", 1, sizeof(int) + 1), "service table version and size");
+        check(!host.load({producer}, &error) && host.plugin_count() == 2, "no duplicate session");
+        host.shutdown();
+        host.shutdown();
+        check(read_log(log_path) == "init\nconsumer.init\nconsumer.shutdown\nshutdown\n",
+              "reverse shutdown retains provider until consumer is gone");
+        check(!host.get_service("fixture.value", 1, 1), "no stale plugin service");
+        check(host.get_service("host.value", 2, 1) == &value, "external service survives shutdown");
+
+        auto options = nlohmann::json::parse(consumer.options);
+        options["fail_init"] = true;
+        options["register_provider"] = true;
+        consumer.options = options.dump();
+        check(!host.load({consumer, producer}, &error), "consumer initialization can fail");
+        check(host.plugin_count() == 0 && !host.get_service("fixture.value", 1, 1) &&
+              !host.get_service("consumer.value", 1, 1) &&
+              !Corona::has_engine_system_provider(Corona::kEngineSystemScript),
+              "rollback removes both modules' services and system registrations");
+        const auto* failed = host.find_plugin("consumer");
+        const auto* stopped = host.find_plugin("test_ok");
+        check(failed && failed->state == PluginState::Failed &&
+              stopped && stopped->state == PluginState::Stopped, "rollback status");
+        consumer = make_config("consumer", "corona_test_plugin_consumer", log_path);
+        check(!host.load({producer, consumer}, &error), "undeclared dependency cannot borrow service");
+        check(host.load({disabled}, &error) && host.find_plugin("test_ok") &&
+              host.find_plugin("test_ok")->state == PluginState::Disabled,
+              "disabled state is queryable");
+    }
+    std::filesystem::remove(log_path, ec);
+
+    // Optional failures isolate the affected branch and never leave registrations behind.
+    {
+        PluginHost host;
+        std::string error;
+        auto good = make_config("test_ok", "corona_test_plugin_ok", log_path);
+        auto bad = make_config("absent", "missing_optional_module", log_path);
+        bad.required = false;
+        auto child = make_config("consumer", "corona_test_plugin_consumer", log_path);
+        child.required = false;
+        child.dependencies = {"absent"};
+        auto leaf = make_config("leaf", "must_not_be_loaded", log_path);
+        leaf.required = false;
+        leaf.dependencies = {"consumer"};
+        check(host.load({leaf, child, bad, good}, &error) && error.empty() &&
+              host.plugin_count() == 1, "optional failure preserves independent provider");
+        check(host.find_plugin("absent")->state == PluginState::Failed &&
+              host.find_plugin("consumer")->state == PluginState::Blocked &&
+              host.find_plugin("leaf")->state == PluginState::Blocked &&
+              host.find_plugin("leaf")->error.find("consumer") != std::string::npos,
+              "transitive startup dependency failures");
+        check(read_log(log_path) == "init\n", "blocked plugin code never executed");
+        host.shutdown();
+        check(host.load({child}, &error) && host.find_plugin("consumer")->state == PluginState::Blocked,
+              "optional missing dependency is isolated");
+        bad.enabled = false;
+        check(host.load({bad, child}, &error) && host.find_plugin("consumer")->state == PluginState::Blocked,
+              "optional disabled dependency is isolated");
+        bad.enabled = true;
+        leaf.required = true;
+        check(!host.load({good, leaf, child, bad}, &error) && host.plugin_count() == 0 &&
+              host.find_plugin("leaf")->state == PluginState::Blocked &&
+              host.find_plugin("test_ok")->state == PluginState::Stopped,
+              "required transitive consumer rolls back already loaded providers");
+        child.dependencies = {"test_ok"};
+        const int marker = 7;
+        host.provide_service("host.value", 2, &marker, sizeof(marker));
+        child.options = R"({"register_provider":true,"fail_init":true})";
+        check(host.load({good, child}, &error) && error.empty() &&
+              host.find_plugin("consumer")->state == PluginState::Failed &&
+              !host.get_service("consumer.value", 1, 1) && !Corona::has_engine_system_provider(SYSTEM_SCRIPT) &&
+              host.get_service("fixture.value", 1, 1), "optional partial initialization rolls back only its registrations");
+        host.shutdown();
+    }
+    std::filesystem::remove(log_path, ec);
+
+    // An optional system is skippable unless a mandatory consumer needs it.
+    {
+        PluginHost host;
+        std::string error;
+        const int marker = 7;
+        host.provide_service("host.value", 2, &marker, sizeof(marker));
+        auto producer = make_config("test_ok", "corona_test_plugin_ok", log_path);
+        producer.required = false;
+        producer.options = R"({"register_provider":true,"fail_system":true})";
+        auto child = make_config("consumer", "corona_test_plugin_consumer", log_path);
+        child.dependencies = {"test_ok"};
+        for (bool mandatory : {false, true}) {
+            child.required = mandatory;
+            check(host.load({producer, child}, &error), "load before provider failure");
+            auto system = Corona::create_engine_system(SYSTEM_SCRIPT, nullptr);
+            check(system && system->initialize(nullptr) == !mandatory, "mandatory consumer promotes its provider");
+            if (system && !mandatory) {
+                system->start();
+                system->update();
+                system->stop();
+                system->shutdown();
+            }
+            auto failures = host.take_failures();
+            check(failures.size() == 2 && failures.back().required == mandatory &&
+                  !host.has_system(SYSTEM_SCRIPT) && !host.get_service("consumer.value", 1, 1),
+                  "system failure hides a dependent service before use");
+            system.reset();
+            host.shutdown();
+        }
+    }
+    std::filesystem::remove(log_path, ec);
+
+    // Runtime failure is delivered once per affected node, including service-only dependents.
+    {
+        PluginHost host;
+        std::string error;
+        const int marker = 7;
+        host.provide_service("host.value", 2, &marker, sizeof(marker));
+        auto producer = make_config("test_ok", "corona_test_plugin_ok", log_path);
+        producer.required = false;
+        producer.options = R"({"register_provider":true})";
+        auto consumer = make_config("consumer", "corona_test_plugin_consumer", log_path);
+        consumer.required = true;
+        consumer.dependencies = {"test_ok"};
+        auto legacy = make_config("legacy", "corona_test_plugin_legacy", log_path);
+        legacy.dependencies = {"consumer"};
+        legacy.required = false;
+        check(host.load({consumer, legacy, producer}, &error) && host.has_system(SYSTEM_SCRIPT | SYSTEM_EXTENSION),
+              "legacy ABI and active capabilities");
+        const auto before = host.plugins();
+        auto extensions = Corona::engine_extension_providers();
+        auto extension = extensions.empty() ? nullptr : extensions.front().create();
+        check(extension && extension->initialize(nullptr), "legacy extension initializes");
+        if (extension) extension->start();
+        auto system = Corona::create_engine_system(SYSTEM_SCRIPT, nullptr);
+        check(system != nullptr, "reporting system available");
+        if (system) system->update();
+        auto failures = host.take_failures();
+        check(failures.size() == 3 && !failures.front().required && failures[1].required &&
+              failures[1].name == "consumer" && failures.back().name == "legacy" &&
+              host.take_failures().empty(), "transitive runtime dependency escalation");
+        check(extension && extension->get_state() == Corona::Kernel::SystemState::stopped &&
+              !host.has_system(SYSTEM_EXTENSION), "dependent worker stopped on the owner thread");
+        if (extension) extension->shutdown();
+        extension.reset();
+        check(host.find_plugin("consumer")->state == PluginState::Blocked &&
+              !host.has_system(SYSTEM_SCRIPT) && !host.get_service("fixture.value", 1, 1) &&
+              !host.get_service("consumer.value", 1, 1) && host.get_service("host.value", 2, 1),
+              "failed capabilities are hidden, host services survive");
+        system.reset();
+        host.shutdown();
+        check(host.find_plugin("consumer")->state == PluginState::Blocked &&
+              before.size() == 3 && before.front().name == "consumer" &&
+              before.front().dependencies == consumer.dependencies &&
+              before.front().state == PluginState::Active && before.front().services.size() == 1,
+              "diagnostic snapshot owns its data across shutdown");
+    }
+    std::filesystem::remove(log_path, ec);
+
     // Normal load: no suffix in the configured path, lifecycle callbacks run.
     {
         PluginHost host;
@@ -562,6 +819,49 @@ int main() {
         host.shutdown();
         check(host.plugin_count() == 0, "shutdown clears loaded plugins");
         check(read_log(log_path).find("shutdown") != std::string::npos, "plugin shutdown ran");
+    }
+
+    // Worker reports own their message, never run shutdown on the worker,
+    // and survive a concurrent report until the host consumes them.
+    {
+        PluginHost host;
+        std::string error;
+        auto config = make_config("test_ok", "corona_test_plugin_ok", log_path);
+        config.options = R"({"register_provider":true})";
+        check(host.load({config}, &error), "load failing worker fixture");
+        auto system = Corona::create_engine_system(SYSTEM_SCRIPT, nullptr);
+        check(system != nullptr, "fixture system available");
+        if (system) {
+            std::thread worker([&] { system->update(); });
+            std::thread peer([&] { system->update(); });
+            worker.join();
+            peer.join();
+            const auto failures = host.take_failures();
+            check(failures.size() == 1 && failures[0].name == "test_ok" &&
+                  failures[0].systems == SYSTEM_SCRIPT &&
+                  failures[0].message == "fixture worker stopped", "first worker failure retained");
+            system->update();
+            check(host.take_failures().empty(), "terminal failure delivered only once");
+            check(host.find_plugin("test_ok")->state == PluginState::Failed &&
+                  host.plugin_count() == 1, "failed plugin retained for shutdown");
+            system.reset();
+        }
+        host.shutdown();
+        check(!Corona::has_engine_system_provider(SYSTEM_SCRIPT), "failed provider removed");
+        const auto* failed = host.find_plugin("test_ok");
+        check(failed && failed->state == PluginState::Failed &&
+              failed->error == "fixture worker stopped" && failed->systems == SYSTEM_SCRIPT,
+              "consuming and closing retain the original failure");
+        check(host.load({config}, &error) && host.take_failures().empty() &&
+              host.find_plugin("test_ok")->state == PluginState::Active &&
+              host.find_plugin("test_ok")->error.empty(), "new session has no stale failure");
+        auto late = Corona::create_engine_system(SYSTEM_SCRIPT, nullptr);
+        if (late) late->update();
+        late.reset();
+        host.shutdown();
+        check(host.find_plugin("test_ok")->state == PluginState::Failed &&
+              host.find_plugin("test_ok")->error == "fixture worker stopped",
+              "shutdown preserves a report even without a final poll");
     }
 
     // Disabled plugins are skipped without touching the file system.
@@ -636,6 +936,8 @@ int main() {
         config.options = options.dump();
         check(!host.load({config}, &error), "failed initialize fails the load");
         check(!error.empty(), "failed initialize reports an error");
+        check(host.find_plugin("test_ok") && host.find_plugin("test_ok")->error == error,
+              "failed initialize records the loader diagnostic");
         check(host.plugin_count() == 0, "failed initialize is not counted");
     }
 
@@ -650,6 +952,9 @@ int main() {
         check(host.load({config}, &error), "shutdown-failure fixture loads");
         host.shutdown();
         check(host.plugin_count() == 0, "shutdown failure still clears the loaded plugin");
+        check(host.find_plugin("test_ok")->state == PluginState::Failed &&
+              host.find_plugin("test_ok")->error.starts_with("shutdown failed"),
+              "shutdown failure is queryable");
     }
 
     Corona::clear_engine_system_providers();

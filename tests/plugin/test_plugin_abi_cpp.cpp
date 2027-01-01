@@ -8,8 +8,14 @@ static_assert(std::is_trivially_copyable_v<struct_header>);
 static_assert(std::is_standard_layout_v<reflection_value>);
 static_assert(std::is_trivially_copyable_v<reflection_value>);
 // The SDK targets 64-bit consumers. Keep descriptor strides in sync with FFI clients.
-static_assert(sizeof(plugin_host_api) == 96 && offsetof(plugin_host_api, input_drain) == 32 &&
-              offsetof(plugin_host_api, get_input_stats) == 88);
+static_assert(sizeof(plugin_host_api) == 128 && offsetof(plugin_host_api, input_drain) == 32 &&
+              offsetof(plugin_host_api, get_input_stats) == 88 &&
+              offsetof(plugin_host_api, register_service) == 96 &&
+              offsetof(plugin_host_api, get_service) == 104 &&
+              offsetof(plugin_host_api, plugin_version) == 112 &&
+              offsetof(plugin_host_api, report_failure) == 120);
+static_assert(offsetof(system_provider, on_stop_timeout) ==
+              offsetof(system_provider, pump_stop) + sizeof(system_provider::pump_stop));
 static_assert(sizeof(engine_api) == 88 && offsetof(engine_api, reflection) == 8 &&
               offsetof(engine_api, request_exit) == 72 && offsetof(engine_api, should_exit) == 80);
 static_assert(sizeof(reflection_api) == 56 && offsetof(reflection_api, read_consistent) == 48 &&
