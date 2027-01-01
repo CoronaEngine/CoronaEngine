@@ -1,4 +1,4 @@
-# `embedded_python/host` 边界
+# `plugins/python/scripts/host` 边界
 
 `host` 是嵌入式 Python 的宿主层：启动、生命周期、帧循环、原生边界。它不持有场景、不解析
 存档、不做业务编排。

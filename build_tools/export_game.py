@@ -20,10 +20,10 @@ import sys
 import tempfile
 import time
 import zipfile
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
-ROOT = Path(__file__).resolve().parents[1]
-EMBEDDED_PYTHON = ROOT / "embedded_python"
+_TOOLS_DIR = Path(__file__).resolve().parent
+ROOT = _TOOLS_DIR.parent
 
 RUNTIME_SCHEMA = "corona.runtime.manifest/1"
 GAME_SCHEMA = "corona.game.manifest/1"
@@ -258,8 +258,31 @@ def _replace_with_retry(source: Path, target: Path) -> None:
             time.sleep(min(1.5, 0.2 * (attempt + 1)))
 
 
+def _project_scripts() -> Path:
+    # The installed editor places player_export.py beside the scripts. Source
+    # checkouts use trusted local manifests, never code from the target runtime.
+    if (_TOOLS_DIR / "legacy-player.json").is_file():
+        return _TOOLS_DIR
+    for manifest in sorted((ROOT / "plugins").glob("*/plugin.json")):
+        data = _read_json(manifest)
+        player = data.get("player")
+        if not isinstance(player, dict) or player.get("project") != PROJECT_SCHEMA:
+            continue
+        if "export_scripts" not in data:
+            continue
+        relative = data["export_scripts"]
+        if (not isinstance(relative, str) or "\\" in relative or ":" in relative or "\0" in relative
+                or any(part in {"", ".", ".."} for part in relative.split("/"))):
+            raise ExportError(f"Invalid export_scripts in {manifest}")
+        directory = manifest.parent / relative
+        if not directory.is_dir():
+            raise ExportError(f"Missing export scripts: {directory}")
+        return directory
+    raise ExportError(f"No local export scripts for {PROJECT_SCHEMA}")
+
+
 def _ensure_embedded_python() -> None:
-    value = str(EMBEDDED_PYTHON)
+    value = str(_project_scripts())
     if value not in sys.path:
         sys.path.insert(0, value)
 

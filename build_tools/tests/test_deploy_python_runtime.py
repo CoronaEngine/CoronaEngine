@@ -72,7 +72,7 @@ def test_embedded_runtime_uses_venv_packages_without_mixing_base(tmp_path, monke
 def test_requirements_ignore_comments_and_find_the_name():
     deploy = _module()
     requirements = deploy.read_requirements(
-        ROOT / "embedded_python/runtime-requirements.txt")
+        ROOT / "plugins/python/scripts/runtime-requirements.txt")
 
     assert "fastmcp" in requirements
 

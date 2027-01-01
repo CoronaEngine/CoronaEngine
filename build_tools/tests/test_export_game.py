@@ -11,7 +11,7 @@ from build_tools import export_game
 
 
 def make_project(root: Path, *, with_ui: bool = True) -> Path:
-    sys.path.insert(0, str(export_game.EMBEDDED_PYTHON))
+    export_game._ensure_embedded_python()
     from archive.project_v2 import write_project
 
     project = root / "project"
@@ -206,12 +206,28 @@ def test_runtime_requires_ui_rpc(tmp_path):
         export_game.validate_runtime(runtime)
 
 
+def test_export_scripts_follow_the_local_plugin_manifest(tmp_path, monkeypatch):
+    monkeypatch.setattr(export_game, "ROOT", tmp_path)
+    plugin = tmp_path / "plugins/custom"
+    scripts = plugin / "tools"
+    scripts.mkdir(parents=True)
+    manifest = plugin / "plugin.json"
+    manifest.write_text(json.dumps({"export_scripts": "tools",
+                                    "player": {"project": export_game.PROJECT_SCHEMA}}))
+    assert export_game._project_scripts() == scripts
+    manifest.write_text(json.dumps({"export_scripts": "../custom/tools",
+                                    "player": {"project": export_game.PROJECT_SCHEMA}}))
+    with pytest.raises(export_game.ExportError):
+        export_game._project_scripts()
+
+
 def test_packaged_game_can_import_without_editor_tree(tmp_path):
     import shutil
     import subprocess
 
-    source = export_game.EMBEDDED_PYTHON
-    manifest = source.parent / "plugins/python/player-files.txt"
+    source = export_game._project_scripts()
+    assert source == Path(__file__).resolve().parents[2] / "plugins/python/scripts"
+    manifest = source.parent / "player-files.txt"
     for entry in manifest.read_text(encoding="utf-8").splitlines():
         if not entry or entry.startswith("#"):
             continue

@@ -183,8 +183,8 @@ def test_bad_references_and_unsupported_boundaries_fail(tmp_path, body):
 
 
 def test_original_volumetric_caustic_keeps_front_boundary_and_surface_media(tmp_path):
-    root = Path(__file__).resolve().parents[5]
-    source = root / '.workspace/downloads/pbrt4/scenes/volumetric-caustic/volumetric-caustic/scene-v4.pbrt'
+    from tests._support import ENGINE_ROOT
+    source = ENGINE_ROOT / '.workspace/downloads/pbrt4/scenes/volumetric-caustic/volumetric-caustic/scene-v4.pbrt'
     if not source.exists():
         pytest.skip('Original PBRT v4 Volumetric Caustic asset is unavailable')
     result = read_scene(source, cache_directory=tmp_path / 'geometry')

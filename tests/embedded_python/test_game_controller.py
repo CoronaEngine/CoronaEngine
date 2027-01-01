@@ -4,16 +4,10 @@ The controller only submits velocity/jump to the engine's ``Actor::move`` and fo
 returned ``MoveState``; gravity, jumping and collision belong to Mechanics.
 """
 import math
-import sys
-from pathlib import Path
 
 import pytest
 
-ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "embedded_python"))
-
 import game_controller  # noqa: E402
-
 
 from blueprint_fakes import ReflectedContext
 

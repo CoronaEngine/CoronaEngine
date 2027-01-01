@@ -1,7 +1,7 @@
 # 接口注册与使用范围
 
-引擎接口在 [SDK 反射注册处](../src/sdk/reflection/registration.cpp) 声明。
-[Python 绑定](../src/host/script/python/reflection_bindings.py) 把 SDK 方法、属性、参数名、默认值和元数据发布到 `CoronaEngine`。
+引擎接口在 [SDK 反射注册处](../../../src/sdk/reflection/registration.cpp) 声明。
+[Python 绑定](../src/python/reflection_bindings.py) 把 SDK 方法、属性、参数名、默认值和元数据发布到 `CoronaEngine`。
 [InterfaceRegistry](interface_registry.py) 读取这些描述，并将各调用方的 Python 扩展合并到同一份视图。同名冲突会报错。
 
 | 调用方 | 生成规则 | Python 扩展 |
@@ -37,7 +37,7 @@
 - MCP 每次启动时构建工具快照。更改 C++ 后重新构建并启动引擎。可用 `tools/list` 查询当前工具，调用 `blueprint_catalog` 获取当前蓝图节点和端口。蓝图预览和保存按请求读取注册表。
 - 注册表只保存接口描述。场景状态以引擎为准，宿主支持函数通过 `host/native.py` 访问。播放器可独立加载蓝图目录，无需导入 FastMCP。
 
-[蓝图节点扩展](../docs/blueprint-nodes.md) 说明了端口和代码生成的具体规则。
+[蓝图节点扩展](../../../docs/blueprint-nodes.md) 说明了端口和代码生成的具体规则。
 
 ## 历史
 

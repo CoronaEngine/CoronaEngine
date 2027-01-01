@@ -7,9 +7,10 @@ from pathlib import Path
 
 from archive.external_scene import parse_external_scene
 from archive.parser import parse_archive
+from config.paths_config import get_engine_root
 
 
-ENGINE_ROOT = Path(__file__).resolve().parents[2]
+ENGINE_ROOT = get_engine_root()
 TEST_ROOT = ENGINE_ROOT / ".workspace/tmp/scene-parser-packages/media"
 IDENTITY = [1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1.]
 

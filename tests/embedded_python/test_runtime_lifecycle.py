@@ -4,13 +4,8 @@ Transitions are idempotent, shutdown is terminal and its snapshot is reusable, a
 after shutdown stops instead of ticking. There is no service registry any more: the class owns
 state, not dispatch.
 """
-from pathlib import Path
-import sys
 
 import pytest
-
-ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "embedded_python"))
 
 from host.lifecycle import CoronaEditor  # noqa: E402
 

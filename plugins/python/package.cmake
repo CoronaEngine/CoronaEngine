@@ -1,5 +1,5 @@
 # The project format still resolves scripts relative to CabbageEditor.
-set(_scripts "${CORONA_BUILD_TOOLS_DIR}/../embedded_python")
+set(_scripts "${CMAKE_CURRENT_LIST_DIR}/scripts")
 list(APPEND CORONA_PACKAGE_EXCLUDE "^plugins/python/(.*/)?__pycache__/")
 if(CORONA_PACKAGE_PRODUCT STREQUAL "player")
     file(STRINGS "${CMAKE_CURRENT_LIST_DIR}/player-files.txt" _entries)

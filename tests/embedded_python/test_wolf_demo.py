@@ -2,12 +2,10 @@
 import hashlib
 import importlib.util
 import json
-import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 DEMO = ROOT / "tests/fixtures/wolf_demo"
-sys.path.insert(0, str(ROOT / "embedded_python"))
 
 
 def test_project_and_scene_are_consistent():

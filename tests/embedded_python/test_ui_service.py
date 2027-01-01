@@ -5,12 +5,9 @@ tests: ui_service only reads the root from the open project.
 """
 import hashlib
 import json
-import sys
 from pathlib import Path
 
 import pytest
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "embedded_python"))
 
 import project_service  # noqa: E402
 import signals  # noqa: E402

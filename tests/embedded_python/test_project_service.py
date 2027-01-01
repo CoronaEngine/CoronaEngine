@@ -2,11 +2,8 @@
 import json
 from pathlib import Path
 from types import SimpleNamespace
-import sys
 
 import pytest
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "embedded_python"))
 
 import project_service  # noqa: E402
 import signals  # noqa: E402

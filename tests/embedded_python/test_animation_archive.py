@@ -1,10 +1,6 @@
 """Default animation survives archive save/load and live state mirroring."""
 import json
-import sys
 from pathlib import Path
-
-ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "embedded_python"))
 
 from archive import live  # noqa: E402
 from archive.parser import parse_archive  # noqa: E402

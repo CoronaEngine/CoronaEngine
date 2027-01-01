@@ -26,6 +26,14 @@ def get_default_paths() -> PathsConfig:
     return PathsConfig(repo_root=Path(__file__).resolve().parents[1])
 
 
+def get_engine_root() -> Path:
+    """Resolve the checkout or installation root without probing the filesystem."""
+    scripts = get_default_paths().repo_root
+    if scripts.parts[-3:] == ("plugins", "python", "scripts"):
+        return scripts.parents[2]
+    return scripts.parent  # Installed editor and player use <root>/CabbageEditor.
+
+
 def get_repository_assets_dir() -> Path:
     """Return the repository-bundled asset root (read-only runtime fallback)."""
-    return get_default_paths().repo_root.parent / "assets"
+    return get_engine_root() / "assets"

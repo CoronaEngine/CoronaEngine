@@ -2,7 +2,7 @@
 # Script plugin (external module over the C plugin ABI)
 # ==============================================================================
 
-set(CORONA_EMBEDDED_PYTHON_SOURCE_DIR "${PROJECT_SOURCE_DIR}/embedded_python")
+set(CORONA_EMBEDDED_PYTHON_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/scripts")
 include(embedding.cmake)
 include(requirements.cmake)
 
@@ -84,6 +84,7 @@ target_link_libraries(corona_python_plugin PRIVATE
 )
 target_compile_features(corona_python_plugin PRIVATE cxx_std_20)
 set_target_properties(corona_python_plugin PROPERTIES
+    CORONA_PYTHON_SCRIPTS "${CORONA_EMBEDDED_PYTHON_SOURCE_DIR}"
     PREFIX ""
     RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/plugin"
     LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/plugin"

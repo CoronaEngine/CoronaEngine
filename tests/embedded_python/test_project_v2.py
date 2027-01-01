@@ -1,12 +1,8 @@
 """Versioned project archives: project.json + JSON scenes + indexed assets."""
 from pathlib import Path
 import json
-import sys
 
 import pytest
-
-ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "embedded_python"))
 
 from archive.assets import asset_operation  # noqa: E402
 from archive.errors import ArchiveParseError  # noqa: E402

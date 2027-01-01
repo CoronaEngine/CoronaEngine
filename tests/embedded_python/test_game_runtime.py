@@ -3,13 +3,9 @@
 Gameplay input arrives as engine events (one queue drain per frame); UI mode hands input
 back to the Web page and the queue stays empty. These tests drive the event list directly.
 """
-import sys
 from pathlib import Path
 
 import pytest
-
-ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "embedded_python"))
 
 import blueprint_codegen  # noqa: E402
 import game_runtime  # noqa: E402

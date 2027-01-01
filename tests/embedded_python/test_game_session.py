@@ -4,17 +4,12 @@ Appended to the existing suite; kept in a separate file so the input/event tests
 focused.
 """
 import json
-import sys
 from pathlib import Path
 
 import pytest
 
-ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "embedded_python"))
-
 import blueprint_codegen  # noqa: E402
 import game_runtime  # noqa: E402
-
 
 from blueprint_fakes import ReflectedContext, Vec3, SimpleNamespace
 

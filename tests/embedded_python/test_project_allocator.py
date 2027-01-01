@@ -7,12 +7,8 @@ following the directory index so the two cannot disagree.
 """
 import json
 from pathlib import Path
-import sys
 
 import pytest
-
-ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "embedded_python"))
 
 from archive.project import create_project_in  # noqa: E402
 from errors import BridgeError  # noqa: E402

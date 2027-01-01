@@ -191,7 +191,7 @@ target_link_libraries(corona_sdk_python_smoke_tests PRIVATE
 target_compile_definitions(corona_sdk_python_smoke_tests PRIVATE
     CORONA_TEST_PYTHON_HOME="${Python_BASE_PREFIX}"
     CORONA_TEST_PYTHON_EXE="${Python_EXECUTABLE}"
-    CORONA_TEST_EMBEDDED_PYTHON="${PROJECT_SOURCE_DIR}/embedded_python"
+    CORONA_TEST_EMBEDDED_PYTHON="$<TARGET_PROPERTY:corona_python_plugin,CORONA_PYTHON_SCRIPTS>"
 )
 if(COMMAND corona_resource_copy_runtime_dlls)
     corona_resource_copy_runtime_dlls(corona_sdk_python_smoke_tests)
@@ -224,9 +224,10 @@ target_link_libraries(corona_sdk_project_service_tests PRIVATE
     corona::host::plugin_host
 )
 target_compile_definitions(corona_sdk_project_service_tests PRIVATE
+    CORONA_TEST_BINDING_AUDIT="${CMAKE_CURRENT_SOURCE_DIR}/audit_bindings.py"
     CORONA_TEST_PYTHON_HOME="${Python_BASE_PREFIX}"
     CORONA_TEST_PYTHON_EXE="${Python_EXECUTABLE}"
-    CORONA_TEST_EMBEDDED_PYTHON="${PROJECT_SOURCE_DIR}/embedded_python"
+    CORONA_TEST_EMBEDDED_PYTHON="$<TARGET_PROPERTY:corona_python_plugin,CORONA_PYTHON_SCRIPTS>"
 )
 if(COMMAND corona_resource_copy_runtime_dlls)
     corona_resource_copy_runtime_dlls(corona_sdk_project_service_tests)

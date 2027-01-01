@@ -82,7 +82,7 @@ def test_editor_copy_preserves_deployed_project_and_generated_data(tmp_path):
 def test_editor_copy_union_cleanup_keeps_files_owned_by_any_source(tmp_path):
     module = _load_copy_module()
     editor_source = tmp_path / "editor"
-    python_source = tmp_path / "embedded_python"
+    python_source = tmp_path / "plugins/python/scripts"
     destination = tmp_path / "CabbageEditor"
 
     (editor_source / "Frontend" / "src").mkdir(parents=True)

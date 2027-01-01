@@ -80,7 +80,7 @@ bool audit_bindings(const nlohmann::json& editor) {
     }
     // Quote the JSON payloads as strings before embedding them in Python source.
     return run_python("import runpy\n"
-                      "audit = runpy.run_path(r'" CORONA_TEST_EMBEDDED_PYTHON "/../tests/sdk/audit_bindings.py')['audit']\n"
+                      "audit = runpy.run_path(r'" CORONA_TEST_BINDING_AUDIT "')['audit']\n"
                       "audit(json.loads(" + Json(table.dump()).dump() + "), json.loads(" + Json(editor.dump()).dump() + "))");
 }
 

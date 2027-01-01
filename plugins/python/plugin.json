@@ -3,6 +3,7 @@
   "target": "corona_python_plugin",
   "script_cli": true,
   "legacy_player": true,
+  "export_scripts": "scripts",
   "player": {
     "project": "corona.project/1",
     "required_files": [

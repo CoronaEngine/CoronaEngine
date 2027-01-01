@@ -263,6 +263,7 @@ def test_one_sdk_signature_drives_mcp_and_blueprint():
 def test_widget_tools_round_trip_with_lease_and_undo(tmp_path, monkeypatch):
     import project_service
     import signals
+    import ui_service  # noqa: F401 - register the same UI signals as host.bootstrap
     from mcp_server.server import build_server
 
     monkeypatch.setattr(project_service, "_project", {"root": tmp_path, "scene": 1})

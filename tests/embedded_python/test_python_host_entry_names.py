@@ -3,10 +3,9 @@
 C++ resolves exactly two names on `main` (`run`, `loop`) and never probes for hooks; the loop
 asks the native module for exactly one thing (`should_stop`). Both halves are pinned here.
 """
-from pathlib import Path
 import re
 
-ROOT = Path(__file__).resolve().parents[2]
+from script_paths import ROOT, SCRIPTS
 BINDINGS = [
     ROOT / "plugins/python/src/python/host_support_bindings.cpp",
 ]
@@ -59,8 +58,8 @@ def test_python_api_never_probes_hooks_with_hasattr():
 
 
 def test_bootstrap_exports_both_entries():
-    source = (ROOT / "embedded_python/host/bootstrap.py").read_text(encoding="utf-8-sig")
+    source = (SCRIPTS / "host/bootstrap.py").read_text(encoding="utf-8-sig")
     for name in ("def run(", "def loop("):
         assert name in source, f"host/bootstrap.py no longer defines {name}"
-    module = (ROOT / "embedded_python/main.py").read_text(encoding="utf-8-sig")
+    module = (SCRIPTS / "main.py").read_text(encoding="utf-8-sig")
     assert "loop" in module, "main.py does not re-export loop"

@@ -14,7 +14,7 @@ The groups answer "who answers with it":
 from pathlib import Path
 import re
 
-ROOT = Path(__file__).resolve().parents[2]
+from script_paths import SCRIPTS
 
 INFRASTRUCTURE = {
     "PERMISSION_DENIED",  # the calling context may not perform this operation
@@ -118,7 +118,7 @@ STABLE = frozenset({
 DETAIL = ALL - STABLE
 
 
-def python_refusal_codes(root: Path = ROOT / "embedded_python") -> set[str]:
+def python_refusal_codes(root: Path = SCRIPTS) -> set[str]:
     """Codes the Python layers refuse with (``errors.BridgeError``)."""
     codes: set[str] = set()
     for path in root.rglob("*.py"):

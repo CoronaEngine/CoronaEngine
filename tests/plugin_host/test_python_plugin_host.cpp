@@ -2,6 +2,7 @@
 // PATH before loading so Windows must resolve python313.dll from the plugin
 // directory, and imports native extension modules such as _ssl/_ctypes to
 // verify that their support DLLs are found inside python-runtime/DLLs.
+#include <abi/script_services.h>
 #include <host/plugin_host/plugin_host.h>
 #include <host/startup_config.h>
 
@@ -106,7 +107,11 @@ int main(int argc, char** argv) {
     auto ping = Tests::register_ping(Reflection::runtime_registry());
     check(ping.ok(), "register host ping");
 
+    const bool stop_before_update = argc == 2 && std::string_view(argv[1]) == "--stop-before-update";
+    const corona_script_command command{"python", nullptr, "pass", nullptr, nullptr};
     Host::PluginHost host;
+    if (stop_before_update &&
+        !host.provide_service(CORONA_SCRIPT_COMMAND_SERVICE, 1, &command, sizeof(command))) return 1;
     std::string error;
     Startup::PluginConfig config;
     config.name = "python";
@@ -129,10 +134,9 @@ int main(int argc, char** argv) {
         return 1;
     }
 
-    if (argc == 2 && std::string_view(argv[1]) == "--stop-before-update") {
+    if (stop_before_update) {
         // Keep the entry module isolated from editor and RPC code. Drop the
         // module reference so only the native owner keeps the loop alive.
-        _putenv_s("CORONA_CLI_EXPR", "pass");
         PythonApi python;
         if (!system->initialize(nullptr) || !resolve_python_api(python)) return 1;
         auto run = [&](const char* code) {

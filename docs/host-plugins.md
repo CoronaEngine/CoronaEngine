@@ -69,7 +69,7 @@ target_include_directories(clock_module PRIVATE "${PROJECT_SOURCE_DIR}/include")
 - 模块直接输出到可执行文件旁的 `plugins/clock/`。插件可以在自己的 `POST_BUILD` 步骤中将依赖文件部署到 `$<TARGET_FILE_DIR:clock_module>`。Editor 和 Player 打包只收集本次构建启用的插件目录。切换组合时请使用新的安装目录，避免上次安装的文件残留。
 - `startup` 可省略，可填写 `enabled`、`required`、`dependencies` 和 `options`。首次生成配置时，构建按实际模块文件名写入省略平台后缀的加载路径。已有配置缺少 `plugins` 时会补入默认列表。空数组和自定义列表保持不变。
 - 插件可用顶层字段 `migrate_from_defaults` 声明旧版本默认启用的插件名列表。仅当本次构建在该列表基础上只新增此插件，且输出目录原有列表与旧默认项逐项完全一致时，构建才会自动补入该插件。运行时不会改写配置。
-- [Python 插件](../plugins/python/CMakeLists.txt) 将模块、运行库和 `python-runtime/` 部署到 `plugins/python/`。关闭插件后，构建工具仍使用 Python 解释器。
+- [Python 插件](../plugins/python/CMakeLists.txt) 将模块、运行库和 `python-runtime/` 部署到 `plugins/python/`。脚本源码位于 [plugins/python/scripts](../plugins/python/scripts/README.md)。安装时编辑器和 Player 仍从 `CabbageEditor/` 加载脚本，Player 只打包 [清单](../plugins/python/player-files.txt) 指定的文件。关闭插件后，构建工具仍使用 Python 解释器。
 
 ### 二进制 SDK
 
@@ -90,6 +90,8 @@ target_include_directories(clock_module PRIVATE "${PROJECT_SOURCE_DIR}/include")
 Player 的 `runtime-manifest.json` 会记录已构建插件的名称、实际模块文件路径，以及插件清单中的可选 `player` 对象。支持当前游戏工程格式的插件应声明 `"project": "corona.project/1"` 和相对于运行时目录的 `required_files` 数组。游戏导出会验证模块、必需文件和工程格式。缺少工程提供者时仍可安装通用宿主，但导出工具会拒绝生成无法启动的游戏。
 
 导出还会读取运行时的 `CoronaEngine.json`，校验启用项、模块路径和依赖。所有必需插件和至少一个匹配工程格式的提供者必须可用。独立的可选分支失败不影响其他分支。导出工具只静态检查文件和配置，实际加载和脚本系统注册由宿主在启动时验证。
+
+在源码目录运行导出工具时，工具按插件清单路径排序，从支持当前工程格式的本地插件中选择首个声明 `export_scripts` 的插件。这个字段指向插件目录内的脚本子目录。已安装编辑器从 `player_export.py` 所在目录加载校验器和 UI 生成器。导出工具不会从待打包的 Player 加载脚本。
 
 没有 `plugins` 字段的旧版 Player 使用本地 `legacy_player` 声明进行兼容校验。仅此旧格式允许缺少启动配置。显式的空数组表示没有插件，不能回退到旧格式。
 

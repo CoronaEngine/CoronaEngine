@@ -1,11 +1,7 @@
 """User-owned game data paths must be stable, writable and outside the package."""
 import json
 import os
-import sys
 from pathlib import Path
-
-ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "embedded_python"))
 
 import game_paths  # noqa: E402
 

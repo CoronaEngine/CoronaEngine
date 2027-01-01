@@ -5,13 +5,9 @@ Generated handlers operate on reflected objects and map exceptions back to graph
 import json
 import logging
 from types import SimpleNamespace as NS
-import sys
 from pathlib import Path
 
 import pytest
-
-ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "embedded_python"))
 
 import blueprint_codegen  # noqa: E402
 import blueprint_runtime  # noqa: E402

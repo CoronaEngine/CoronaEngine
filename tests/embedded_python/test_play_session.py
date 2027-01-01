@@ -1,11 +1,6 @@
 """In-process editor Play: hand the open project to a GameRuntime and restore it on stop."""
-import sys
-from pathlib import Path
 
 import pytest
-
-ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "embedded_python"))
 
 import game_runtime  # noqa: E402
 import play_session  # noqa: E402

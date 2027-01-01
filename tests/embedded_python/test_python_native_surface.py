@@ -13,10 +13,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import python_surface
 
-ROOT = Path(__file__).resolve().parents[2]
+from script_paths import ROOT, SCRIPTS
 MODULE = ROOT / "plugins/python/src/python/corona_engine_module.cpp"
-LOADER = "embedded_python/host/native.py"
-MCP_DIR = ROOT / "embedded_python/mcp_server"
+LOADER = SCRIPTS / "host/native.py"
+MCP_DIR = SCRIPTS / "mcp_server"
 
 # A file binds into the module if it declares a module-level `m.def("name"`, a
 # `nb::class_<T>(<owner>, "Name")` or a submodule. `NB_MODULE(CoronaEngine, m)` is the only
@@ -136,7 +136,7 @@ def test_the_python_face_does_not_bypass_the_dynamic_registry():
     is the only one that has a C++ owner.
     """
     offenders = {}
-    for path in sorted((ROOT / "embedded_python").rglob("*.py")):
+    for path in sorted(SCRIPTS.rglob("*.py")):
         text = path.read_text(encoding="utf-8", errors="replace")
         hit = sorted(name for name in BYPASS_SEMANTICS if name in text)
         if hit:
@@ -182,7 +182,7 @@ def test_every_bound_name_is_a_snake_case_identifier():
 
 def test_the_loader_recognises_the_module_by_a_name_the_module_binds():
     """The Python loader must not depend on a name a refactor can delete."""
-    source = (ROOT / LOADER).read_text(encoding="utf-8")
+    source = LOADER.read_text(encoding="utf-8")
     declared = re.search(r"LOADER_MARKERS\s*=\s*\(([^)]*)\)", source)
     assert declared, "the loader no longer declares its markers as LOADER_MARKERS"
     markers = set(re.findall(r"'(\w+)'|\"(\w+)\"", declared.group(1)))

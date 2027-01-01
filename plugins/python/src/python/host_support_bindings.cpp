@@ -105,7 +105,7 @@ namespace EngineScripts {
 /// These are not the editor transport (`BindCef` owns the service dispatcher and the project
 /// session) and not a script API - the object model that used to be exported under
 /// `CoronaEngine.script` was deleted with the script runtime it served. They are what
-/// `embedded_python` itself calls: engine logging, the runtime diagnostic phase, and the input
+/// the embedded Python scripts call: engine logging, the runtime diagnostic phase, and the input
 /// queue it drains once per frame.
 void BindHostSupport(nanobind::module_& m) {
     m.def("publish_ui_rpc_endpoint", [](const std::string& address) {

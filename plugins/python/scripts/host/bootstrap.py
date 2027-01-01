@@ -12,11 +12,11 @@ import atexit
 import logging
 import sys
 import threading
-from pathlib import Path
+
+from config.paths_config import get_engine_root
 
 
-EDITOR_ROOT = Path(__file__).resolve().parents[1]
-REPO_ROOT = EDITOR_ROOT.parent
+REPO_ROOT = get_engine_root()
 if str(REPO_ROOT) not in sys.path:
     sys.path.append(str(REPO_ROOT))
 

@@ -5,12 +5,8 @@ blueprint service reads, so the fixture installs one instead of building a scene
 """
 import json
 import hashlib
-import sys
-from pathlib import Path
 
 import pytest
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "embedded_python"))
 
 import blueprint_service  # noqa: E402
 import project_service  # noqa: E402

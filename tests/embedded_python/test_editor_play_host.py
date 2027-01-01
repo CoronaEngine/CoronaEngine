@@ -1,9 +1,4 @@
 """The editor loop switches between the editor and an in-process Play session."""
-import sys
-from pathlib import Path
-
-ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "embedded_python"))
 
 import host.bootstrap as bootstrap  # noqa: E402
 

@@ -4,12 +4,8 @@ The editor sends a graph, never source, so the canvas cannot drift from the `ctx
 These tests pin the generated module contract: header, line map, variables, `global`,
 GUIDs, generator semantics and the diagnostics that block a save.
 """
-import sys
-from pathlib import Path
 
 import pytest
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "embedded_python"))
 
 import blueprint_codegen  # noqa: E402
 import blueprint_sdk  # noqa: E402

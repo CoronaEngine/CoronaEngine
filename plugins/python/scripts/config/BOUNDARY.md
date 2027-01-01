@@ -1,4 +1,4 @@
-# `embedded_python/config` 边界
+# `plugins/python/scripts/config` 边界
 
 `config` 是宿主启动配置的 owner：提供编辑器（部署）根目录与运行时配置值。它不负责插件
 注册、活动项目状态、场景事实、密钥或跨层传输。
@@ -14,7 +14,7 @@
 ## 规则
 
 - `paths_config.py` 只解析路径，**不创建目录**：启动期 import 不得产生文件系统写入，装在
-  只读目录里也必须能启动（[`tests/embedded_python/test_paths_have_no_write_side_effects.py`](../../tests/embedded_python/test_paths_have_no_write_side_effects.py)
+  只读目录里也必须能启动（[`tests/embedded_python/test_paths_have_no_write_side_effects.py`](../../../../tests/embedded_python/test_paths_have_no_write_side_effects.py)
   会检查）。
 - `PathsConfig` 只保留 `repo_root`，供 `host/bootstrap.py` 扩展 `sys.path`。其余路径都没有
   Python 消费方：项目内的 media/models/screenshots 解析已删除，前端入口由 CEF 在

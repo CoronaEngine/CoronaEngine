@@ -82,7 +82,7 @@ if(WIN32 AND CORONA_ENABLE_PYTHON AND TARGET corona_python_plugin)
     add_dependencies(corona_python_plugin_loader_tests corona_python_plugin)
     add_custom_command(TARGET corona_python_plugin_loader_tests POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E copy_directory
-            "${PROJECT_SOURCE_DIR}/embedded_python"
+            "$<TARGET_PROPERTY:corona_python_plugin,CORONA_PYTHON_SCRIPTS>"
             "$<TARGET_FILE_DIR:corona_python_plugin_loader_tests>/CabbageEditor"
         VERBATIM
     )

@@ -1,6 +1,6 @@
 # Engine tests
 
-This directory covers the engine in `src/` and the runtime in `embedded_python/`.
+This directory covers the engine in `src/` and the runtime in `plugins/python/scripts/`.
 
 - `embedded_python/`: blueprints, game sessions, project archives, UI, and Python bindings.
 - `kernel/`: kernel lifecycle, system management, and ECS access rules.
@@ -38,6 +38,7 @@ submodule checks live with the other build tests in `build_tools/tests/`.
 
 ```powershell
 python -m pytest tests/embedded_python -q
+python -m pytest plugins/python/scripts/tests -q
 python -m pytest tests/kernel tests/systems -q
 python -m pytest build_tools/tests -q
 ```

@@ -1,10 +1,11 @@
 """Small reflected SDK for headless compiler and editor tests."""
 import json
-from pathlib import Path
 import sys
 from types import SimpleNamespace
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "embedded_python"))
+from script_paths import SCRIPTS
+
+sys.path.insert(0, str(SCRIPTS))
 
 import blueprint_catalog
 
