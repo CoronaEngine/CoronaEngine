@@ -11,10 +11,8 @@
 
 namespace Corona::Systems {
 
-// Horizon's AST builder pushes onto a process-wide function stack. The two
-// Mechanics preparation workers must not interleave builds, even for different
-// kernel signatures. Type lookup during argument encoding also consults the
-// stack. Multiple readers can record together outside the build phase.
+// Keep Mechanics preparation exclusive with recording. Horizon isolates its
+// AST stack per thread, so other systems need not acquire this lock.
 inline std::shared_mutex mechanics_ast_mutex;
 
 // One compiled program and variant cache per specialization. All arguments
