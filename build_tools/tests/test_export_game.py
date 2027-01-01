@@ -211,7 +211,7 @@ def test_packaged_game_can_import_without_editor_tree(tmp_path):
     import subprocess
 
     source = export_game.EMBEDDED_PYTHON
-    manifest = source.parent / "build_tools/packaging/player/python-files.txt"
+    manifest = source.parent / "plugins/python/player-files.txt"
     for entry in manifest.read_text(encoding="utf-8").splitlines():
         if not entry or entry.startswith("#"):
             continue
@@ -326,3 +326,33 @@ def test_prepare_runtime_restores_relative_symlinks_from_zip(tmp_path):
     finally:
         if cleanup is not None:
             cleanup.cleanup()
+
+
+def test_runtime_uses_packaged_plugin_declarations(tmp_path):
+    root = make_runtime(tmp_path)
+    manifest = root / "runtime-manifest.json"
+    data = json.loads(manifest.read_text())
+    data["plugins"] = []
+    manifest.write_text(json.dumps(data))
+    with pytest.raises(export_game.ExportError, match="corona.project"):
+        export_game.validate_runtime(root)
+    # A new provider can supply the project format with different filenames.
+    (root / "CabbageEditor/main.py").unlink()
+    module = root / "plugins/custom/runner.dll"
+    module.parent.mkdir()
+    module.touch()
+    player = {"project": export_game.PROJECT_SCHEMA, "required_files": ["plugins/custom/config.ini"]}
+    data["plugins"] = [{"name": "custom", "module": "plugins/custom/runner.dll", "player": player}]
+    manifest.write_text(json.dumps(data))
+    with pytest.raises(export_game.ExportError, match="config.ini"):
+        export_game.validate_runtime(root)
+    (module.parent / "config.ini").touch()
+    assert export_game.validate_runtime(root)["plugins"] == data["plugins"]
+    module.unlink()
+    with pytest.raises(export_game.ExportError, match="runner.dll"):
+        export_game.validate_runtime(root)
+    for invalid in ("../outside", "/file", "C:/outside", 0):
+        player["required_files"] = [invalid]
+        manifest.write_text(json.dumps(data))
+        with pytest.raises(export_game.ExportError, match="路径"):
+            export_game.validate_runtime(root)

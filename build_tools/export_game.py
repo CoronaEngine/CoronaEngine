@@ -32,19 +32,7 @@ RUNTIME_PRODUCT = "CoronaEngine Player Runtime"
 
 PROJECT_FILES = ("project.json", "game.json")
 PROJECT_DIRS = ("scenes", "assets", "blueprints", "ui")
-COMMON_RUNTIME_REQUIRED = (
-    "runtime-manifest.json",
-    "CabbageEditor/main.py",
-    "CabbageEditor/game_runtime.py",
-    "CabbageEditor/host/bootstrap.py",
-    "CabbageEditor/host/ui_rpc.py",
-    "CabbageEditor/blueprint_codegen.py",
-    "CabbageEditor/blueprint_catalog.py",
-    "CabbageEditor/interface_registry.py",
-    "plugins/python",
-    "web/index.html",
-)
-RUNTIME_REQUIRED = ("corona_engine.exe", *COMMON_RUNTIME_REQUIRED)
+COMMON_RUNTIME_REQUIRED = ("runtime-manifest.json", "web/index.html")
 
 
 class ExportError(RuntimeError):
@@ -75,8 +63,6 @@ def runtime_executable(platform_name: str | None = None) -> str:
     if platform.startswith("windows-"):
         return "corona_engine.exe"
     if platform.startswith("macos-"):
-        # CEF's macOS library loader requires the Mach-O executable to live
-        # inside an application bundle; the raw root-level host is not usable.
         return "corona_engine.app/Contents/MacOS/corona_engine"
     return "corona_engine"
 
@@ -93,6 +79,57 @@ def _read_json(path: Path) -> dict:
     if not isinstance(document, dict):
         raise ExportError(f"JSON 文件必须是对象: {path}")
     return document
+
+
+def _legacy_plugins(platform_name: str) -> list[dict]:
+    # Older v1 runtimes predate the plugins array. Only trusted, local
+    # manifests may describe that layout. Never import code from a runtime.
+    result = []
+    suffix = ".dll" if platform_name.startswith("windows-") else ".so"
+    bundled = Path(__file__).with_name("legacy-player.json")
+    sources = [bundled] if bundled.is_file() else sorted((ROOT / "plugins").glob("*/plugin.json"))
+    for path in sources:
+        data = _read_json(path)
+        if data.get("legacy_player") is True:
+            result.append({
+                "name": data["name"],
+                "module": f"plugins/{data['name']}/{data['target']}{suffix}",
+                "player": data["player"],
+            })
+    return result
+
+
+def _plugin_requirements(manifest: dict, platform_name: str) -> list[str]:
+    plugins = manifest["plugins"] if "plugins" in manifest else _legacy_plugins(platform_name)
+    if not isinstance(plugins, list):
+        raise ExportError("runtime-manifest.json 的 plugins 必须是数组")
+    required = []
+    providers = set()
+    for item in plugins:
+        if not isinstance(item, dict):
+            raise ExportError("无效的运行时插件声明")
+        name, module = item.get("name"), item.get("module")
+        if (not isinstance(name, str) or not re.fullmatch("[A-Za-z][A-Za-z0-9_]*", name)
+                or not isinstance(module, str) or not module.startswith(f"plugins/{name}/")):
+            raise ExportError("无效的运行时插件名称或模块路径")
+        required.append(module)
+        if "player" not in item:
+            continue
+        player = item["player"]
+        if not isinstance(player, dict) or not isinstance(player.get("project"), str):
+            raise ExportError(f"无效的 Player 声明 {name}")
+        files = player.get("required_files", [])
+        if not isinstance(files, list):
+            raise ExportError(f"无效的 Player 文件清单 {name}")
+        required.extend(files)
+        providers.add(player["project"])
+    for path in required:
+        if (not isinstance(path, str) or "\\" in path or ":" in path or "\0" in path
+                or any(part in {"", ".", ".."} for part in path.split("/"))):
+            raise ExportError(f"无效的运行时文件路径 {path!r}")
+    if PROJECT_SCHEMA not in providers:
+        raise ExportError(f"Player Runtime 缺少支持 {PROJECT_SCHEMA} 的游戏插件")
+    return required
 
 
 def _slug(value: str, fallback: str = "game") -> str:
@@ -154,8 +191,8 @@ def validate_runtime(runtime: Path) -> dict:
         raise ExportError(
             f"不支持的运行时平台: {manifest.get('platform')!r}"
             f"（当前主机为 {expected_platform!r}）")
-    missing = [name for name in runtime_required(expected_platform)
-               if not (runtime / name).exists()]
+    required = (*runtime_required(expected_platform), *_plugin_requirements(manifest, expected_platform))
+    missing = [name for name in required if not (runtime / name).is_file()]
     if missing:
         raise ExportError(
             "Player Runtime 不完整，缺少: " + ", ".join(missing) +

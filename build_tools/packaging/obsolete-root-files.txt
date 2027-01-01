@@ -1,0 +1,2 @@
+^python[^/]*[.][dD][lL][lL]$
+^(libcef[.]dll|chrome_elf[.]dll|cef_subprocess[.]exe|libEGL[.]dll|libGLESv2[.]dll|icudtl[.]dat|v8_context_snapshot[.]bin|vk_swiftshader[.]dll|vk_swiftshader_icd[.]json)$

@@ -41,7 +41,9 @@ function(corona_install_player_package)
     corona_player_git_revision(_corona_revision)
     corona_install_native_engine_runtime(corona-player)
 
+    corona_plugin_install_config(_plugin_config)
     install(CODE "
+        ${_plugin_config}
         set(CORONA_PLAYER_BUILD_OUTPUT \"$<TARGET_FILE_DIR:corona_engine>\")
         set(CORONA_PLAYER_CONFIG \"$<CONFIG>\")
         set(CORONA_PLAYER_VERSION \"${PROJECT_VERSION}\")
@@ -49,8 +51,6 @@ function(corona_install_player_package)
         set(CORONA_PLAYER_PLATFORM \"${CORONA_PACKAGE_PLATFORM}\")
         set(CORONA_PLAYER_EXECUTABLE \"corona_engine${CMAKE_EXECUTABLE_SUFFIX}\")
         set(CORONA_PLAYER_TEMPLATE_DIR \"${CORONA_BUILD_TOOLS_DIR}/packaging/player\")
-        set(CORONA_PLAYER_PYTHON_SOURCE_DIR \"${PROJECT_SOURCE_DIR}/embedded_python\")
-        set(CORONA_ENABLE_PYTHON \"${CORONA_ENABLE_PYTHON}\")
         set(CORONA_BUILD_TOOLS_DIR \"${CORONA_BUILD_TOOLS_DIR}\")
         include(\"${CORONA_BUILD_TOOLS_DIR}/cmake/corona_player_install.cmake\")
     " COMPONENT corona-player)

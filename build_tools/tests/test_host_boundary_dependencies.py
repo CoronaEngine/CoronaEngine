@@ -34,6 +34,7 @@ CORE_FORBIDDEN_INCLUDES = (
     "host/panels",
     "host/script",
     "host/plugin_host",
+    "host/services/",
     "cef/",
     "nanobind",
     "Python.h",
@@ -176,7 +177,7 @@ def test_build_has_no_legacy_gui_dependency():
 
 
 def test_html_service_is_independent_of_native_ui():
-    root = REPO_ROOT / "src/host/html"
+    root = REPO_ROOT / "plugins/cef/html"
     found = _violations(
         root,
         ("host/ui", "SDL", "imgui", "vulkan/", "core/gpu.h", "systems/display"),
@@ -188,7 +189,7 @@ def test_html_service_is_independent_of_native_ui():
         for include in _includes(path):
             assert "cef/" not in include and "cef_" not in include, (path, include)
 
-    cmake = _text(root / "CMakeLists.txt")
+    cmake = _text(root.parent / "CMakeLists.txt")
     for token in (
         "corona_add_system(",
         "corona::system::",
@@ -205,24 +206,24 @@ def test_html_service_is_independent_of_native_ui():
 
 
 def test_html_service_only_consumes_host_script_bindings():
-    root = REPO_ROOT / "src/host/html"
+    root = REPO_ROOT / "plugins/cef/html"
     found = _violations(root, ("services/reflection", "host/javascript", "CoronaEngineC.h"))
     assert not found, "HTML service reaches a binding implementation:\n" + "\n".join(found)
-    cmake = _text(root / "CMakeLists.txt")
+    cmake = _text(root.parent / "CMakeLists.txt")
     for target in ("corona::reflection", "corona_reflection", "corona::javascript_binding"):
         assert target not in cmake, f"the HTML service links {target}"
 
 
 def test_script_module_does_not_reach_ui_or_cef():
-    found = _violations(REPO_ROOT / "src/host/script", ("host/ui", "host/html", "cef/"))
+    found = _violations(REPO_ROOT / "plugins/python/src", ("host/ui", "host/html", "cef/"))
     assert not found, "the script module includes UI/CEF code:\n" + "\n".join(found)
 
 
 def test_script_plugin_is_engine_independent():
-    found = _violations(REPO_ROOT / "src/host/script", PLUGIN_FORBIDDEN_INCLUDES)
+    found = _violations(REPO_ROOT / "plugins/python/src", PLUGIN_FORBIDDEN_INCLUDES)
     assert not found, "the script plugin includes engine C++ headers:\n" + "\n".join(found)
 
-    cmake = _text(REPO_ROOT / "src/host/script/CMakeLists.txt")
+    cmake = _text(REPO_ROOT / "plugins/python/CMakeLists.txt")
     for token in (
         "CoronaEngine",
         "corona::engine",
@@ -280,9 +281,13 @@ def test_plugin_host_does_not_own_python():
 
 
 def test_public_include_directory_is_the_single_c_abi_header():
-    entries = sorted(path.name for path in (REPO_ROOT / "include").iterdir() if path.is_file())
+    entries = sorted(path.name for path in (REPO_ROOT / "include").iterdir())
     assert entries == ["CoronaEngineC.h"], f"unexpected public headers: {entries}"
+    sdk = _text(REPO_ROOT / "src/sdk/CMakeLists.txt")
+    assert "host/services" not in sdk
     header = _text(REPO_ROOT / "include/CoronaEngineC.h")
+    for token in ("host/services/", "corona_presentation_api", "corona_application_api", "corona_editor_api"):
+        assert token not in header, f"host service leaked into public ABI: {token}"
     assert "plugin_entry_fn" in header and "ABI_VERSION" in header
     assert "VALUE_LIST" in header and "VALUE_MAP" in header
     assert "json" not in header.lower(), "keep serialized formats out of the public ABI"
@@ -298,25 +303,102 @@ def test_public_include_directory_is_the_single_c_abi_header():
         assert token not in header, f"the public C ABI header contains C++ token {token}"
 
 
+def test_host_service_tables_are_internal_c_protocols():
+    for service in ("presentation.h", "application.h"):
+        path = REPO_ROOT / "src/host/services" / service
+        assert _includes(path) == {"CoronaEngineC.h"}
+        table = _text(path)
+        assert "ABI_API " not in table and "ABI_CALL" in table
+        assert "std::" not in table
+
+
+def test_cef_backend_is_loaded_by_plugin_host():
+    app = _text(REPO_ROOT / "build_tools/cmake/corona_engine_app.cmake")
+    assert "corona_html_adapter" not in app
+    assert "corona_deploy_plugins(corona_engine)" in app
+    assert "corona_cef_plugin" not in app
+    assert "corona::html" not in app and "libcef" not in app
+    modules = _text(REPO_ROOT / "src/host/host_modules.cpp")
+    assert "publish_presentation(host)" in modules
+    for source in ("host_modules.cpp", "presentation.cpp", "editor_modules.cpp", "main.cpp", "cli.h"):
+        text = _text(REPO_ROOT / "src/host" / source)
+        for token in ("CORONA_ENABLE_CEF", "Html::", "host/html", "plugins/cef", "libcef"):
+            assert token not in text, (source, token)
+    for header in ("include/CoronaEngineC.h", "src/host/services/presentation.h", "src/host/services/application.h"):
+        text = _text(REPO_ROOT / header)
+        for token in ("std::", "HtmlService", "Browser", "SYSTEM_HTML", "CEF"):
+            assert token not in text, (header, token)
+    assert "initialize_for_process" not in modules and "create_html_service" not in modules
+    html = _text(REPO_ROOT / "plugins/cef/CMakeLists.txt")
+    assert "add_library(corona_cef_plugin MODULE" in html
+    for kind in ("player", "editor"):
+        install = _text(REPO_ROOT / f"build_tools/cmake/corona_{kind}_install.cmake")
+        assert f"corona_runtime_collect_plugins({kind})" in install
+    common = _text(REPO_ROOT / "build_tools/cmake/corona_runtime_common.cmake")
+    assert "foreach(_plugin IN LISTS CORONA_PLUGIN_NAMES)" in common
+
+
+def test_cef_module_is_independent_of_engine_implementation():
+    plugin = REPO_ROOT / "plugins/cef"
+    forbidden = ("systems/", "core/engine", "kernel/", "host/", "thread_pool.h",
+                 "concurrency/dispatch.h", "script_binding.h")
+    assert not _violations(plugin, forbidden)
+    assert not _violations(REPO_ROOT / "src/shared/presentation", forbidden)
+    cmake = _text(plugin / "CMakeLists.txt")
+    assert "${PROJECT_SOURCE_DIR}/src" not in cmake.split()
+    assert "corona_window_protocol" not in cmake and "corona_html_adapter" not in cmake
+    assert "include(sdk.cmake)" in cmake
+    assert "include(corona_cef)" not in _text(REPO_ROOT / "build_tools/cmake/corona_project.cmake")
+    assert "initialize_for_process" not in _text(plugin / "html/html_host.h")
+    assert "ImageReader" not in _text(REPO_ROOT / "src/shared/presentation/cpu_frame_queue.h")
+    assert not (plugin / "html/html_system.cpp").exists()
+    assert (REPO_ROOT / "tests/systems/ui/adapter/html/html_system.cpp").is_file()
+
+
 def test_plugin_runtime_is_packaged_under_plugins():
     engine_app = _text(REPO_ROOT / "build_tools/cmake/corona_engine_app.cmake")
-    assert "plugins/python" in engine_app
-    assert "corona_python_plugin" in engine_app
+    for token in ("plugins/python", "corona_python_plugin", "CORONA_ENABLE_PYTHON", "CORONA_ENABLE_CEF"):
+        assert token not in engine_app
+    discovery = _text(REPO_ROOT / "build_tools/cmake/corona_plugins.cmake")
+    assert "plugin.json" in discovery and "CORONA_PLUGIN_NAMES" in discovery
+    assert "plugins/${name}" in discovery
+    assert not (REPO_ROOT / "src/host/script").exists()
+    python = REPO_ROOT / "plugins/python"
+    assert not _violations(python / "src", ("host/", "core/", "systems/", "sdk/"))
+    assert "${PROJECT_SOURCE_DIR}/src" not in _text(python / "CMakeLists.txt").split()
 
     runtime_deps = _text(REPO_ROOT / "build_tools/cmake/corona_runtime_deps.cmake")
-    assert "CORONA_DEPLOYS_PYTHON_RUNTIME" in runtime_deps
-    assert "CORONA_DEPLOYS_PYTHON_RUNTIME" in _text(REPO_ROOT / "src/host/script/CMakeLists.txt")
+    assert "CORONA_ENABLE_PYTHON" not in runtime_deps and "python-runtime" not in runtime_deps
+    assert "corona_deploy_python_runtime(corona_python_plugin)" in _text(python / "CMakeLists.txt")
+    assert "deploy_python_runtime.py" in _text(python / "runtime.cmake")
 
     for relative in (
         "build_tools/cmake/corona_editor_install.cmake",
         "build_tools/cmake/corona_player_install.cmake",
-        "build_tools/cmake/corona_deploy_cef.cmake",
     ):
         text = _text(REPO_ROOT / relative)
         assert "plugins" in text, f"{relative} does not package plugins"
         assert "python-runtime" not in text, f"{relative} still packages top-level python-runtime"
 
-    assert "plugins/python" in _text(REPO_ROOT / "build_tools/export_game.py")
+    for file in ("binary_dependencies.py", "cmake/corona_dev_bootstrap.cmake", "export_game.py",
+                 "cmake/corona_runtime_common.cmake", "cmake/corona_editor_install.cmake",
+                 "cmake/corona_player_install.cmake"):
+        text = _text(REPO_ROOT / "build_tools" / file)
+        for token in ("plugins/python", "plugins/cef", "CORONA_ENABLE_PYTHON", "CORONA_ENABLE_CEF",
+                      "cef-binary", "_prepare_cef", "CabbageEditor/main.py"):
+            assert token not in text, (file, token)
+    assert "CabbageEditor/main.py" in _text(python / "plugin.json")
+
+
+def test_script_command_and_embedding_belong_to_plugins():
+    for file in ("cli.h", "main.cpp", "startup_config.cpp"):
+        host = _text(REPO_ROOT / "src/host" / file)
+        for token in ("--python", '"python"', "CORONA_CLI_OK", "CORONA_CLI_SCRIPT", "CORONA_CLI_EXPR"):
+            assert token not in host, (file, token)
+    assert "CORONA_PYTHON_" not in _text(REPO_ROOT / "build_tools/cmake/corona_compile_config.cmake")
+    assert "COMPONENTS Interpreter Development" not in _text(REPO_ROOT / "build_tools/cmake/corona_python.cmake")
+    assert "CORONA_PYTHON_HOME_DIR" in _text(REPO_ROOT / "plugins/python/embedding.cmake")
+    assert _includes(REPO_ROOT / "src/abi/script_services.h") == {"CoronaEngineC.h"}
 
 
 def test_sdk_reflection_is_host_independent():
@@ -336,7 +418,7 @@ def test_display_and_image_producers_are_independent():
     found = _violations(display, (
         "host/", "optics/", "vision/", "cef/", "SDL", "cpu_frame_mailbox.h", "cpu_ui_frame.h",
     ))
-    for producer in ("src/host/html", "src/systems/optics"):
+    for producer in ("plugins/cef", "src/systems/optics"):
         root = REPO_ROOT / producer
         found.extend(_violations(root, ("display/", "display_system.h")))
         assert "corona::system::display" not in _text(root / "CMakeLists.txt")
@@ -405,3 +487,23 @@ def test_single_reflection_implementation():
                 source = _text(path)
                 for marker in retired:
                     assert marker not in source, (path, marker)
+
+
+def test_optional_sdk_bootstrap(tmp_path, monkeypatch):
+    from build_tools import binary_dependencies as deps
+    calls = []
+    for name in ("slang", "ffmpeg"):
+        monkeypatch.setattr(deps, f"_prepare_{name}", lambda _, name=name: calls.append(name))
+    monkeypatch.setattr(deps, "_prepare_plugin_sdk", lambda _, name, sdk: calls.append(name))
+    monkeypatch.setenv("CORONA_PLUGIN_ROOT", str(tmp_path / "external"))
+    deps.ensure_binary_dependencies(tmp_path)
+    assert calls == ["slang", "ffmpeg"]
+    plugin = tmp_path / "external/clock/plugin.json"
+    plugin.parent.mkdir(parents=True)
+    plugin.write_text('{"name":"clock","binary_sdk":{}}', encoding="utf-8")
+    monkeypatch.setenv("CORONA_DISABLED_PLUGINS", "CLOCK")
+    deps.ensure_binary_dependencies(tmp_path)
+    assert "clock" not in calls
+    monkeypatch.delenv("CORONA_DISABLED_PLUGINS")
+    deps.ensure_binary_dependencies(tmp_path)
+    assert calls.count("clock") == 1

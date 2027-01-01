@@ -1,0 +1,86 @@
+# The project format still resolves scripts relative to CabbageEditor.
+set(_scripts "${CORONA_BUILD_TOOLS_DIR}/../embedded_python")
+list(APPEND CORONA_PACKAGE_EXCLUDE "^plugins/python/(.*/)?__pycache__/")
+if(CORONA_PACKAGE_PRODUCT STREQUAL "player")
+    file(STRINGS "${CMAKE_CURRENT_LIST_DIR}/player-files.txt" _entries)
+    foreach(_entry IN LISTS _entries)
+        string(STRIP "${_entry}" _entry)
+        if(_entry STREQUAL "" OR _entry MATCHES "^#")
+            continue()
+        endif()
+        # Prefer the deployed copy, then fall back to sources for player-only builds.
+        set(_files)
+        foreach(_base IN ITEMS "${_corona_output}/CabbageEditor" "${_scripts}")
+            if(_entry MATCHES "/$")
+                file(GLOB_RECURSE _files LIST_DIRECTORIES false
+                    RELATIVE "${_base}" "${_base}/${_entry}*.py")
+            elseif(EXISTS "${_base}/${_entry}")
+                set(_files "${_entry}")
+            endif()
+            if(_files)
+                foreach(_file IN LISTS _files)
+                    corona_package_file("CabbageEditor/${_file}" "${_base}/${_file}")
+                endforeach()
+                break()
+            endif()
+        endforeach()
+        if(NOT _files)
+            message(FATAL_ERROR "[Corona:Player] Missing Python payload: ${_entry}")
+        endif()
+    endforeach()
+    return()
+endif()
+
+# Only ship deployed services belonging to the source tree. In particular,
+# do not collect editor-local projects, generated scripts or frontend caches.
+file(GLOB_RECURSE _services RELATIVE "${_scripts}" "${_scripts}/*.py")
+foreach(_service IN LISTS _services)
+    if(NOT _service MATCHES "(^|/)(tests?|frontend_assets)/" AND EXISTS "${_corona_output}/CabbageEditor/${_service}")
+        list(APPEND _corona_payload "CabbageEditor/${_service}")
+    endif()
+endforeach()
+set(_tools "${CORONA_PLUGIN_BINARY_python}/editor-tools")
+if(EXISTS "${_tools}/player_export.py")
+    foreach(_tool IN ITEMS player_export.py legacy-player.json)
+        corona_package_file("CabbageEditor/${_tool}" "${_tools}/${_tool}")
+    endforeach()
+endif()
+
+# The C ABI bridge is built by the tests family, so it may live in a sibling
+# build directory. Include it when one matching the current configuration is
+# found; its absence is not an error.
+set(_corona_bridge_source "")
+if(CORONA_EDITOR_PACKAGE_PYTHON_BRIDGE)
+    if(_corona_platform STREQUAL "windows-x64")
+        set(_corona_bridge_name "corona_python_bridge.dll")
+    elseif(_corona_platform MATCHES "^macos-")
+        set(_corona_bridge_name "libcorona_python_bridge.dylib")
+    else()
+        set(_corona_bridge_name "libcorona_python_bridge.so")
+    endif()
+    set(_corona_bridge_candidates
+        "${CORONA_EDITOR_BINARY_DIR}/tests/examples/python_bridge/${CORONA_EDITOR_CONFIG}/${_corona_bridge_name}")
+    file(GLOB _corona_bridge_found LIST_DIRECTORIES false
+        "${CORONA_EDITOR_SOURCE_DIR}/build/tests/*/tests/examples/python_bridge/${CORONA_EDITOR_CONFIG}/${_corona_bridge_name}"
+        "${CORONA_EDITOR_SOURCE_DIR}/build/examples/*/tests/examples/python_bridge/${CORONA_EDITOR_CONFIG}/${_corona_bridge_name}")
+    list(APPEND _corona_bridge_candidates ${_corona_bridge_found})
+
+    set(_corona_bridge_time 0)
+    foreach(_candidate IN LISTS _corona_bridge_candidates)
+        if(EXISTS "${_candidate}" AND NOT IS_DIRECTORY "${_candidate}")
+            file(TIMESTAMP "${_candidate}" _candidate_time "%Y%m%d%H%M%S" UTC)
+            if(_candidate_time GREATER _corona_bridge_time)
+                set(_corona_bridge_time "${_candidate_time}")
+                set(_corona_bridge_source "${_candidate}")
+            endif()
+        endif()
+    endforeach()
+    if(_corona_bridge_source)
+        corona_package_file("${_corona_bridge_name}" "${_corona_bridge_source}")
+        message(STATUS "[Corona:Package] Python bridge: ${_corona_bridge_source}")
+    else()
+        message(STATUS
+            "[Corona:Package] ${_corona_bridge_name} not found for config "
+            "${CORONA_EDITOR_CONFIG}; the package will not include the Python C bridge")
+    endif()
+endif()
