@@ -533,6 +533,8 @@ class Scene {
 
     // ---- entities -------------------------------------------------------------------
     Result<Actor> create_actor(const ActorDesc& desc);
+    /// Create in input order with one structural command and one wait for the whole batch.
+    Result<std::vector<Actor>> create_actors(std::span<const ActorDesc> descriptions);
 
     /// 异步导入模型；立即返回句柄，用 model_state() 轮询进度。同路径同参数命中缓存。
     /// 导入期间资源被钉住（不会被 LRU 逐出），release_model() 释放。

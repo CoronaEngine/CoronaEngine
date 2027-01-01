@@ -656,7 +656,8 @@ SampledDirection LobeSet::sample_wi_local_impl(const Float3 &wo, const Uint &fla
     Float sum_weights = 0.f;
 
     for_each([&](const WeightedLobe &lobe, uint i) {
-        sampling_strategy = select(uc > sum_weights, i, sampling_strategy);
+        // A fixed material layout can start with zero-probability lobes.
+        sampling_strategy = select(uc >= sum_weights && lobe.sample_weight() > 0.f, i, sampling_strategy);
         sum_weights += lobe.sample_weight();
     });
     if (lobe_num() == 1) {
@@ -687,7 +688,8 @@ SampledDirection LobeSet::sample_wi_impl(const Float3 &world_wo, const Uint &fla
     Float sum_weights = 0.f;
 
     for_each([&](const WeightedLobe &lobe, uint i) {
-        sampling_strategy = select(uc > sum_weights, i, sampling_strategy);
+        // A fixed material layout can start with zero-probability lobes.
+        sampling_strategy = select(uc >= sum_weights && lobe.sample_weight() > 0.f, i, sampling_strategy);
         sum_weights += lobe.sample_weight();
     });
     if (lobe_num() == 1) {
@@ -776,13 +778,17 @@ ScatterEval LobeSet::evaluate_impl(const Float3 &world_wo, const Float3 &world_w
     for_each([&](const WeightedLobe &lobe) {
         /// for custom function auto merge
         Float weight = lobe.weight();
-        ScatterEval se = lobe->evaluate(world_wo, world_wi, mode, flag, tm, eta);
-        Float factor = lobe->valid_world_factor(world_wo, world_wi);
-        se.f *= weight * factor;
-        se.pdfs *= lobe.sample_weight() * factor;
-        ret.f += se.f;
-        ret.pdfs += se.pdfs;
-        ret.flags = ret.flags | se.flags;
+        // An inactive layer must not contribute flags, change eta or
+        // evaluate a singular BRDF. Preserve zero-PDF lobes with nonzero energy.
+        $if(weight != 0.f || lobe.sample_weight() != 0.f) {
+            ScatterEval se = lobe->evaluate(world_wo, world_wi, mode, flag, tm, eta);
+            Float factor = lobe->valid_world_factor(world_wo, world_wi);
+            se.f *= weight * factor;
+            se.pdfs *= lobe.sample_weight() * factor;
+            ret.f += se.f;
+            ret.pdfs += se.pdfs;
+            ret.flags = ret.flags | se.flags;
+        };
     });
     return ret;
 }
@@ -794,13 +800,17 @@ ScatterEval LobeSet::evaluate_local_impl(const Float3 &wo, const Float3 &wi,
     for_each([&](const WeightedLobe &lobe) {
         /// for custom function auto merge
         Float weight = lobe.weight();
-        ScatterEval se = lobe->evaluate_local(wo, wi, mode, flag, tm, eta);
-        Float factor = lobe->valid_factor(wo, wi);
-        se.f *= weight * factor;
-        se.pdfs *= lobe.sample_weight() * factor;
-        ret.f += se.f;
-        ret.pdfs += se.pdfs;
-        ret.flags = ret.flags | se.flags;
+        // An inactive layer must not contribute flags, change eta or
+        // evaluate a singular BRDF. Preserve zero-PDF lobes with nonzero energy.
+        $if(weight != 0.f || lobe.sample_weight() != 0.f) {
+            ScatterEval se = lobe->evaluate_local(wo, wi, mode, flag, tm, eta);
+            Float factor = lobe->valid_factor(wo, wi);
+            se.f *= weight * factor;
+            se.pdfs *= lobe.sample_weight() * factor;
+            ret.f += se.f;
+            ret.pdfs += se.pdfs;
+            ret.flags = ret.flags | se.flags;
+        };
     });
     return ret;
 }

@@ -837,6 +837,7 @@ int main(int argc, char** argv) {
     trace_updates_rebind_the_compiled_scene(trace_only);
     if (trace_only) return 0;
     if (argc == 2 && std::string_view{argv[1]} == "--world-bounds-gpu") {
+        uniform_light_layout_regression();
         world_bounds_gpu_regressions();
         world_bounds_multiview_area_regression();
         return 0;

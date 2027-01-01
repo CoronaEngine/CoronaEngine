@@ -76,7 +76,7 @@ public:
         comment(ocarina::format("PolyEvaluator dispatch {}, case num = {}", typeid(T).name(), Super::size()));
         auto index = detail::correct_index(tag_, static_cast<uint>(Super::size()),
                                            ocarina::format("PolyEvaluator dispatch {}", typeid(*this).name()),
-                                           traceback_string(1));
+                                           detail::index_traceback(1));
         if (Super::size() == 1) {
             comment(typeid(*Super::at(0u)).name());
             func(raw_ptr(Super::at(0u)));
@@ -102,7 +102,7 @@ public:
         comment(ocarina::format("PolyEvaluator dispatch {}, case num = {}", typeid(T).name(), Super::size()));
         auto index = detail::correct_index(tag_, static_cast<uint>(Super::size()),
                                            ocarina::format("PolyEvaluator dispatch {}", typeid(*this).name()),
-                                           traceback_string(1));
+                                           detail::index_traceback(1));
         if (Super::size() == 1) {
             comment(typeid(*Super::at(0u)).name());
             func(raw_ptr(Super::at(0u)));
@@ -488,7 +488,7 @@ public:
         }
         Uint corrected = detail::correct_index(index, all_instance_num(),
                                                ocarina::format("dispatch_instance {}", typeid(*this).name()),
-                                               traceback_string(1));
+                                               detail::index_traceback(1));
         comment(ocarina::format("const dispatch_instance, case num = {}", Super::size()));
         comment(typeid(*this).name());
         if (Super::size() == 1) {
@@ -519,7 +519,7 @@ public:
         }
         Uint corrected = detail::correct_index(index, topology_num(),
                                                ocarina::format("dispatch_topology {}", typeid(*this).name()),
-                                               traceback_string(1));
+                                               detail::index_traceback(1));
         comment(ocarina::format("const dispatch_topology, case num = {}", topology_num()));
         comment(typeid(*this).name());
         if (group_mgr_.size() == 1) {

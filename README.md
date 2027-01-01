@@ -162,6 +162,62 @@ cmake --build --preset examples-relwithdebinfo --target corona_engine
 批处理返回码为 `0` 成功、`1` 运行或脚本失败、`2` 参数无效。可在仓库根目录运行
 `python tests/tools/engine_cli_smoke.py <可执行文件路径> --editor` 验证编辑器发行目录。仅检查原生命令时省略 `--editor`。
 
+## 渲染分辨率与插帧
+
+默认按相机的目标分辨率逐帧渲染，关闭超分和插帧。可以通过相机的 `super_resolution` 和
+`frame_generation` 分别开启这两项功能，也可以在启动前设置 `CORONA_VISION_MOB_FGSR=1` 为所有普通视图同时开启。
+超分开启时按一半宽高渲染。插帧仅用于非累积模式的实时窗口，截图和累积渲染不插帧。
+这些开关不改变降噪设置，也不影响 SSAT 和光场视图。
+
+ReBLUR 的独立计算内核默认使用最多 4 个线程并行编译，包含调用线程。
+可设置 `CORONA_KERNEL_COMPILE_WORKERS=1` 进行串行对照，或指定 2 到 8 个线程。
+线程数受硬件并发度限制。这一设置只控制编译，不改变 GPU 通道的执行顺序。
+设置 `CORONA_DISPLAY_FIRST_FRAME=1` 后，日志会记录每次图层绑定变更后的首次呈现。
+编辑器场景使用 `layer=0`，界面使用 `layer=1`。
+
+## 标准材质预编译
+
+构建编辑器后，在支持 Vulkan 光追的机器上执行一次以下命令。工作目录必须是运行目录之外的新目录，
+用于保存临时编辑器副本、合成场景和诊断日志。该步骤会启动编辑器并在首帧后退出。
+
+```powershell
+.\.venv\Scripts\python.exe build_tools/scripts/precompile_standard_shaders.py build/examples/relwithdebinfo/src/RelWithDebInfo --work .workspace/bake-standard
+```
+
+将生成的 `precompiled/` 目录与编辑器一起分发。预编译使用合成场景和默认 ReSTIR DI + GI、
+ReLAX 配置，不依赖用户的场景和缓存。更新渲染代码或编译配置后应重新生成。
+Horizon 先查本地缓存，再按相同的内容键读取包中的 SPIR-V。缺失的程序仍由 Slang 编译。
+在默认的拓扑分派模式下，LightSampler 从 GPU 表读取光源组偏移、环境光索引和采样概率。
+ReSTIR DI 以运行时参数传递采样条目数（发光三角形、方向光和可选的环境光），
+单独存储环境光在 DI 表中的索引。同一光源拓扑内增减面光源或改变发光网格的三角形数
+可复用同一组着色器。光源类型、发光节点图、环境采样路径、单双面分支、实例分派模式以及
+积分器设置仍可能产生不同的程序。复用 SPIR-V 时仍需上传场景数据并建立相应的 GPU 资源。
+
+默认对支持的 Principled 表面材质固定生成六条分派路径，分别处理不透明非金属、双面纯金属、
+纯透射、部分透射、含清漆或混合金属的不透明表面，以及完整材质图。前五条路径仅用于参数全为
+常量或只有底色为单张贴图的情况，按确切的权重裁掉无效波瓣。动态权重、法线图、Sheen 等
+走完整路径。所有路径一起预编译，空缺的路径只保留类型，不绑定几何。更换受支持的材质图
+只需更新实例和图指令。超出指令集或寄存器容量的图可能需要特化，参与介质不做路径补齐。
+可用 `CORONA_STANDARD_MATERIALS=0` 关闭程序化材质和路径补齐，恢复逐图特化。
+设置 `OC_DISABLE_PRECOMPILED_SHADERS=1` 可以独立关闭预编译包读取。
+
+在同时支持 Vulkan RayQuery、Ray Tracing Pipeline 和 Pipeline Library 的设备上，设置
+`VISION_PT_CALLABLE=1` 可在普通表面 PT 和 ReSTIR GI 两条 PT 采样路径中启用 RayGen，
+保留逐像素循环和内联求交。默认使用原有的计算路径，避免在部分设备上增加稳态帧时。
+预编译脚本在支持的设备上同时生成两种 ReSTIR GI 采样程序。
+
+当前独立的 Callable 使用一个 float4 作为输入输出，负责 Principled GGX 各向异性和清漆粗糙度到
+微表面参数的转换。材质节点解释器、波瓣组合、采样和 PDF 仍在调用端生成。修改这些算法
+仍可能使多个 Kernel 失效。查看 `task Slang compile` 可区分 `callable__` 和 `kernel__` 的编译。
+`RT library reuse` 记录设备库复用情况，`RT library link compile_required` 记录 Vulkan 的链接检查结果，
+其中 `unknown` 表示设备不支持该检查。
+
+## 渲染 Kernel 并行编译
+
+ReSTIR 和 ReLAX 在场景线程上构建计算图，按资源就绪顺序分批编译独立的 Kernel。每批任务完成后再使用编译结果。
+默认每批最多使用 4 个线程（含调用线程），可通过 `VISION_MATERIAL_WORKERS=1` 恢复同步串行，
+或指定 2 到 8 个线程。实际并行度受 CPU 线程数和就绪任务数限制。
+
 ## 运行日志
 
 默认情况下，`corona_engine` 控制台显示启动与退出通知、警告和错误。

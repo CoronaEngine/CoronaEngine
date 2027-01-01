@@ -10,7 +10,7 @@ inline Float direct_diffuse_stride(Float stride, Float roughness, Uint layer) {
     return select(layer == 3u, stride * (1.f - .5f * saturate(2.f * roughness - 1.f)), stride);
 }
 
-PassShader compile_history_fix(Device &device, bool uniform_material) {
+KernelJob<PassShader> make_history_fix(bool uniform_material) {
     const char *probe = std::getenv("REBLUR_EDSL_HF_PROBE");
     const bool hf_probe = probe && std::string_view(probe) == "1";
     Kernel kernel = [hf_probe, uniform_material](Var<Dispatch> p) {
@@ -235,6 +235,6 @@ PassShader compile_history_fix(Device &device, bool uniform_material) {
         filter_lobe(false);
         filter_lobe(true);
     };
-    return device.compile(kernel, "REBLUR-EDSL-HistoryFix", uniform_pass_options);
+    return {std::move(kernel), "REBLUR-EDSL-HistoryFix", uniform_pass_options};
 }
 }

@@ -109,7 +109,8 @@ inline constexpr uint two_sided_emission = 2u;
 [[nodiscard]] inline Float2 sample_environment_uv(const Float2 &random) {
     // Delta environments do not define the continuous HDR CDF contract. Keep
     // their pre-existing uniform approximation outside this narrowly scoped fix.
-    if (Toolkit::renderer().light_sampler()->env_light()->match(LightType::DeltaDirection)) return random;
+    const auto *sky = Toolkit::renderer().light_sampler()->env_light();
+    if (!sky || sky->match(LightType::DeltaDirection)) return random;
     Float2 uv = random;
     Toolkit::renderer().light_sampler()->dispatch_environment([&](const Environment *environment) {
         // Warp only the direction here; resolve Le and its conditional density
@@ -127,8 +128,8 @@ struct Context {
     uint2 extent;
     Uint frame;
     Bool has_history;
-    uint light_count;
-    uint environment_index;
+    Bool has_environment;
+    Uint environment_index;
     const restir::ScreenField<uint4> &surfaces0;
     const restir::ScreenField<uint2> &surface_normals;
     const ReSTIRGI *shared_gi;
@@ -143,9 +144,8 @@ struct Context {
     GpuBuffer<uint2> &ris;
     const GpuBuffer<uint2> &light_alias;
     GpuBuffer<float4> &ris_points;
-    bool precompute_light_points;
     bool has_two_sided_emitters;
-    bool split_glossy;
+    Bool split_glossy;
     bool spatial_pass{};
 };
 
@@ -299,15 +299,13 @@ using TriangleSample = ConditionalLightSample;
             };
         };
     };
-    if (ctx.environment_index != InvalidUI32) {
-        $if(index == ctx.environment_index) {
-            // An environment sample is a direction, independent of the receiver.
-            point.pos = environment_direction(u);
-            // light_emission resolves Le and its conditional solid-angle PDF
-            // together. Area points continue to carry their area density.
-            point.PDF_pos = 0.f;
-        } $else { area_point(); };
-    } else area_point();
+    $if(ctx.has_environment && index == ctx.environment_index) {
+        // An environment sample is a direction, independent of the receiver.
+        point.pos = environment_direction(u);
+        // light_emission resolves Le and its conditional solid-angle PDF
+        // together. Area points continue to carry their area density.
+        point.PDF_pos = 0.f;
+    } $else { area_point(); };
     return point;
 }
 
@@ -326,8 +324,10 @@ using TriangleSample = ConditionalLightSample;
             });
         };
     };
-    if (ctx.environment_index != InvalidUI32) {
-        $if(index == ctx.environment_index) {
+    // A renderer without an environment object has no shader to dispatch.
+    // A bound black environment still emits the same code as a lit one.
+    if (Toolkit::renderer().light_sampler()->env_light()) {
+        $if(ctx.has_environment && index == ctx.environment_index) {
             const auto swl = Toolkit::spectrum()->sample_wavelength(Toolkit::renderer().sampler());
             LightSampleContext ref;
             ref.pos = make_float3(0.f);
@@ -367,11 +367,9 @@ using TriangleSample = ConditionalLightSample;
             sample = LightSampler::evaluate_hit_point(surface.position, point, emission, two_sided);
         };
     };
-    if (ctx.environment_index != InvalidUI32) {
-        $if(index == ctx.environment_index) {
-            sample = LightSampler::evaluate_miss_point(point, emission, environment_ray_distance);
-        } $else { area_sample(); };
-    } else area_sample();
+    $if(ctx.has_environment && index == ctx.environment_index) {
+        sample = LightSampler::evaluate_miss_point(point, emission, environment_ray_distance);
+    } $else { area_sample(); };
     return sample;
 }
 
@@ -426,10 +424,10 @@ struct ResolvedLight {
         light_index = select(base == InvalidUI32, base, base + hit.prim_id);
         uv = make_float2(hit.bary.y, 1.f - hit.bary.x - hit.bary.y);
     } $else {
-        if (ctx.environment_index != InvalidUI32) {
+        $if(ctx.has_environment) {
             light_index = ctx.environment_index;
             uv = environment_uv(direction);
-        }
+        };
     };
     return make_uint4(light_index, hit.prim_id, as<uint>(uv.x), as<uint>(uv.y));
 }

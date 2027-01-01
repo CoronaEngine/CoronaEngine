@@ -197,6 +197,24 @@ int main() {
     CHECK(rejected.actor == 0 && rejected.follow_up_rejected);
     CHECK(transform_count() == baseline);
     queue.clear();
+
+    // One free slot cannot accept two actors. Neither entity nor a prefix may survive.
+    filler.resize(queue.capacity() - 1);
+    CHECK(queue.push_batch(filler));
+    bool batch_rejected = false;
+    const auto failed = Ecs::request_create_actor_batch(
+        std::vector<Ecs::CreateActorBundlePayload>(2),
+        [&](const auto& handles) {
+            std::vector<SceneCommand> commands;
+            for (const auto& entry : handles) {
+                commands.push_back({scene_handle, SceneCommandKind::AddActor, entry.actor});
+            }
+            return queue.push_batch(commands);
+        }, &batch_rejected);
+    CHECK(failed.empty() && batch_rejected);
+    CHECK(queue.size() == filler.size());
+    CHECK(transform_count() == baseline);
+    queue.clear();
     const auto created = Corona::Ecs::request_create_actor_bundle(std::move(bundle));
     CHECK(created.actor != 0);
     const auto initial = SharedDataHub::instance().transform_view(created.transform);

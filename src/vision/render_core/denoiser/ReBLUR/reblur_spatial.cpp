@@ -323,7 +323,7 @@ void spatial_filter(Var<Dispatch> &p, uint stage, bool temporal_stabilization,
 }
 } // namespace
 
-PassShader compile_classify(Device &device) {
+KernelJob<PassShader> make_classify() {
     Kernel kernel = [](Var<Dispatch> p) {
         configure_block(8u, 4u);
         auto &c = p.constants;
@@ -350,10 +350,10 @@ PassShader compile_classify(Device &device) {
             TileImage{p.outputs.t0}.write_in_bounds(make_int2(tile), (total == 256u).cast<float>());
         };
     };
-    return device.compile(kernel, "REBLUR-EDSL-ClassifyTiles");
+    return {std::move(kernel), "REBLUR-EDSL-ClassifyTiles"};
 }
 
-PassShader compile_reconstruction(Device &device, bool is_5x5) {
+KernelJob<PassShader> make_reconstruction(bool is_5x5) {
     const char *probe = std::getenv("REBLUR_EDSL_HRD_PROBE");
     const bool hrd_probe = is_5x5 && probe && probe[0] == '1' && probe[1] == '\0';
     Kernel kernel = [is_5x5, hrd_probe](Var<Dispatch> p) {
@@ -472,10 +472,10 @@ PassShader compile_reconstruction(Device &device, bool is_5x5) {
             };
         }
     };
-    return device.compile(kernel, is_5x5 ? "REBLUR-EDSL-HitDistReconstruction5x5" : "REBLUR-EDSL-HitDistReconstruction3x3");
+    return {std::move(kernel), is_5x5 ? "REBLUR-EDSL-HitDistReconstruction5x5" : "REBLUR-EDSL-HitDistReconstruction3x3"};
 }
 
-PassShader compile_prepass(Device &device, bool uniform_material) {
+KernelJob<PassShader> make_prepass(bool uniform_material) {
     const char *probe = std::getenv("REBLUR_EDSL_PREPASS_PROBE");
     const uint prepass_probe = probe && (probe[0] >= '1' && probe[0] <= '4') && probe[1] == '\0'
         ? uint(probe[0] - '0') : 0u;
@@ -483,10 +483,10 @@ PassShader compile_prepass(Device &device, bool uniform_material) {
         configure_block(8u, 16u);
         spatial_filter(p, 0u, true, uniform_material, prepass_probe);
     };
-    return device.compile(kernel, "REBLUR-EDSL-PrePass", uniform_pass_options);
+    return {std::move(kernel), "REBLUR-EDSL-PrePass", uniform_pass_options};
 }
 
-PassShader compile_blur(Device &device, bool post, bool temporal_stabilization, bool uniform_material) {
+KernelJob<PassShader> make_blur(bool post, bool temporal_stabilization, bool uniform_material) {
     Kernel kernel = [post, temporal_stabilization, uniform_material](Var<Dispatch> p) {
         configure_block(8u, 16u);
         if (post) {
@@ -503,6 +503,6 @@ PassShader compile_blur(Device &device, bool post, bool temporal_stabilization, 
     };
     const char *name = post ? (temporal_stabilization ? "REBLUR-EDSL-PostBlur" : "REBLUR-EDSL-PostBlurNoTS")
                             : "REBLUR-EDSL-Blur";
-    return device.compile(kernel, name, uniform_pass_options);
+    return {std::move(kernel), name, uniform_pass_options};
 }
 } // namespace vision::reblur::edsl

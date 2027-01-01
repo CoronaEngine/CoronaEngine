@@ -1,4 +1,5 @@
 #pragma once
+#include "base/scattering/material_program.h"
 
 #include "restir_gi_prefix_storage.h"
 #include "restir_gi_candidate.h"
@@ -250,6 +251,7 @@ struct SharedMaterialInputs {
 // Evaluated at shader construction for both the producer and the consumer.
 // Loading a constant locally costs less than moving it through a screen buffer.
 [[nodiscard]] inline SharedMaterialInputs shared_material_inputs(const Material *material) noexcept {
+    if (material_program(material)) return {};
     if (material->impl_type() != "principled_bsdf") return {};
     const auto graph = [&](const char *name) {
         const auto *slot = material->input_slot(name);

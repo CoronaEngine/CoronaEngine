@@ -161,6 +161,7 @@ struct SceneEntry {
     void set_enabled(bool);
     void set_simulation_enabled(bool);
     std::weak_ptr<ActorEntry> create_actor(const std::string&, const std::string&, ActorDesc);
+    std::vector<std::weak_ptr<ActorEntry>> create_actors(std::vector<ActorDesc> descriptions);
     std::optional<std::weak_ptr<ActorEntry>> actor_by_id(std::int64_t) const;
     std::optional<std::weak_ptr<ActorEntry>> actor_by_guid(const std::string&) const;
     std::weak_ptr<CameraEntry> create_camera(const CameraDesc&);

@@ -1,3 +1,4 @@
+#include "gpu_runtime/material_compile_batch.h"
 #include "relax.h"
 #include "render_core/integrator/restir/gi/restir_gi_denoiser_prepare.h"
 #include "render_core/denoiser/filter_rotation.h"
@@ -130,7 +131,7 @@ void ReLAX::set_stable_planes_enabled(bool enabled) noexcept {
     if (has_prepared_resources()) filter_->prepare(device(), frame_buffer().raytracing_resolution(), enabled ? 3u : 1u);
     filter_->reset(); frame_ = InvalidUI32;
 }
-Shader<void(GuideParam)> ReLAX::compile_guides() {
+void ReLAX::compile_guides() {
     auto &camera = scene().sensor(); auto &sampler = renderer().sampler();
     Kernel guides = [&](Var<GuideParam> p) {
         camera->load_data(); sampler->load_data();
@@ -226,7 +227,7 @@ Shader<void(GuideParam)> ReLAX::compile_guides() {
         };
         field2d_view(p.packed_diffuse).write_at(i, packed_d); field2d_view(p.packed_specular).write_at(i, packed_s);
     };
-    return device().compile(guides, "RELAX-PrepareGuides");
+    ocarina::gpu::MaterialCompileBatch::submit(device(), prepare_guides_, std::move(guides), "RELAX-PrepareGuides", {}, false);
 }
 
 Shader<void(PrefixParam)> ReLAX::compile_prefix(bool compact) {
@@ -365,7 +366,7 @@ void ReLAX::compile() noexcept {
     // Material guide evaluation needs this scene's LUT bindings on both paths.
     Global::SceneGpuContextScope scene_gpu_context{
         scene().geometry().bindless_array(), scene().geometry().gpu_resource()->device()};
-    prepare_guides_ = compile_guides();
+    compile_guides();
     // Specialize the resource layout so the fallback never binds a storage image.
     prepare_prefix_ = compile_prefix(false);
     prepare_compact_prefix_ = compile_prefix(true);

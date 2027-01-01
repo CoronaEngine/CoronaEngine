@@ -274,10 +274,19 @@ struct DestroyEntityPayload {
     bool release_image_lock{false};
 };
 
+/// A single queue entry and completion fence for an ordered set of actor bundles.
+struct CreateActorBatchPayload {
+    std::vector<CreateActorBundlePayload> bundles;
+    std::shared_ptr<std::vector<ActorBundleHandles>> results;
+    using FollowUp = std::function<bool(const std::vector<ActorBundleHandles>&)>;
+    FollowUp after_create{};
+};
+
 using StructuralPayload = std::variant<
     CreateModelResourcePayload, CreateTransformPayload, CreateGeometryPayload,
     CreateMechanicsPayload, CreateOpticsPayload, CreateAcousticsPayload,
-    CreateProfilePayload, CreateActorPayload, CreateActorBundlePayload, CreateCameraPayload,
+    CreateProfilePayload, CreateActorPayload, CreateActorBundlePayload, CreateActorBatchPayload,
+    CreateCameraPayload,
     CreateEnvironmentPayload, CreateScenePayload, CreateImagePayload,
     DestroyEntityPayload>;
 
@@ -363,26 +372,26 @@ struct StructuralCommandKey {
     return to_handle(entity);
 }
 
+inline void rollback_actor_bundle(ActorBundleHandles& handles) noexcept {
+    if (handles.actor != 0) destroy(handles.actor);
+    if (handles.profile != 0) destroy(handles.profile);
+    if (handles.optics != 0) destroy(handles.optics);
+    if (handles.acoustics != 0) destroy(handles.acoustics);
+    if (handles.mechanics != 0) destroy(handles.mechanics);
+    if (handles.geometry != 0) destroy(handles.geometry);
+    if (handles.transform != 0) destroy(handles.transform);
+    if (handles.model_resource != 0) destroy(handles.model_resource);
+    handles = {};
+}
+
 /// 一条 bundle 命令内创建 actor 及其全部子实体。
 /// 依赖顺序：model → transform → geometry → mechanics → acoustics → optics → profile → actor。
 /// 每条 `create_*_entity` 只碰 registry；句柄在创建后立即回填到下一层。任何一步抛异常都把
 /// 已建实体按相反顺序销毁后再抛出，失败请求不会留下半套 actor。
 [[nodiscard]] inline EntityId create_actor_bundle_entity(CreateActorBundlePayload payload) {
     ActorBundleHandles handles;
-    const auto rollback = [&handles]() noexcept {
-        if (handles.actor != 0) destroy(handles.actor);
-        if (handles.profile != 0) destroy(handles.profile);
-        if (handles.optics != 0) destroy(handles.optics);
-        if (handles.acoustics != 0) destroy(handles.acoustics);
-        if (handles.mechanics != 0) destroy(handles.mechanics);
-        if (handles.geometry != 0) destroy(handles.geometry);
-        if (handles.transform != 0) destroy(handles.transform);
-        if (handles.model_resource != 0) destroy(handles.model_resource);
-        handles = {};
-    };
-    const auto require = [&rollback](EntityId handle, const char* what) -> EntityId {
+    const auto require = [](EntityId handle, const char* what) -> EntityId {
         if (handle == 0) {
-            rollback();
             throw std::runtime_error(std::string{"create_actor_bundle: "} + what +
                                      " produced no entity");
         }
@@ -440,7 +449,7 @@ struct StructuralCommandKey {
         // Follow-up work (e.g. scene membership) must see the actor entity and land in this
         // tick boundary; the boundary applies structural commands before scene commands.
         if (payload.after_create && !payload.after_create(handles.actor)) {
-            rollback();
+            rollback_actor_bundle(handles);
             if (payload.handles) payload.handles->follow_up_rejected = true;
             return 0;
         }
@@ -449,7 +458,7 @@ struct StructuralCommandKey {
         SharedDataHub::instance().seed_transform_preview(
             handles.transform, get<ModelTransform>(handles.transform));
     } catch (...) {
-        rollback();
+        rollback_actor_bundle(handles);
         throw;
     }
     if (payload.handles) {
@@ -534,6 +543,45 @@ inline void destroy_entity_owner(DestroyEntityPayload payload) {
 }
 [[nodiscard]] inline EntityId apply_structural_payload(CreateActorBundlePayload& payload) {
     return create_actor_bundle_entity(std::move(payload));
+}
+[[nodiscard]] inline EntityId apply_structural_payload(CreateActorBatchPayload& batch) {
+    if (batch.bundles.empty() || !batch.results || batch.results->size() != batch.bundles.size()) return 0;
+    auto& results = *batch.results;
+    // Defer scene membership until every bundle exists. A failed allocation must
+    // leave neither a published prefix nor a partially populated result.
+    const auto rollback = [&] {
+        for (auto it = results.rbegin(); it != results.rend(); ++it) {
+            if (!it->actor) continue;
+            SharedDataHub::instance().clear_transform_updates(it->transform);
+            rollback_actor_bundle(*it);
+        }
+    };
+    std::vector<std::function<bool(EntityId)>> callbacks;
+    callbacks.reserve(batch.bundles.size());
+    try {
+        for (std::size_t i = 0; i < batch.bundles.size(); ++i) {
+            auto& bundle = batch.bundles[i];
+            callbacks.emplace_back(std::exchange(bundle.after_create, {}));
+            bundle.handles = std::shared_ptr<ActorBundleHandles>(batch.results, &results[i]);
+            (void)create_actor_bundle_entity(std::move(bundle));
+        }
+        for (std::size_t i = 0; i < callbacks.size(); ++i) {
+            if (callbacks[i] && !callbacks[i](results[i].actor)) {
+                rollback();
+                results.front().follow_up_rejected = true;
+                return 0;
+            }
+        }
+        if (batch.after_create && !batch.after_create(results)) {
+            rollback();
+            results.front().follow_up_rejected = true;
+            return 0;
+        }
+    } catch (...) {
+        rollback();
+        throw;
+    }
+    return results.front().actor;
 }
 [[nodiscard]] inline EntityId apply_structural_payload(CreateCameraPayload& payload) {
     return create_camera_entity(std::move(payload));
@@ -1422,6 +1470,20 @@ inline void on_dag_thread_stopping() {
     (void)submit_structural_command(StructuralPayload{std::move(payload)}, what);
     return *handles;
 }
+[[nodiscard]] inline std::vector<ActorBundleHandles> request_create_actor_batch(
+    std::vector<CreateActorBundlePayload> bundles,
+    CreateActorBatchPayload::FollowUp after_create = {}, bool* follow_up_rejected = nullptr) {
+    if (follow_up_rejected) *follow_up_rejected = false;
+    if (bundles.empty()) return {};
+    auto results = std::make_shared<std::vector<ActorBundleHandles>>(bundles.size());
+    CreateActorBatchPayload batch{std::move(bundles), results, std::move(after_create)};
+    if (!submit_structural_command(StructuralPayload{std::move(batch)}, "create_actor_batch")) {
+        if (follow_up_rejected) *follow_up_rejected = results->front().follow_up_rejected;
+        return {};
+    }
+    return std::move(*results);
+}
+
 [[nodiscard]] inline EntityId request_create_camera(CreateCameraPayload payload) {
     return submit_structural_command(StructuralPayload{std::move(payload)}, "create_camera");
 }

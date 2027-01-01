@@ -370,6 +370,11 @@ void DisplaySystem::compose_and_present(Window& window) {
         auto& layer = window.layers[i];
         if (signature.layers[i] != previous.layers[i]) layer.last_change = end;
         layer.reader.presented(signature.layers[i].frame.frame_index);
+        if (signature.layers[i].revision != previous.layers[i].revision &&
+            std::getenv("CORONA_DISPLAY_FIRST_FRAME")) {
+            CFW_LOG_INFO("Display first present layer={} revision={} frame={} extent={}x{}",
+                         i, signature.layers[i].revision, signature.layers[i].frame.frame_index, width, height);
+        }
         if (auto first_present = std::exchange(layer.binding.first_present_ticket, {}))
             first_present->succeed();
     }

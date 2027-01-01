@@ -41,7 +41,9 @@ inline constexpr float NativeMaxRayTravel = 1e15f; // matched Config.h
 }
 
 [[nodiscard]] inline Float4x4 native_closest_with_distance(const RayVar &ray) noexcept {
-    ocarina::Function::current()->require_ray_query_compute_workgroups();
+    // Raygen with inline queries also supports the distance result.
+    auto *fn = ocarina::Function::current();
+    if (fn->ray_callable().empty()) fn->require_ray_query_compute_workgroups();
     Float distance = 0.f;
     const auto hit = Toolkit::geometry().accel().trace_closest(ray, distance);
     Float4x4 result = make_float4x4(0.f);
@@ -61,8 +63,6 @@ template<typename MaterialInputs>
                                                         const SampledWavelengths &swl,
                                                         Float *accepted_t = nullptr) noexcept {
     const auto &geometry = Toolkit::geometry();
-    if (!accepted_t && !materials.has_alpha_tested())
-        return geometry.trace_closest(input);
     RayVar ray = input;
     TriangleHitVar hit;
     $loop {
@@ -100,8 +100,10 @@ template<typename MaterialInputs>
                                           const MaterialInputs &materials,
                                           const SampledWavelengths &swl) noexcept {
     RayVar ray = native_visibility_ray(it, target);
-    if (!materials.has_alpha_tested()) return Toolkit::geometry().trace_occlusion(ray);
-    return native_trace_closest(ray, materials, swl)->is_hit();
+    Bool occluded;
+    $if(materials.has_alpha_tested()) { occluded = native_trace_closest(ray, materials, swl)->is_hit(); }
+    $else { occluded = Toolkit::geometry().trace_occlusion(ray); };
+    return occluded;
 }
 
 }// namespace vision::restir_gi
