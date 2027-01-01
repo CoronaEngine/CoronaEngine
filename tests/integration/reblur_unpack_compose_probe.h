@@ -154,8 +154,11 @@ inline void check(Device &device, Stream &stream) {
         layer_compact_guides[layer].upload_immediately(compact_bytes.data());
     }
     batch_raw_d.upload_immediately(batch_raw_values_d.data()); batch_raw_s.upload_immediately(batch_raw_values_s.data());
-    auto deferred_pack = compile_pack(device);
-    auto batch_unpack = compile_unpack_batch(device);
+    auto compile_pass = [&](const auto &job) {
+        return device.compile(job.kernel, job.name, job.options);
+    };
+    auto deferred_pack = compile_pass(make_pack());
+    auto batch_unpack = compile_pass(make_unpack_batch());
     std::vector<float4> expected_d(n * 3u), expected_s(n * 3u), got_d(n * 3u), got_s(n * 3u);
     std::vector<float4> expected_total(n), got_total(n);
     uint variants = 0u;
@@ -166,8 +169,8 @@ inline void check(Device &device, Stream &stream) {
         else DynamicBufferLayoutCodec<Guide>::encode(guides.data(), n, guide_bytes, {}, DynamicBufferLayout::SOA);
         auto guide_buffer = device.create_byte_buffer(guide_bytes.size(), "compose probe guide SOA");
         guide_buffer.upload_immediately(guide_bytes.data());
-        auto unpack = compile_unpack(device, compact_guide);
-        auto fused = compile_unpack_and_compose(device, compact_guide);
+        auto unpack = compile_pass(make_unpack(compact_guide));
+        auto fused = compile_pass(make_unpack_and_compose(compact_guide));
         for (uint layers : {1u, 3u}) for (uint alias : {0u, 1u, 2u, 3u}) for (float factor : {0.f, .3f, 1.f}) {
             const uint last = layers - 1u;
             std::vector<float4> initial_d(n * 3u), initial_s(n * 3u);
@@ -322,7 +325,7 @@ inline void check(Device &device, Stream &stream) {
                 RestirComposeParam planes;
                 planes.headers = headers.descriptor(); planes.bypass = bypass.view(0u, n).descriptor();
                 planes.output = actual_total.descriptor();
-                auto restir = compile_unpack_restir(device);
+                auto restir = compile_pass(make_unpack_restir());
                 stream << headers.upload(branches.data())
                        << actual_d.upload(initial_d.data()) << actual_s.upload(initial_s.data());
                 for (uint layer = 0u; layer < layers; ++layer) {
