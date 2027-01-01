@@ -22,7 +22,7 @@ ProviderRegistry& registry() {
 }
 
 bool is_optional_system_bit(std::uint32_t bit) {
-    return bit == kEngineSystemUi || bit == kEngineSystemHtml || bit == kEngineSystemScript;
+    return bit == kEngineSystemUi || bit == kEngineSystemPresentation || bit == kEngineSystemScript;
 }
 
 }  // namespace

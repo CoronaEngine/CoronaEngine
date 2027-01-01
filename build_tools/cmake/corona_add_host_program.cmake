@@ -64,6 +64,7 @@ function(corona_add_host_program)
     # Ocarina resolves its Slang modules relative to the host executable.
     horizon_install_runtime_deps(${HOST_NAME})
     corona_install_runtime_deps(${HOST_NAME})
+    horizon_install_vulkan_runtime(${HOST_NAME})
     corona_copy_runtime_files(corona-gpu-runtime ${HOST_NAME})
     corona_copy_runtime_files(assimp::assimp ${HOST_NAME})
 

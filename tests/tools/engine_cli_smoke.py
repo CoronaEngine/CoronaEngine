@@ -28,7 +28,10 @@ def verify(executable: Path, editor: bool):
         return
     assert isinstance(json.loads(run("--mcp-status")), list)
     run("--mcp-port", "65536", expected=2)
+    assert "--python-expr" in run("--help")
     run("--python-expr", "pass", "--frames", "5", expected=2)
+    run("--python-expr", "pass", "--python-expr", "pass", expected=2)
+    run("--python-expr", "import os; os.environ['CORONA_CLI_OK']='1'; raise ValueError()", expected=1)
     schema = json.loads(run("--api-schema"))
     assert "transform" in schema["types"]["Actor"]["properties"]
     assert "engine.create_scene" in schema["functions"]

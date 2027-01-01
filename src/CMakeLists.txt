@@ -42,14 +42,9 @@ add_library(corona_editor_reflection STATIC EXCLUDE_FROM_ALL host/editor_reflect
 add_library(corona::editor_reflection ALIAS corona_editor_reflection)
 target_link_libraries(corona_editor_reflection PUBLIC corona::javascript_binding PRIVATE corona::reflection)
 
-if(CORONA_ENABLE_CEF)
-    add_subdirectory(host/html)
-endif()
+corona_add_plugins()
 if(CORONA_ENABLE_UI)
     add_subdirectory(host/ui)
-endif()
-if(CORONA_ENABLE_PYTHON)
-    add_subdirectory(host/script)
 endif()
 
 

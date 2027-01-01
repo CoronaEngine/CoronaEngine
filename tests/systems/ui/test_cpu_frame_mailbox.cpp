@@ -72,17 +72,23 @@ void single_slot_retirement() {
 void lifetime_and_rebinding() {
     CpuFrameReader reader;
     CpuFrameRef held;
+    CpuFrameSource source;
     {
         CpuFrameMailbox old(view), current({view.slot, view.generation + 1});
         reader = old.acquire_reader();
-        reader = current.acquire_reader();
+        source = current.frame_source();
+        reader = CpuFrameReader::claim(source);
+        check(!current.acquire_reader(), "source and producer acquired the same slot");
         check(bool(old.acquire_reader()), "move assignment leaked old binding");
         check(current.publish(image(1, reader.view())), "new generation rejected");
         held = reader.take_latest();
         check(held && current.publish(image(2, reader.view())), "latest publication failed");
     }
+    check(!CpuFrameReader::claim(source), "closed producer allowed a new reader");
     check(reader.closed() && !reader.take_latest() && !reader.peek_latest() &&
           held->bgra[0] == 1, "producer destruction broke reader lifetime");
+    reader.reset();
+    check(source.expired() && !CpuFrameReader::claim(source), "expired source retained the slot");
 }
 
 void cross_thread_delivery() {

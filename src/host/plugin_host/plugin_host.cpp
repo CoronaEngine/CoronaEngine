@@ -314,7 +314,7 @@ extern "C" abi_status ABI_CALL host_register_system_provider(
     if (provider->bit == SYSTEM_UI && (!provider->pump_update || !provider->pump_is_running))
         return ABI_INVALID_ARGUMENT;
     if (provider->bit != kEngineSystemScript && provider->bit != kEngineSystemUi &&
-        provider->bit != kEngineSystemHtml && provider->bit != kEngineSystemExtension) {
+        provider->bit != kEngineSystemPresentation && provider->bit != kEngineSystemExtension) {
         return ABI_UNSUPPORTED;
     }
     if (provider->bit == SYSTEM_EXTENSION &&

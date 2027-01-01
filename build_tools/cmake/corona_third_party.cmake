@@ -278,12 +278,6 @@ if(MSVC)
 endif()
 unset(_corona_saved_cxx_flags)
 
-set(NB_CREATE_INSTALL_RULES OFF CACHE BOOL "" FORCE)
-set(NB_USE_SUBMODULE_DEPS ON CACHE BOOL "" FORCE)
-set(NB_TEST OFF CACHE BOOL "" FORCE)
-add_subdirectory("${CORONA_THIRD_PARTY_DIR}/nanobind"
-    "${CMAKE_BINARY_DIR}/third_party/nanobind" EXCLUDE_FROM_ALL)
-
 corona_third_party_require("enet/CMakeLists.txt")
 add_subdirectory("${CORONA_THIRD_PARTY_DIR}/enet"
     "${CMAKE_BINARY_DIR}/third_party/enet" EXCLUDE_FROM_ALL)

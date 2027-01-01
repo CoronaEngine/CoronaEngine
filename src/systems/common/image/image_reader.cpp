@@ -1,6 +1,6 @@
 #include "image_reader.h"
 #include <systems/common/cpu_frame_mailbox.h>
-#include <diagnostics/ui_frame_trace.h>
+#include <shared/presentation/ui_frame_trace.h>
 #include <stdexcept>
 
 namespace Corona {
@@ -25,7 +25,7 @@ struct ImageReadState {
                           static_cast<std::uint32_t>(next->height)};
             stats.consumer = std::this_thread::get_id();
             ++stats.count;
-            stats.bytes += next->bgra.size();
+            stats.bytes += next->pixels().size();
             Diagnostics::trace_ui_frame("dag_receive", next->view, next->sequence, next->width, next->height);
             pending = std::move(next);
         }
@@ -43,7 +43,7 @@ struct ImageReadState {
             queue.wait(last_read.serial ? last_read : upload);
         }
         // copyFrom stages the bytes synchronously. Keep pending on failure.
-        upload = queue.stream() << target.copyFrom(frame.bgra.data()) << Gpu::commit();
+        upload = queue.stream() << target.copyFrom(frame.pixels().data()) << Gpu::commit();
         texture = std::move(target);
         last_read = {};
         metadata = {frame.sequence, width, height, 0, 0, 0, 0,
@@ -58,7 +58,7 @@ struct ImageReadState {
 ImageReader::ImageReader(const ImageSource& source) {
     auto state = std::make_shared<ImageReadState>();
     if (const auto* cpu = std::get_if<ImageSource::Cpu>(&source.slot_)) {
-        state->cpu = CpuFrameReader::claim(cpu->lock());
+        state->cpu = CpuFrameReader::claim(*cpu);
         if (!state->cpu) return;
     } else if (const auto* gpu = std::get_if<ImageSource::Gpu>(&source.slot_)) {
         auto slot = gpu->lock();

@@ -2,6 +2,7 @@
 #include <diagnostics/verbose_logging.h>
 #include <host/host_modules.h>
 #include <host/single_process.h>
+#include <atomic>
 #include <chrono>
 #include <thread>
 #include <horizon/core/logging.h>
@@ -29,6 +30,10 @@
 
 // 全局引擎实例指针，用于信号处理。引擎本身由 SDK 持有，这里只是取地址。
 static Corona::Sdk::Engine* g_engine = nullptr;
+
+static void ABI_CALL command_success(void* user) {
+    static_cast<std::atomic<bool>*>(user)->store(true);
+}
 
 #ifdef _WIN32
 void log_signal_stack_trace() {
@@ -125,7 +130,7 @@ int main(int argc, char* argv[]) {
         return 2;
     }
 
-#if CORONA_CLI_EDITOR && CORONA_ENABLE_CEF && CORONA_ENABLE_UI
+#if CORONA_CLI_EDITOR && CORONA_ENABLE_UI
     if (cli.schema) {
         try {
             if (!Corona::Host::register_modules(&launch_error, false)) throw std::runtime_error(launch_error);
@@ -139,9 +144,6 @@ int main(int argc, char* argv[]) {
         }
     }
 #endif
-    if (!cli.headless) {
-        if (const auto code = Corona::Host::bootstrap_process(argc, argv)) return *code;
-    }
 
     // Horizon now leaves output configuration to the application.
     const auto now = std::time(nullptr);
@@ -219,12 +221,19 @@ int main(int argc, char* argv[]) {
 
     g_engine = &engine;
 
+    // Service storage outlives the workers and shutdown_plugins().
+    std::atomic<bool> command_succeeded{false};
+    const corona_script_command command{
+        cli.provider.c_str(), cli.script.empty() ? nullptr : cli.script.c_str(),
+        cli.expression.empty() ? nullptr : cli.expression.c_str(), &command_succeeded,
+        command_success};
     std::string plugin_error;
     if (cli.headless) {
-        std::erase_if(startup.plugins, [&](const auto& plugin) { return !cli.python() || plugin.name != "python"; });
+        Corona::Startup::select_headless_plugins(startup, cli.provider);
     }
     if (!Corona::Host::register_modules(&plugin_error, !cli.headless) ||
-        !Corona::Host::load_plugins(startup, &plugin_error)) {
+        !Corona::Host::load_plugins(startup, &plugin_error, argc, argv,
+                                   cli.script_command() ? &command : nullptr)) {
         CFW_LOG_ERROR("[Main] Failed to register host modules or load plugins: {}", plugin_error);
         CFW_LOG_FLUSH();
         Corona::Host::shutdown_plugins();
@@ -238,13 +247,14 @@ int main(int argc, char* argv[]) {
 
     desc.systems = Corona::Host::engine_system_mask();
     if (cli.needs_plugin() &&
-        !(desc.systems & Corona::Sdk::kSystemScript)) {
-        std::fprintf(stderr, "CoronaEngine: this option requires the Python plugin\n");
+        !Corona::Host::has_plugin_system(Corona::Sdk::kSystemScript, cli.provider)) {
+        std::fprintf(stderr, "CoronaEngine: this option requires a script provider\n");
         Corona::Host::shutdown_plugins();
         std::_Exit(EXIT_FAILURE);
     }
     if (cli.headless) {
-        desc.systems &= Corona::Sdk::kSystemMechanics | Corona::Sdk::kSystemGeometry | Corona::Sdk::kSystemScript;
+        desc.systems &= Corona::Sdk::kSystemMechanics | Corona::Sdk::kSystemGeometry |
+                        Corona::Sdk::kSystemScript | Corona::Sdk::kSystemExtension;
     }
 
     // 注册信号处理器
@@ -287,7 +297,22 @@ int main(int argc, char* argv[]) {
     // needs to yield and observe shutdown events.
     CFW_LOG_INFO("[Main] Starting single-process host loop");
     int result = 0;
-    if (cli.headless && !cli.python()) {
+    // Only the graphical editor can remain interactive without its script loop.
+    const bool script_required = !CORONA_CLI_EDITOR || cli.headless || cli.game ||
+        !Corona::GameLaunch::game_project_directory().empty() ||
+        !(desc.systems & Corona::Sdk::kSystemUi);
+    auto consume_failures = [&] {
+        const auto failed = Corona::Host::poll_plugin_failures();
+        const bool script_failed = (failed.systems & Corona::Sdk::kSystemScript) != 0;
+        if (!failed.required && !script_failed) return false;
+        if (!failed.required && !script_required && !cli.needs_plugin()) {
+            CFW_LOG_ERROR("[Main] Script runtime stopped. Editor remains open without scripting.");
+            return false;
+        }
+        result = EXIT_FAILURE;
+        return true;
+    };
+    if (cli.headless && !cli.script_command()) {
         try {
             Corona::Host::Cli::run_native(engine, cli);
         } catch (const std::exception& e) {
@@ -296,6 +321,10 @@ int main(int argc, char* argv[]) {
         }
     } else {
         while (!engine.should_exit()) {
+            if (consume_failures()) {
+                engine.request_exit();
+                break;
+            }
             engine.poll_host();
             if (engine.should_exit()) break;
             if (cli.headless || !engine.pump_ui()) std::this_thread::sleep_for(std::chrono::milliseconds(16));
@@ -308,14 +337,10 @@ int main(int argc, char* argv[]) {
     CFW_LOG_INFO("[Main] Shutting down engine...");
 
     engine.shutdown();
-    if (cli.python()) {
-#ifdef _WIN32
-        wchar_t flag[2]{};
-        result = GetEnvironmentVariableW(L"CORONA_CLI_OK", flag, 2) == 1 && flag[0] == L'1' ? 0 : 1;
-#else
-        result = Corona::GameLaunch::environment("CORONA_CLI_OK") == "1" ? 0 : 1;
-#endif
-    }
+    // A concurrent exit request can win the race with a worker failure. Check
+    // once more after joining workers, before accepting the script result.
+    consume_failures();
+    if (cli.script_command() && !command_succeeded.load()) result = EXIT_FAILURE;
     std::fflush(nullptr);
     g_engine = nullptr;
     Corona::Host::shutdown_plugins();
@@ -331,7 +356,7 @@ int main(int argc, char* argv[]) {
 
     // 跳过 atexit、静态析构与 DLL detach。
     // Windows 上用 TerminateProcess：ExitProcess / return 0 在 DLL detach 时会被
-    // python313.dll 或 libcef.dll 的全局析构/DllMain 阻塞，导致僵尸进程。
+    // 插件依赖库 的全局析构/DllMain 阻塞，导致僵尸进程。
     // POSIX 上用 _Exit，语义相同（不跑 atexit 与静态析构对象）。
     // GPU 设备须已在 engine.shutdown() 中显式释放；若驱动 I/O 已阻塞，
     // 终止请求本身不能保证 GPU 上下文立即回收。

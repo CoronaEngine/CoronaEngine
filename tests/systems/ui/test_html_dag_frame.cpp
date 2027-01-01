@@ -1,8 +1,8 @@
 #include <core/engine.h>
 #include <core/engine_extensions.h>
-#include <host/html/html_host.h>
-#include <host/html/html_service.h>
-#include <host/html/html_system.h>
+#include <html/standalone.h>
+#include <html/html_service.h>
+#include <html/html_system.h>
 #include <host/ui/sdl/sdl_window_manager.h>
 #include <host/ui/ui_host.h>
 #include <host/ui/window_system.h>
@@ -159,7 +159,7 @@ void exercise(EngineRuntime& engine, std::string_view mode) {
     check(Html::register_engine_module(service, HTML_DAG_PAGE), "HTML registration failed");
     check(Systems::UI::register_engine_module(),
           "UI registration failed");
-    auto systems = kEngineSystemHtml | kEngineSystemUi;
+    auto systems = kEngineSystemPresentation | kEngineSystemUi;
     const bool input = mode == "--window-input" || mode == "--player-input";
     if (!input) systems |= kEngineSystemDisplay;
     if (with_scene) systems |= kEngineSystemOptics | kEngineSystemGeometry | kEngineSystemMechanics;

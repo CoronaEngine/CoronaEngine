@@ -8,10 +8,10 @@
 
 #include "../../reflection_ping.h"
 #include <services/reflection/reflection.h>
-#include <host/html/cef/cef_client.h>
-#include <host/html/html_host.h>
-#include <host/html/html_service.h>
-#include <host/html/dynamic_bridge.h>
+#include <html/cef/cef_client.h>
+#include <html/standalone.h>
+#include <html/html_service.h>
+#include <html/dynamic_bridge.h>
 #include "../../html_test_page.h"
 
 #include <include/cef_frame.h>

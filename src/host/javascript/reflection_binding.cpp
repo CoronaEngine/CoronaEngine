@@ -5,7 +5,7 @@
 #include <atomic>
 #include <charconv>
 #include <cmath>
-#include <host/reflection_binding.h>
+#include <abi/reflection_binding.h>
 #include <map>
 #include <memory>
 #include <span>
@@ -16,6 +16,7 @@
 
 namespace Corona::Host::JavaScript {
 namespace {
+namespace Binding = Corona::Abi::Binding;
 using Data = ScriptValue;
 using namespace std::string_view_literals;
 

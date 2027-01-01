@@ -10,7 +10,6 @@ There are exactly two entrypoints, because C++ resolves exactly two names: ``run
 
 import atexit
 import logging
-import os
 import sys
 import threading
 from pathlib import Path
@@ -230,8 +229,9 @@ def loop():
 
     with UiRpc(dispatch, game=game) as rpc:
         # Only bootstrap information crosses the native boundary.
-        os.environ["CORONA_UI_RPC"] = f"{rpc.port}:{rpc.token}"
+        publish = native.require().publish_ui_rpc_endpoint
+        publish(f"{rpc.port}:{rpc.token}")
         try:
             return host_loop.run_loop(_Host, session, phase=phase, drain=rpc.drain)
         finally:
-            os.environ.pop("CORONA_UI_RPC", None)
+            publish("")

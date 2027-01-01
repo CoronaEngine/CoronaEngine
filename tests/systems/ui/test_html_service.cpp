@@ -1,5 +1,5 @@
-#include <host/html/html_host.h>
-#include <host/html/html_service.h>
+#include <html/standalone.h>
+#include <html/html_service.h>
 
 #include <atomic>
 #include <chrono>

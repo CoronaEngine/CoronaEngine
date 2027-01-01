@@ -9,7 +9,6 @@ namespace Corona {
 namespace CpuFrameDetail { struct CpuFrameSlot; }
 namespace Systems::Detail { struct PublishedImageSlot; }
 class ImageReader;
-class CpuFrameMailbox;
 namespace Systems::Detail { class PublishedImage; }
 
 // Safe to copy through a control event. No GPU headers, owning references,
@@ -17,6 +16,9 @@ namespace Systems::Detail { class PublishedImage; }
 class ImageSource {
    public:
     ImageSource() = default;
+    static ImageSource from_cpu(std::weak_ptr<CpuFrameDetail::CpuFrameSlot> slot) {
+        return slot.expired() ? ImageSource{} : ImageSource(std::move(slot));
+    }
     explicit operator bool() const noexcept { return slot_.index() != 0; }
 
     [[nodiscard]] bool same_source(const ImageSource& other) const noexcept {
@@ -29,7 +31,6 @@ class ImageSource {
     }
 
    private:
-    friend class CpuFrameMailbox;
     friend class Systems::Detail::PublishedImage;
     friend class ImageReader;
     using Cpu = std::weak_ptr<CpuFrameDetail::CpuFrameSlot>;

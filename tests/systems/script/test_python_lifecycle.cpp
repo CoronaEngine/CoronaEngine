@@ -1,4 +1,4 @@
-#include <host/script/python/python_lifecycle.h>
+#include <python/python_lifecycle.h>
 
 #include <iostream>
 

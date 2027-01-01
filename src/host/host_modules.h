@@ -1,29 +1,33 @@
 #pragma once
 
+#include <abi/script_services.h>
 #include <host/script_binding.h>
 #include <host/startup_config.h>
 
 #include <cstdint>
-#include <optional>
 #include <string>
 
 namespace Corona::Host {
-
-/// Perform the process-level bootstrap the selected host composition needs
-/// (CEF library load and rejection of helper process arguments). Returns an
-/// exit code when the process must stop here, otherwise nullopt.
-std::optional<int> bootstrap_process(int argc, char* argv[]);
 
 /// Register the dynamic functions and engine system providers of the host.
 /// Must be called before engine.initialize().
 bool register_modules(std::string* error, bool presentation = true);
 
-/// Editor and Player share the same independent HTML and UI providers.
+/// Publish window and application services for graphical sessions.
 bool register_presentation_modules(std::string* error, PageBindings bindings = {});
 
 /// Load configured plugin modules after host modules are registered and before
-/// engine.initialize(). A listed enabled plugin that fails to load fails startup.
-bool load_plugins(const Corona::Startup::StartupConfig& config, std::string* error);
+/// engine.initialize(). Required modules must load with all dependencies.
+bool load_plugins(const Corona::Startup::StartupConfig& config, std::string* error, int argc, char** argv,
+                  const corona_script_command* command);
+struct PluginFaults {
+    std::uint32_t systems{};
+    bool required{};
+};
+/// Includes mandatory service-only plugins, which have no system bit.
+PluginFaults poll_plugin_failures();
+bool has_plugin_system(std::uint32_t systems, std::string_view provider = {});
+void shutdown_modules();
 
 /// Shut down loaded plugins after engine.shutdown(). Modules remain loaded.
 void shutdown_plugins();

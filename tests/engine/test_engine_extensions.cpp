@@ -61,7 +61,7 @@ int main(int argc, char** argv) {
 
     if (argc == 2 && std::string_view(argv[1]) == "--display-only") {
         CHECK(engine_systems_valid(kEngineSystemDisplay));
-        CHECK(engine_systems_valid(kEngineSystemDisplay | kEngineSystemHtml));
+        CHECK(engine_systems_valid(kEngineSystemDisplay | kEngineSystemPresentation));
         CHECK(engine_systems_valid(kEngineSystemDisplay | kEngineSystemUi));
         CHECK(!engine_systems_valid(kEngineSystemDisplay | kEngineSystemOptics));
         CHECK(!engine_systems_valid(kEngineSystemDisplay | kEngineSystemGeometry));

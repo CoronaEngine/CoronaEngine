@@ -2,11 +2,11 @@
 #include <CoronaEngine.h>
 #include <core/engine.h>
 #include <ecs/structural_commands.h>
-#include <host/html/html_host.h>
-#include <host/html/dynamic_bridge.h>
+#include <html/standalone.h>
+#include <html/dynamic_bridge.h>
 #include "../../html_test_page.h"
-#include <host/html/html_service.h>
-#include <host/html/html_system.h>
+#include <html/html_service.h>
+#include <html/html_system.h>
 #include <reflection/registration.h>
 #include <host/editor_reflection.h>
 
@@ -177,7 +177,7 @@ int main(int argc, char* argv[]) {
     auto& engine = Engine::instance();
     EngineDesc desc{};
     corona_engine_desc_default(&desc);
-    desc.systems = kSystemMechanics | kSystemGeometry | kSystemHtml;
+    desc.systems = kSystemMechanics | kSystemGeometry | kSystemPresentation;
     desc.tick_rate = 60;
     if (engine.initialize(desc) != Status::Unsupported) return 1;
     auto service = Corona::Html::create_html_service();

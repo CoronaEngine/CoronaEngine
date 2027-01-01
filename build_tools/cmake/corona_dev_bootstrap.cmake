@@ -41,7 +41,6 @@ function(corona_dev_bootstrap)
         "${CORONA_BUILD_TOOLS_DIR}/build_environment.py"
         "${CORONA_BUILD_TOOLS_DIR}/cmake/corona_third_party.cmake"
         "${CORONA_BUILD_TOOLS_DIR}/cmake/corona_ffmpeg.cmake"
-        "${CORONA_BUILD_TOOLS_DIR}/cmake/corona_cef.cmake"
         "${CORONA_BUILD_TOOLS_DIR}/dev.py"
         "${CORONA_BUILD_TOOLS_DIR}/git_tool.py"
         "${CORONA_BUILD_TOOLS_DIR}/ninja_tool.py"
@@ -112,8 +111,25 @@ function(corona_dev_bootstrap)
         corona_ensure_dev_venv("${CMAKE_CURRENT_SOURCE_DIR}" _corona_dev_python)
 
         message(STATUS "Running CoronaEngine dependency bootstrap...")
+        # Plugin options are cache entries already, even before project().
+        set(_plugin_root "${CMAKE_CURRENT_SOURCE_DIR}/plugins")
+        if(DEFINED CORONA_PLUGIN_ROOT)
+            get_filename_component(_plugin_root "${CORONA_PLUGIN_ROOT}" ABSOLUTE)
+        endif()
+        file(GLOB _plugin_manifests "${_plugin_root}/*/plugin.json")
+        set(_disabled)
+        foreach(_manifest IN LISTS _plugin_manifests)
+            get_filename_component(_directory "${_manifest}" DIRECTORY)
+            get_filename_component(_name "${_directory}" NAME)
+            string(TOUPPER "${_name}" _id)
+            if(DEFINED CORONA_ENABLE_${_id} AND NOT CORONA_ENABLE_${_id})
+                list(APPEND _disabled "${_id}")
+            endif()
+        endforeach()
+        list(JOIN _disabled "," _disabled)
         execute_process(
-            COMMAND "${_corona_dev_python}" "${CORONA_BUILD_TOOLS_DIR}/dev.py" _bootstrap
+            COMMAND "${CMAKE_COMMAND}" -E env "CORONA_PLUGIN_ROOT=${_plugin_root}" "CORONA_DISABLED_PLUGINS=${_disabled}"
+                    "${_corona_dev_python}" "${CORONA_BUILD_TOOLS_DIR}/dev.py" _bootstrap
                     --configuration "${CORONA_DEV_CONFIGURATION}"
                     --target-family "${CORONA_DEV_TARGET_FAMILY}"
             WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"

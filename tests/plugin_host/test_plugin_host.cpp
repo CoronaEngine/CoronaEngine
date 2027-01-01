@@ -588,7 +588,7 @@ int main() {
         } else {
             check(false, "UI must provide a pump");
         }
-        provider.bit = SYSTEM_HTML;
+        provider.bit = SYSTEM_PRESENTATION;
         provider.name = "PluginHTML";
         provider.pump_update = nullptr;
         provider.pump_is_running = nullptr;
@@ -596,7 +596,7 @@ int main() {
         check(publish(context.token(), &provider) == ABI_OK, "HTML provider slot available");
     }
     check(!Corona::has_engine_system_provider(SYSTEM_UI) &&
-          !Corona::has_engine_system_provider(SYSTEM_HTML), "presentation slots reclaimed");
+          !Corona::has_engine_system_provider(SYSTEM_PRESENTATION), "presentation slots reclaimed");
 
     // Extension names are independent of the singleton Script/UI/HTML slots.
     {
@@ -613,7 +613,7 @@ int main() {
         provider.name = "extension.first";
         check(publish(context.token(), &provider) == ABI_OK, "add named system");
         check(publish(context.token(), &provider) != ABI_OK, "reject duplicate system");
-        provider.bit = SYSTEM_HTML;
+        provider.bit = SYSTEM_PRESENTATION;
         check(publish(context.token(), &provider) != ABI_OK, "reject a name reused in another slot");
         provider.bit = SYSTEM_EXTENSION;
         provider.name = "extension.second";

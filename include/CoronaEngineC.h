@@ -110,7 +110,7 @@ typedef struct reflection_value {
 #define SYSTEM_SCRIPT    (1u << 5)
 #define SYSTEM_NETWORK   (1u << 6)
 #define SYSTEM_UI        (1u << 7)
-#define SYSTEM_HTML      (1u << 8)
+#define SYSTEM_PRESENTATION      (1u << 8)
 /* Multiple named systems may share this flag. They run on normal system
  * threads, not on the UI pump. Use a unique, plugin-qualified name. */
 #define SYSTEM_EXTENSION (1u << 9)

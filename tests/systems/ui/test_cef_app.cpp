@@ -1,12 +1,12 @@
-#include <host/html/html_scheduler.h>
+#include <html/html_scheduler.h>
 #include <chrono>
 #include <thread>
-#include <host/html/cef/cef_client.h>
-#include <host/html/cef/cef_osr_mode.h>
-#include <host/html/cef/cef_paths.h>
-#include <host/html/cef/cef_process.h>
-#include <host/html/html_host.h>
-#include <host/html/cef/cef_view.h>
+#include <html/cef/cef_client.h>
+#include <html/cef/cef_osr_mode.h>
+#include <html/cef/cef_paths.h>
+#include <html/cef/cef_process.h>
+#include <html/standalone.h>
+#include <html/cef/cef_view.h>
 
 #include <algorithm>
 #include <array>

@@ -1,6 +1,6 @@
 #pragma once
 
-#include "input.h"
+#include <shared/presentation/window_input.h>
 #include "window_key.h"
 #include "window_ticket.h"
 #include <algorithm>

@@ -23,9 +23,6 @@ include_guard(GLOBAL)
 
 # CoronaEditor is a Git submodule prepared by build_tools/git_submodules.py.
 set(CORONA_EDITOR_SOURCE_DIR "${PROJECT_SOURCE_DIR}/CoronaEditor")
-# The editor's Python runtime is owned by the engine repository; the editor
-# checkout now only provides the Frontend build and shared assets.
-set(CORONA_EMBEDDED_PYTHON_SOURCE_DIR "${PROJECT_SOURCE_DIR}/embedded_python")
 
 function(corona_validate_editor_sources)
     # The editor workspace is only consumed when the editor is built. Validating
@@ -45,15 +42,10 @@ function(corona_validate_editor_sources)
         return()
     endif()
 
-    if(NOT IS_DIRECTORY "${CORONA_EDITOR_SOURCE_DIR}/assets"
-       OR NOT EXISTS "${CORONA_EMBEDDED_PYTHON_SOURCE_DIR}/main.py"
-       OR NOT EXISTS "${CORONA_EMBEDDED_PYTHON_SOURCE_DIR}/requirements.txt")
-        message(FATAL_ERROR
-            "[Corona:Editor] Incomplete workspace at ${CORONA_EDITOR_SOURCE_DIR} or ${CORONA_EMBEDDED_PYTHON_SOURCE_DIR}. "
-            "Run 'python build_tools/dev.py configure'.")
+    if(NOT IS_DIRECTORY "${CORONA_EDITOR_SOURCE_DIR}/assets")
+        message(FATAL_ERROR "[Corona:Editor] Missing assets at ${CORONA_EDITOR_SOURCE_DIR}")
     endif()
     message(STATUS "[Corona:Editor] Source checkout: ${CORONA_EDITOR_SOURCE_DIR}")
-    message(STATUS "[Corona:Editor] Python sources: ${CORONA_EMBEDDED_PYTHON_SOURCE_DIR}")
 endfunction()
 
 # ------------------------------------------------------------------------------
@@ -92,6 +84,13 @@ function(corona_install_corona_editor target_name core_target)
         message(WARNING "[Corona:Editor] No collected editor directories on ${core_target}; skipping copy for ${target_name}.")
         return()
     endif()
+
+    foreach(_plugin IN LISTS CORONA_PLUGIN_NAMES)
+        get_target_property(_sources "${CORONA_PLUGIN_TARGET_${_plugin}}" CORONA_EDITOR_SOURCES)
+        if(_sources)
+            list(APPEND _CORONA_EDITOR_DIRS ${_sources})
+        endif()
+    endforeach()
 
     set(_CORONA_PY_SCRIPT "${CORONA_BUILD_SCRIPTS_DIR}/editor_copy_and_build.py")
     if(NOT CORONA_NODE_DIR OR NOT IS_DIRECTORY "${CORONA_NODE_DIR}")
@@ -135,7 +134,7 @@ function(corona_install_corona_editor target_name core_target)
 
         string(APPEND _SCRIPT_CONTENT
             " --frontend-dir \"%FRONTEND_DIR%\" --node-dir \"${_CORONA_NODE_DIR}\""
-            " --python-dir \"${CORONA_EMBEDDED_PYTHON_SOURCE_DIR}\"\n"
+            "\n"
             "if errorlevel 1 (\n"
             "    echo [Corona:Editor] Failed to install editor resources\n"
             "    exit /b 1\n"
@@ -169,7 +168,7 @@ function(corona_install_corona_editor target_name core_target)
 
         string(APPEND _SCRIPT_CONTENT
             " --frontend-dir \"$FRONTEND_DIR\" --node-dir \"${_CORONA_NODE_DIR}\""
-            " --python-dir \"${CORONA_EMBEDDED_PYTHON_SOURCE_DIR}\"\n"
+            "\n"
             "if [ $? -ne 0 ]; then\n"
             "    echo \"[Corona:Editor] Failed to install editor resources\"\n"
             "    exit 1\n"

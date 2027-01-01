@@ -11,7 +11,7 @@
 #include <stdexcept>
 #include <string_view>
 
-#if CORONA_CLI_EDITOR && CORONA_ENABLE_CEF && CORONA_ENABLE_UI
+#if CORONA_CLI_EDITOR && CORONA_ENABLE_UI
 #include <host/editor_reflection.h>
 #endif
 
@@ -20,10 +20,24 @@ namespace Corona::Host::Cli {
 struct Options {
     bool headless{}, smoke{}, schema{}, mcp{}, game{};
     int frames{}, port{};
-    std::string script, expression, project;
-    bool python() const { return !script.empty() || !expression.empty(); }
-    bool needs_plugin() const { return python() || mcp || !project.empty(); }
+    std::string provider, script, expression, project;
+    bool script_command() const { return !provider.empty(); }
+    bool needs_plugin() const { return script_command() || mcp || !project.empty(); }
 };
+
+// Only enabled modules that opted into script_cli get command-line switches.
+template<class F>
+inline void for_each_script_provider(F visit) {
+#if CORONA_CLI_EDITOR
+    std::string_view names = CORONA_SCRIPT_PLUGINS;
+    while (!names.empty()) {
+        const auto comma = names.find(',');
+        visit(std::string(names.substr(0, comma)));
+        if (comma == names.npos) break;
+        names.remove_prefix(comma + 1);
+    }
+#endif
+}
 
 inline void help() {
     std::puts("CoronaEngine " CORONA_CLI_VERSION R"(
@@ -34,15 +48,13 @@ Usage: corona_engine [options]
   --headless, --background   Geometry + mechanics only, no window or plugins
   --frames N                 Run N headless SDK ticks then exit (default 1)
   --smoke-test               Test scene, actor, transform and deletion headlessly)"
-#if CORONA_CLI_EDITOR && CORONA_ENABLE_CEF && CORONA_ENABLE_UI
+#if CORONA_CLI_EDITOR && CORONA_ENABLE_UI
               R"(
   --api-schema               Print the editor reflection schema as JSON)"
 #endif
 #if CORONA_CLI_EDITOR
               R"(
-Editor options (require the Python plugin):
-  --python FILE              Run a trusted Python file headlessly, then exit
-  --python-expr CODE         Run Python code headlessly, then exit
+Editor options:
   --mcp                      Start the editor with MCP (http://127.0.0.1:8765/mcp)
   --mcp-status               List local HTTP MCP instances as JSON without starting the engine
   --mcp-port PORT            Enable MCP on a specific port (1-65535)
@@ -53,11 +65,11 @@ Exit codes: 0 success, 1 runtime/test failure, 2 invalid arguments.
 Examples:
   corona_engine --smoke-test --frames 30
   corona_engine --headless --frames 120)"
-#if CORONA_CLI_EDITOR
-              R"example(
-  corona_engine --python-expr "import CoronaEngine as ce; print(ce.engine.state().version)")example"
-#endif
     );
+    for_each_script_provider([](const std::string& name) {
+        std::printf("  --%s FILE         Run a trusted script headlessly\n"
+                    "  --%s-expr CODE    Run code headlessly\n", name.c_str(), name.c_str());
+    });
 }
 
 inline int number(std::string_view value, int limit, std::string_view key) {
@@ -121,7 +133,7 @@ inline void list_instances() {
 inline void set_option(const char* name, const std::string& value) {
 #ifdef _WIN32
     if (_wputenv_s(Utils::utf8_to_path(std::string_view(name)).c_str(), Utils::utf8_to_path(value).c_str()) != 0)
-        throw std::runtime_error("Cannot pass option to the Python plugin");
+        throw std::runtime_error("Cannot set editor option");
 #else
     GameLaunch::set_environment(name, value);
 #endif
@@ -145,32 +157,36 @@ inline bool parse(int argc, char** argv, Options& out) {
         else if (arg == "--smoke-test") out.smoke = true;
         else if (key == "--frames") out.frames = number(value(), 2147483647, key);
         else if (key == "--game") { value(); out.game = true; }
-#if CORONA_CLI_EDITOR && CORONA_ENABLE_CEF && CORONA_ENABLE_UI
+#if CORONA_CLI_EDITOR && CORONA_ENABLE_UI
         else if (arg == "--api-schema") out.schema = true;
 #endif
 #if CORONA_CLI_EDITOR
-        else if (key == "--python") out.script = file_path(value(), false);
-        else if (key == "--python-expr") out.expression = value();
         else if (arg == "--mcp-status") { list_instances(); return false; }
         else if (arg == "--mcp") out.mcp = true;
         else if (key == "--mcp-port") { out.port = number(value(), 65535, key); out.mcp = true; }
         else if (key == "--project") out.project = file_path(value(), true);
 #endif
-        else throw std::invalid_argument("Unknown option: " + std::string(arg) + " (see --help)");
+        else {
+            bool matched = false;
+            for_each_script_provider([&](const std::string& name) {
+                const auto flag = "--" + name;
+                if (key != flag && key != flag + "-expr") return;
+                if (out.script_command()) throw std::invalid_argument("Choose one script command");
+                out.provider = name;
+                if (key == flag) out.script = file_path(value(), false);
+                else out.expression = value();
+                matched = true;
+            });
+            if (!matched) throw std::invalid_argument("Unknown option: " + std::string(arg) + " (see --help)");
+        }
     }
-    if (!out.expression.empty() && !out.script.empty())
-        throw std::invalid_argument("Choose --python or --python-expr");
-    if (out.python() && (out.frames || out.smoke))
-        throw std::invalid_argument("Python scripts control their own lifetime; omit --frames and --smoke-test");
-    out.headless |= out.smoke || out.frames || out.python();
+    if (out.script_command() && (out.frames || out.smoke))
+        throw std::invalid_argument("Scripts control their own lifetime. Omit --frames and --smoke-test");
+    out.headless |= out.smoke || out.frames || out.script_command();
     const bool editor = out.mcp || !out.project.empty();
     if (int(out.game) + int(editor) + int(out.headless) + int(out.schema) > 1)
         throw std::invalid_argument("Choose one mode: game, editor, headless or schema");
     if (!out.frames) out.frames = 1;
-    // Never let inherited script options turn a normal launch into code execution.
-    set_option("CORONA_CLI_OK", "0");
-    set_option("CORONA_CLI_SCRIPT", out.script);
-    set_option("CORONA_CLI_EXPR", out.expression);
     set_option("CORONA_CLI_PROJECT", out.project);
     if (!out.headless && !out.schema && !out.game) {
         set_option("CORONA_MCP_DISCOVERY", Utils::path_to_utf8(discovery_directory()));

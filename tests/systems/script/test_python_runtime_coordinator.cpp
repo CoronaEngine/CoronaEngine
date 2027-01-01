@@ -1,4 +1,4 @@
-#include <host/script/python/python_runtime_coordinator.h>
+#include <python/python_runtime_coordinator.h>
 
 #include <atomic>
 #include <chrono>

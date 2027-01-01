@@ -63,7 +63,7 @@ std::uint32_t to_runtime_systems(std::uint32_t systems) {
     if ((systems & kSystemScript) != 0) runtime |= Corona::kEngineSystemScript;
     if ((systems & kSystemNetwork) != 0) runtime |= Corona::kEngineSystemNetwork;
     if ((systems & kSystemUi) != 0) runtime |= Corona::kEngineSystemUi;
-    if ((systems & kSystemHtml) != 0) runtime |= Corona::kEngineSystemHtml;
+    if ((systems & kSystemPresentation) != 0) runtime |= Corona::kEngineSystemPresentation;
     if ((systems & kSystemExtension) != 0) runtime |= Corona::kEngineSystemExtension;
     return runtime;
 }
@@ -138,8 +138,8 @@ Status Engine::initialize(const EngineDesc& desc) {
          !Corona::has_engine_system_provider(Corona::kEngineSystemExtension)) ||
         ((desc.systems & kSystemScript) != 0 &&
          !Corona::has_engine_system_provider(Corona::kEngineSystemScript)) ||
-        ((desc.systems & kSystemHtml) != 0 &&
-         !Corona::has_engine_system_provider(Corona::kEngineSystemHtml)) ||
+        ((desc.systems & kSystemPresentation) != 0 &&
+         !Corona::has_engine_system_provider(Corona::kEngineSystemPresentation)) ||
         ((desc.systems & kSystemUi) != 0 &&
          !Corona::has_engine_system_provider(Corona::kEngineSystemUi))) {
         return Status::Unsupported;

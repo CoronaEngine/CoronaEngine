@@ -14,8 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import python_surface
 
 ROOT = Path(__file__).resolve().parents[2]
-SRC = ROOT / "src"
-MODULE = ROOT / "src/host/script/python/corona_engine_module.cpp"
+MODULE = ROOT / "plugins/python/src/python/corona_engine_module.cpp"
 LOADER = "embedded_python/host/native.py"
 MCP_DIR = ROOT / "embedded_python/mcp_server"
 
@@ -50,9 +49,14 @@ BYPASS_SEMANTICS = (
 )
 
 
+def _native_sources(pattern: str):
+    for root in (ROOT / "src", ROOT / "plugins"):
+        yield from root.rglob(pattern)
+
+
 def _discover_binding_sources() -> list[str]:
     found = []
-    for path in sorted(SRC.rglob("*")):
+    for path in sorted(_native_sources("*")):
         if path.suffix not in {".cpp", ".h", ".hpp"} or not path.is_file():
             continue
         if BINDS.search(path.read_text(encoding="utf-8-sig", errors="replace")):
@@ -118,7 +122,7 @@ def test_no_manifest_symbol_survives_in_cpp():
         r"dispatch_method|_invoke_cpp_editor_api|_invoke_cpp_script_api|EditorApiCallbackRegistry)\b"
     )
     hits = []
-    for path in SRC.rglob("*"):
+    for path in _native_sources("*"):
         if path.suffix in {".cpp", ".h"} and path.is_file():
             for symbol in retired.findall(path.read_text(encoding="utf-8-sig", errors="replace")):
                 hits.append(f"{path.relative_to(ROOT)}:{symbol}")
@@ -140,7 +144,7 @@ def test_the_python_face_does_not_bypass_the_dynamic_registry():
     assert not offenders, f"Python references retired scene operations or manifest APIs: {offenders}"
 
     for retired in ("cef_scene_operations.h", "editor_operation_table.h"):
-        assert not list(SRC.rglob(retired)), f"{retired} came back"
+        assert not list(_native_sources(retired)), f"{retired} came back"
 
 
 def test_mcp_uses_reflected_objects_without_string_dispatch():

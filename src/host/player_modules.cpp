@@ -1,6 +1,5 @@
 #include <services/reflection/registry.h>
 #include <host/host_modules.h>
-#include <host/plugin_host/plugin_host.h>
 
 #include <reflection/registration.h>
 
@@ -8,15 +7,6 @@
 #include <utility>
 
 namespace Corona::Host {
-namespace {
-
-PluginHost& process_plugin_host() {
-    static PluginHost host;
-    return host;
-}
-
-}  // namespace
-
 bool register_modules(std::string* error, bool presentation) {
     auto& registry = Reflection::runtime_registry();
     if (!Corona::Sdk::SceneReflection::install(registry)) {
@@ -31,12 +21,7 @@ bool register_modules(std::string* error, bool presentation) {
     return true;
 }
 
-bool load_plugins(const Corona::Startup::StartupConfig& config, std::string* error) {
-    return process_plugin_host().load(config.plugins, error);
-}
-
-void shutdown_plugins() {
-    process_plugin_host().shutdown();
+void shutdown_modules() {
     Reflection::runtime_registry().close();
     Corona::Sdk::SceneReflection::uninstall();
 }

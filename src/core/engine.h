@@ -19,7 +19,7 @@ inline constexpr std::uint32_t kEngineSystemAcoustics = 1u << 4;
 inline constexpr std::uint32_t kEngineSystemScript = 1u << 5;
 inline constexpr std::uint32_t kEngineSystemNetwork = 1u << 6;
 inline constexpr std::uint32_t kEngineSystemUi = 1u << 7;
-inline constexpr std::uint32_t kEngineSystemHtml = 1u << 8;
+inline constexpr std::uint32_t kEngineSystemPresentation = 1u << 8;
 inline constexpr std::uint32_t kEngineSystemExtension = 1u << 9;
 
 /// The scene stack: everything the SDK needs to hold scene data and simulate it.
@@ -30,7 +30,7 @@ inline constexpr std::uint32_t kEngineSystemsScene =
 inline constexpr std::uint32_t kEngineSystemsDefault =
     kEngineSystemsScene | kEngineSystemDisplay | kEngineSystemScript | kEngineSystemNetwork |
     kEngineSystemUi;
-inline constexpr std::uint32_t kEngineSystemsAll = kEngineSystemsDefault | kEngineSystemHtml | kEngineSystemExtension;
+inline constexpr std::uint32_t kEngineSystemsAll = kEngineSystemsDefault | kEngineSystemPresentation | kEngineSystemExtension;
 
 struct EngineOptions {
     std::uint32_t systems{kEngineSystemsDefault};

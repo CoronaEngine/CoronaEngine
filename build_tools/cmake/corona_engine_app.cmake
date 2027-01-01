@@ -113,6 +113,8 @@ function(corona_add_engine_app)
             "${APP_SOURCE_DIR}/host/main.cpp"
             "${APP_SOURCE_DIR}/host/startup_config.cpp"
             "${APP_SOURCE_DIR}/host/host_modules.cpp"
+            "${APP_SOURCE_DIR}/host/presentation.cpp"
+            "${APP_SOURCE_DIR}/host/application_services.cpp"
             "${_corona_host_composition}"
         COPY_ASSETS
     )
@@ -137,55 +139,21 @@ function(corona_add_engine_app)
         corona::engine
         corona::reflection
         corona::host::plugin_host
+        corona_window_protocol
         nlohmann_json::nlohmann_json
     )
     if(CORONA_ENABLE_UI)
         target_link_libraries(corona_engine PRIVATE corona::system::ui)
     endif()
-    if(CORONA_ENABLE_CEF)
-        target_link_libraries(corona_engine PRIVATE corona::html)
-        if(BUILD_CORONA_EDITOR AND CORONA_ENABLE_UI)
-            target_link_libraries(corona_engine PRIVATE corona::editor_reflection)
-        endif()
-        corona_install_cef_runtime(corona_engine)
+    if(BUILD_CORONA_EDITOR AND CORONA_ENABLE_UI)
+        target_link_libraries(corona_engine PRIVATE corona::editor_reflection)
     endif()
+    corona_deploy_plugins(corona_engine)
     target_compile_definitions(corona_engine PRIVATE
         CORONA_CLI_VERSION="${PROJECT_VERSION}"
         CORONA_CLI_EDITOR=$<BOOL:${BUILD_CORONA_EDITOR}>
         CORONA_ENABLE_UI=$<BOOL:${CORONA_ENABLE_UI}>
-        CORONA_ENABLE_CEF=$<BOOL:${CORONA_ENABLE_CEF}>
     )
-
-    set(_corona_startup_plugin_args)
-    if(CORONA_ENABLE_PYTHON AND TARGET corona_python_plugin)
-        list(APPEND _corona_startup_plugin_args
-            "-DPLUGIN_ARGS=name=python,path=plugins/python/corona_python_plugin")
-    endif()
-    add_custom_target(corona_engine_startup_config
-        COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:corona_engine>"
-        COMMAND ${CMAKE_COMMAND}
-            "-DSTARTUP_CONFIG_SOURCE=${PROJECT_SOURCE_DIR}/CoronaEngine.default.json"
-            "-DSTARTUP_CONFIG_DESTINATION=$<TARGET_FILE_DIR:corona_engine>/CoronaEngine.json"
-            "-DPYTHON_EXECUTABLE=${Python_EXECUTABLE}"
-            ${_corona_startup_plugin_args}
-            -P "${CORONA_BUILD_TOOLS_DIR}/cmake/corona_seed_startup_config.cmake"
-        VERBATIM
-    )
-    add_dependencies(corona_engine corona_engine_startup_config)
-
-    if(CORONA_ENABLE_PYTHON AND TARGET corona_python_plugin)
-        # The plugin and its runtime are a dynamic module loaded by the host at
-        # startup; keep the host link graph free of Python/Script libraries.
-        add_dependencies(corona_engine corona_python_plugin)
-        add_custom_command(TARGET corona_engine POST_BUILD
-            COMMAND ${CMAKE_COMMAND} -E make_directory
-                "$<TARGET_FILE_DIR:corona_engine>/plugins/python"
-            COMMAND ${CMAKE_COMMAND} -E copy_directory
-                "$<TARGET_FILE_DIR:corona_python_plugin>"
-                "$<TARGET_FILE_DIR:corona_engine>/plugins/python"
-            VERBATIM
-        )
-    endif()
 
     # Dynamically loaded MODULE libraries are absent from TARGET_RUNTIME_DLLS
     # of the executable. Deploy them and their dependencies explicitly.
@@ -219,12 +187,6 @@ function(corona_add_engine_app)
     # corona_add_host_program already deploys the installed Horizon Slang
     # builtins beside the executable via horizon_install_runtime_deps().
     add_dependencies(corona_engine corona_engine_vision_runtime)
-
-    add_custom_command(TARGET corona_engine POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E rm -f
-                "$<TARGET_FILE_DIR:corona_engine>/cef_subprocess.exe"
-        VERBATIM
-    )
 
     # FFmpeg still needs the explicit call: its ABI-versioned DLLs are UNKNOWN
     # IMPORTED targets reached through a private link chain, which

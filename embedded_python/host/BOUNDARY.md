@@ -8,9 +8,9 @@
 | `bootstrap.py` | 一次性初始化（`sys.path`、日志、关停钩子）与两个入口 `run` / `loop` |
 | `lifecycle.py` | `CoronaEditor` 状态机、`faulthandler` 看门狗、单帧 `update_runtime` |
 | `loop.py` | 帧循环：轮询 `should_stop`、60 Hz tick、空闲睡眠、退出时 shutdown |
-| `native.py` | 唯一的 C++ 边界：模块加载、`dynamic_call`、`dynamic_functions`、`should_stop` |
+| `native.py` | 唯一的 C++ 边界：模块加载、反射 SDK、`should_stop` |
 | `logging.py` | 日志级别映射、`send_log` handler、stdout/stderr 接管 |
-| `mcp.py` | 可选：按工具栏开关或 `CORONA_MCP` 管理 FastMCP 线程；工具只经 `bridge.py` |
+| `mcp.py` | 可选：按工具栏开关或 `CORONA_MCP` 管理 FastMCP 线程 |
 
 ## 规则
 
@@ -22,7 +22,7 @@
   不允许"每帧异常"或"静默空转"。
 - **不吞异常**：循环只在 `finally` 里做 shutdown；`update_runtime` 抛出的异常照常上抛。
 - **不持场景**：宿主不 import `bridge/`，也不缓存场景值。`mcp.py` 管理服务生命周期，导入的是
-  `mcp_server/`，工具层自己去调 `bridge.py`。
+  `mcp_server/`，工具层使用共享接口注册表和反射 SDK。
 - **MCP 是可选旁路**：默认不启动；通过工具栏或 `CORONA_MCP` 启动 daemon 线程，默认在
   `127.0.0.1:8765` 上服务 HTTP（编辑器没有干净的 stdio 协议流：`sys.stdout` 被日志接管，
   C++ 日志也占控制台）。启动失败会更新工具栏状态并记录

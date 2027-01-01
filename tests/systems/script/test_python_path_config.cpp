@@ -1,7 +1,7 @@
 
-#include <host/script/python/python_path_config.h>
-#include <host/script/plugin_paths.h>
-#include <host/script/plugin_runtime.h>
+#include <python/python_path_config.h>
+#include <plugin_paths.h>
+#include <plugin_runtime.h>
 #include <utils/path_utils.h>
 #include <utils/runtime_paths.h>
 

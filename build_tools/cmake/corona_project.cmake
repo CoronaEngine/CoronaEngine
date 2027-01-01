@@ -15,9 +15,10 @@ if(BUILD_CORONA_TESTING)
     enable_testing()
 endif()
 
+include(corona_plugins)
 include(corona_editor)              # Consume the editor workspace prepared by bootstrap
 corona_validate_editor_sources()
-include(corona_python)              # Embedded Python discovery and dependency checks
+include(corona_python)              # Build-time Python interpreter
 include(corona_nodejs)              # Install/check editor Node.js in the same Conda environment
 include(corona_msvc_dependencies)   # Stable Ninja header tracking across console encodings
 include(corona_compile_config)      # Compiler settings, standards, and shared definitions
@@ -26,7 +27,7 @@ include(corona_ffmpeg)              # corona::ffmpeg + resource runtime DLL copy
 include(corona_add_system)          # Helper for adding system modules
 include(corona_add_host_program)    # Shared setup for example and consumer executables
 include(corona_runtime_deps)        # Runtime dependency collection and copy helpers
-include(corona_cef)
+option(CORONA_ENABLE_UI "Build native window support" ON)
 
 # ------------------------------------------------------------------------------
 # Subdirectories

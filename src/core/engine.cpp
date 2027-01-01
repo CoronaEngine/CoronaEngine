@@ -521,8 +521,8 @@ bool EngineRuntime::register_systems(std::uint32_t systems) {
     }
 
     // Presentation owns its event loop outside the scene DAG. Only UI supplies the presentation pump.
-    if ((systems & kEngineSystemHtml) != 0) {
-        presentation_system_ = create_engine_system(kEngineSystemHtml, nullptr);
+    if ((systems & kEngineSystemPresentation) != 0) {
+        presentation_system_ = create_engine_system(kEngineSystemPresentation, nullptr);
         if (!presentation_system_) {
             CFW_LOG_CRITICAL(
                 "[Engine] presentation system was requested but no presentation host module is registered");

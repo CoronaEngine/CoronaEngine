@@ -41,10 +41,6 @@ if(TARGET corona_html_service)
     endfunction()
 
     corona_add_html_test(corona_html_service_tests HtmlServiceTests test_html_service.cpp)
-    if(WIN32)
-        # Pause the actual CEF UI worker for the deterministic mailbox saturation test.
-        target_include_directories(corona_html_service_tests PRIVATE ${CEF_INCLUDE_DIR} ${CEF_ROOT})
-    endif()
     if(WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux")
         # CEF can only initialize once per process. Give each scenario its own invocation.
         corona_add_html_test(corona_html_single_process_tests HtmlSingleProcessTests test_html_single_process.cpp)
@@ -127,6 +123,7 @@ if(TARGET corona_html_service)
         test_cef_app.cpp
         test_cef_lifecycle.cpp
     )
+    target_include_directories(corona_cef_app_tests PRIVATE ${PROJECT_SOURCE_DIR}/src/utils)
     if(WIN32)
         add_test(NAME CefLifecycleTests COMMAND corona_cef_app_tests --cef-lifecycle-test)
         add_test(NAME CefEarlyCloseTests COMMAND corona_cef_app_tests --cef-lifecycle-test --close-before-created)
@@ -138,8 +135,6 @@ if(TARGET corona_html_service)
     add_test(NAME HtmlPanelBridgeTests COMMAND corona_cef_dynamic_binding_tests --panel-bridge)
     set_tests_properties(HtmlPanelBridgeTests PROPERTIES RUN_SERIAL TRUE TIMEOUT 45)
     foreach(target IN ITEMS corona_cef_dynamic_binding_tests corona_cef_app_tests)
-        target_include_directories(${target} PRIVATE
-            ${PROJECT_SOURCE_DIR}/src/host/html ${CEF_INCLUDE_DIR} ${CEF_ROOT})
         target_link_libraries(${target} PRIVATE corona::reflection Horizon::logging)
     endforeach()
 
@@ -149,10 +144,10 @@ if(TARGET corona_html_service)
 
     add_executable(corona_cef_popup_overlay_tests
         test_cef_popup_overlay.cpp
-        ${PROJECT_SOURCE_DIR}/src/host/html/cef/popup_overlay.cpp
+        ${CORONA_PLUGIN_ROOT}/cef/html/cef/popup_overlay.cpp
     )
     target_include_directories(corona_cef_popup_overlay_tests
-        PRIVATE ${PROJECT_SOURCE_DIR}/src ${PROJECT_SOURCE_DIR}/src/host/html
+        PRIVATE ${PROJECT_SOURCE_DIR}/src/shared ${CORONA_PLUGIN_ROOT}/cef ${CORONA_PLUGIN_ROOT}/cef/html
     )
     add_test(NAME CefPopupOverlayTests COMMAND corona_cef_popup_overlay_tests)
 endif()

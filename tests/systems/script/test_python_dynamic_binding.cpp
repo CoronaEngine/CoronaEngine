@@ -6,7 +6,7 @@
 #include <Python.h>
 #include "../../reflection_ping.h"
 #include <host/plugin_host/plugin_host.h>
-#include <host/script/plugin_runtime.h>
+#include <plugin_runtime.h>
 #include <services/host_services/input_queue.h>
 #include <nanobind/nanobind.h>
 

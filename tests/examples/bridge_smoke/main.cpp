@@ -1,10 +1,10 @@
 // Exercise the same asynchronous reflection binding used by the editor.
 #include <CoronaEngine.h>
-#include <host/html/cef/cef_client.h>
-#include <host/html/html_host.h>
+#include <html/cef/cef_client.h>
+#include <html/standalone.h>
 #include <reflection/registration.h>
 #include <host/editor_reflection.h>
-#include <host/html/dynamic_bridge.h>
+#include <html/dynamic_bridge.h>
 #include "../../html_test_page.h"
 
 #include <include/cef_command_line.h>

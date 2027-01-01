@@ -1,8 +1,8 @@
 // Exercise the real V8 promise bridge without SDL, Python or a scene.
 #include <concurrency/thread_pool.h>
-#include <host/html/html_host.h>
-#include <host/html/dynamic_bridge.h>
-#include <host/html/html_service.h>
+#include <html/standalone.h>
+#include <html/dynamic_bridge.h>
+#include <html/html_service.h>
 #include <host/javascript/reflection_binding.h>
 #include <nlohmann/json.hpp>
 #include <services/reflection/api.h>

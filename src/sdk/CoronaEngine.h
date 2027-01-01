@@ -445,7 +445,7 @@ inline constexpr std::uint32_t kSystemScript = 1u << 5;  ///< embedded Python (m
 inline constexpr std::uint32_t kSystemNetwork = 1u << 6;
 inline constexpr std::uint32_t kSystemUi = 1u << 7;    ///< SDL window and input routing
 inline constexpr std::uint32_t kSystemExtension = 1u << 9;  ///< Named plugin systems
-inline constexpr std::uint32_t kSystemHtml = 1u << 8;  ///< Offscreen presentation service
+inline constexpr std::uint32_t kSystemPresentation = 1u << 8;  ///< Offscreen presentation service
 
 inline constexpr std::uint32_t kSystemsScene =
     kSystemGeometry | kSystemMechanics | kSystemOptics | kSystemAcoustics;

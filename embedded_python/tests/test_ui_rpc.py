@@ -80,16 +80,40 @@ def test_editor_loop_publishes_endpoint_and_releases_it(monkeypatch):
     from host import bootstrap
 
     monkeypatch.setattr(bootstrap, "_game_runtime", None)
-    monkeypatch.delenv("CORONA_UI_RPC", raising=False)
+    from types import SimpleNamespace
+    published = []
+    monkeypatch.setenv("CORONA_UI_RPC", "inherited")
+    monkeypatch.setattr(bootstrap.native, "require", lambda: SimpleNamespace(
+        publish_ui_rpc_endpoint=published.append))
+
     def run_loop(engine, session, *, phase, drain):
-        port, token = os.environ["CORONA_UI_RPC"].split(":")
+        port, token = published[-1].split(":")
         assert int(port) > 0 and len(token) == 64
         assert drain.__self__.thread.is_alive()
         return "stopped"
 
     monkeypatch.setattr(bootstrap.host_loop, "run_loop", run_loop)
     assert bootstrap.loop() == "stopped"
-    assert "CORONA_UI_RPC" not in os.environ
+    assert published[-1] == ""
+    assert os.environ["CORONA_UI_RPC"] == "inherited"
+
+
+def test_editor_loop_revokes_endpoint_on_failure(monkeypatch):
+    from types import SimpleNamespace
+    from host import bootstrap
+
+    published = []
+    monkeypatch.setattr(bootstrap, "_game_runtime", None)
+    monkeypatch.setattr(bootstrap.native, "require", lambda: SimpleNamespace(
+        publish_ui_rpc_endpoint=published.append))
+
+    def fail(*args, **kwargs):
+        raise RuntimeError("loop stopped")
+
+    monkeypatch.setattr(bootstrap.host_loop, "run_loop", fail)
+    with pytest.raises(RuntimeError, match="loop stopped"):
+        bootstrap.loop()
+    assert len(published) == 2 and published[0] and published[-1] == ""
 
 
 def test_disconnected_page_cannot_leave_queued_writes():
@@ -122,7 +146,6 @@ def test_bounded_queue_rejects_excess_work():
 
 
 def test_game_loop_dispatches_only_game_methods(monkeypatch):
-    import os
     from host import bootstrap
     import signals
 
@@ -130,12 +153,14 @@ def test_game_loop_dispatches_only_game_methods(monkeypatch):
     from types import SimpleNamespace
     monkeypatch.setattr(bootstrap, "_game_runtime", SimpleNamespace(exiting=False))
     engine = SimpleNamespace(state=lambda: SimpleNamespace(should_exit=False))
-    monkeypatch.setattr(bootstrap.native, "require", lambda: SimpleNamespace(engine=engine))
+    published = []
+    monkeypatch.setattr(bootstrap.native, "require", lambda: SimpleNamespace(
+        engine=engine, publish_ui_rpc_endpoint=published.append))
     monkeypatch.setattr(signals, "dispatch", lambda name, params: calls.append(name) or {"state": "playing"})
 
     def run_loop(engine, session, *, phase, drain):
         server = drain.__self__
-        assert os.environ["CORONA_UI_RPC"] == f"{server.port}:{server.token}"
+        assert published[-1] == f"{server.port}:{server.token}"
         with client(server) as ws:
             send(ws, "project.save", 1)
             assert json.loads(ws.recv(2))["error"]["code"] == -32601
@@ -152,7 +177,7 @@ def test_game_loop_dispatches_only_game_methods(monkeypatch):
     monkeypatch.setattr(bootstrap.host_loop, "run_loop", run_loop)
     assert bootstrap.loop() == "stopped"
     assert calls == ["game.info"]
-    assert "CORONA_UI_RPC" not in os.environ
+    assert published[-1] == ""
 
 
 def test_quitting_game_skips_frame_and_duplicate_cleanup(monkeypatch):

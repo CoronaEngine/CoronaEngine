@@ -7,7 +7,7 @@
 #include <host/plugin_host/plugin_host.h>
 #include <reflection/registration.h>
 #include <services/reflection/reflection.h>
-#include <host/script/plugin_runtime.h>
+#include <plugin_runtime.h>
 
 #include <Python.h>
 

@@ -1,6 +1,6 @@
-#include <host/html/html_host.h>
-#include <host/html/html_service.h>
-#include <host/html/html_system.h>
+#include <html/standalone.h>
+#include <html/html_service.h>
+#include <html/html_system.h>
 #include <host/ui/window_system.h>
 #include <host/ui/sdl/sdl_window_manager.h>
 

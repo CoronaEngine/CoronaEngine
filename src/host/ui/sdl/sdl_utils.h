@@ -1,6 +1,6 @@
 #pragma once
 
-#include <systems/common/window/input.h>
+#include <shared/presentation/window_input.h>
 
 #include <SDL3/SDL.h>
 

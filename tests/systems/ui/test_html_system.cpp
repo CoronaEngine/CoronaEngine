@@ -1,8 +1,8 @@
 #include <core/engine.h>
 #include <core/engine_extensions.h>
-#include <host/html/html_host.h>
-#include <host/html/html_service.h>
-#include <host/html/html_system.h>
+#include <html/standalone.h>
+#include <html/html_service.h>
+#include <html/html_system.h>
 #include <kernel/system/i_system_context.h>
 #include <kernel/system/system_base.h>
 
@@ -56,7 +56,7 @@ void exercise(EngineRuntime& engine, bool fail_ui) {
         ui->service = service;
         check(register_engine_system_provider({
             .bit = kEngineSystemUi, .name = "UI", .create = [ui] { return ui; }}), "UI registration failed");
-        check(!engine.initialize({.systems = kEngineSystemHtml | kEngineSystemUi}), "UI failure ignored");
+        check(!engine.initialize({.systems = kEngineSystemPresentation | kEngineSystemUi}), "UI failure ignored");
         check(ui->retired && ui->view && ui->retired.slot == ui->view.slot &&
               ui->retired.generation != ui->view.generation, "HTML did not reissue the reserved slot");
         auto events = service->drain_events();
@@ -68,7 +68,7 @@ void exercise(EngineRuntime& engine, bool fail_ui) {
         check(!service->create_view({.url = "about:blank"}), "HTML still running after UI failure");
         return;
     }
-    check(engine.initialize({.systems = kEngineSystemHtml}), "HTML-only initialization failed");
+    check(engine.initialize({.systems = kEngineSystemPresentation}), "HTML-only initialization failed");
     auto* manager = engine.system_manager();
     check(manager != nullptr, "missing SystemManager");
     auto html = manager->get_system("HTML");

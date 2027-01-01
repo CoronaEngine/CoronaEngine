@@ -179,16 +179,12 @@ add_test(NAME SdkSceneTests COMMAND corona_sdk_scene_tests)
 
 if(CORONA_ENABLE_PYTHON)
 # End-to-end: the Python wrapper package drives the scene SDK through the dynamic registry.
-if(NOT Python_BASE_PREFIX)
-    message(FATAL_ERROR
-        "[tests/sdk] SdkPythonBridgeTests needs Python_BASE_PREFIX (corona_python.cmake) to point "
-        "the embedded interpreter at its standard library")
-endif()
+get_target_property(Python_BASE_PREFIX corona_python_paths CORONA_PYTHON_PREFIX)
 add_executable(corona_sdk_python_smoke_tests test_python_sdk_smoke.cpp)
 target_link_libraries(corona_sdk_python_smoke_tests PRIVATE
     corona::sdk_full
     CoronaEngine
-    Python::Python
+    corona_python_embed
     corona_python_plugin_core
     corona::host::plugin_host
 )
@@ -216,11 +212,6 @@ set_tests_properties(SdkPythonBridgeTests PROPERTIES TIMEOUT 120)
 
 # End-to-end: the project service opens a project archive, the engine builds the scene, and a live
 # edit travels back through project.save into the same archive.
-if(NOT Python_BASE_PREFIX)
-    message(FATAL_ERROR
-        "[tests/sdk] SdkProjectServiceTests needs Python_BASE_PREFIX (corona_python.cmake) to point "
-        "the embedded interpreter at its standard library")
-endif()
 add_executable(corona_sdk_project_service_tests test_project_service_e2e.cpp)
 target_include_directories(corona_sdk_project_service_tests PRIVATE ${PROJECT_SOURCE_DIR}/include ${PROJECT_SOURCE_DIR}/src)
 target_link_libraries(corona_sdk_project_service_tests PRIVATE
@@ -228,7 +219,7 @@ target_link_libraries(corona_sdk_project_service_tests PRIVATE
     corona::reflection
     corona::sdk_full
     CoronaEngine
-    Python::Python
+    corona_python_embed
     corona_python_plugin_core
     corona::host::plugin_host
 )

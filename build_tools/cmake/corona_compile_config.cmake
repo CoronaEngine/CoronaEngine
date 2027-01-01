@@ -57,46 +57,6 @@ set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 # ------------------------------------------------------------------------------
-# Helper: render a CMake path as a C string literal body
-#
-# `corona_c_string_path(INPUT out_var)`
-#
-# CMake always stores paths with forward slashes, but a literal handed to Win32
-# through std::filesystem is expected in native form, so Windows also gets the
-# separator conversion. POSIX keeps its forward slashes and only needs escaping;
-# converting them would produce paths like "\usr\local" that no runtime accepts.
-# ------------------------------------------------------------------------------
-function(corona_c_string_path INPUT OUT_VAR)
-    set(_val "${INPUT}")
-
-    if(WIN32)
-        string(REPLACE "/" "\\" _val "${_val}")
-    endif()
-
-    # Escape for a C string literal: backslashes first, then quotes.
-    string(REPLACE "\\" "\\\\" _val "${_val}")
-    string(REPLACE "\"" "\\\"" _val "${_val}")
-
-    set(${OUT_VAR} "${_val}" PARENT_SCOPE)
-endfunction()
-
-# ------------------------------------------------------------------------------
-# Python path macro definitions
-#
-# CPython's on-disk layout is platform-specific; corona_python_layout owns the
-# definition (and corona_runtime_deps uses the same one for deployment, so the
-# two cannot drift). The version comes from the interpreter find_package(Python)
-# already resolved.
-# ------------------------------------------------------------------------------
-include("${CMAKE_CURRENT_LIST_DIR}/corona_python_layout.cmake")
-
-set(_CORONA_PY_VERSION "${Python_VERSION_MAJOR}.${Python_VERSION_MINOR}")
-corona_python_layout(_CORONA_PY_HOME _CORONA_PY_STDLIB_REL _CORONA_PY_EXT_MODULES_REL)
-
-corona_c_string_path("${_CORONA_PY_HOME}" _CORONA_PY_HOME_ESC)
-corona_c_string_path("${_CORONA_PY_VERSION}" _CORONA_PY_VERSION_ESC)
-
-# ------------------------------------------------------------------------------
 # Global compile definitions
 # ------------------------------------------------------------------------------
 add_compile_definitions(
@@ -107,11 +67,6 @@ add_compile_definitions(
     ENTT_ID_TYPE=uint64_t
 
     ENTT_USE_ATOMIC
-
-    CORONA_PYTHON_HOME_DIR=\"${_CORONA_PY_HOME_ESC}\"
-    $<$<PLATFORM_ID:Windows>:CORONA_PYTHON_STDLIB_REL=\"${_CORONA_PY_STDLIB_REL}\">
-    $<$<PLATFORM_ID:Windows>:CORONA_PYTHON_EXT_MODULES_REL=\"${_CORONA_PY_EXT_MODULES_REL}\">
-    CORONA_PYTHON_VERSION=\"${_CORONA_PY_VERSION_ESC}\"
 )
 
 if(CORONA_BUILD_HARDWARE)
