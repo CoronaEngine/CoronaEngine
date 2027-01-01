@@ -275,6 +275,33 @@ def import_scene(path):
         }
 
 
+def _model_sources(root, source):
+    # Legacy models can live directly in assets/. Prune generated output before
+    # descending so even a previously expanded store is never enumerated.
+    index, store, _ = asset_store.asset_layout(root)
+    files = [source]
+    pending = [source.parent]
+    while pending:
+        folder = pending.pop()
+        for item in folder.iterdir():
+            if item in (source, index, store):
+                continue
+            if item.is_dir():
+                if folder == root and item.name.startswith(".asset-stage-"):
+                    continue
+                # Don't follow directory links or Windows junctions back into the store.
+                if item.resolve() == item:
+                    pending.append(item)
+            elif item.is_file():
+                if item.is_symlink():
+                    target = item.resolve()
+                    if target == index or target.is_relative_to(store):
+                        continue
+                files.append(item)
+    return [{"relative": item.relative_to(source.parent).as_posix(), "source": str(item)}
+            for item in sorted(files, key=lambda item: (item != source, item.as_posix()))]
+
+
 def persist_asset_routes(project_root, actors):
     """Copy every referenced model into the project's content-addressed asset store.
 
@@ -285,15 +312,18 @@ def persist_asset_routes(project_root, actors):
     """
     root = Path(project_root).resolve()
     manifest = asset_store._read_manifest(root, allow_missing=True)
+    published = {}
+    before = len(manifest["bundles"])
     listed = {entry["path"] for bundle in manifest["bundles"]
               for entry in bundle.get("files", [])}
     for actor in actors:
         route = str(actor.get("route") or "")
         if not route:
             continue
-        source = Path(route)
-        if not source.is_absolute():
-            source = (root / source).resolve()
+        source = (root / route).resolve()
+        if source in published:
+            actor["route"] = published[source]
+            continue
         if not source.is_file():
             continue
         relative = source.relative_to(root).as_posix() if source.is_relative_to(root) else ""
@@ -301,20 +331,13 @@ def persist_asset_routes(project_root, actors):
             actor["route"] = relative
             continue
         try:
-            files = sorted(
-                (item for item in source.parent.rglob("*") if item.is_file()),
-                key=lambda item: (item != source, item.as_posix()),
-            )
-            sources = [{
-                "relative": item.relative_to(source.parent).as_posix(),
-                "source": str(item),
-            } for item in files]
+            sources = _model_sources(root, source)
             bundle = asset_store._stage_bundle(root, manifest, "Models", sources, [])
         except (OSError, ValueError) as error:
             raise BridgeError("SAVE_FAILED", f"cannot publish asset {source}: {error}") from error
-        actor["route"] = bundle["main"]
+        actor["route"] = published[source] = bundle["main"]
         listed.update(entry["path"] for entry in bundle.get("files", []))
-    if manifest["bundles"]:
+    if len(manifest["bundles"]) != before:
         asset_store._publish(root, manifest)
     return actors
 
