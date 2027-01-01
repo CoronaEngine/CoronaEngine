@@ -83,20 +83,12 @@ class VisionPaperPass {
         up_ = ktm::normalize(camera.world_up);
         pending_ = {};
 
-        const bool native_resolution = input == requested;
-        has_atmosphere = vision_lighting_mode(environment) == VisionLightingMode::Atmosphere;
-        if (native_resolution && !paired && !has_atmosphere) {
-            mob_.reset();
-            // Leave the bridge on the framebuffer's own display source.
-            presented = {};
-            return;
-        }
-
         const auto source = fb->display_source_buffer();
         auto guides = fb->prepare_screen_storage(::vision::FrameBuffer::motion_guides,
                                                  ocarina::make_uint2(1u), sizeof(ocarina::float4));
         Frame frame{input, shared_vision_buffer(source), guides.native()};
         Commands commands;
+        has_atmosphere = vision_lighting_mode(environment) == VisionLightingMode::Atmosphere;
         if (has_atmosphere) {
             if (!atmosphere_) {
                 atmosphere_ = std::make_unique<Atmosphere>();

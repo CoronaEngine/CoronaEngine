@@ -70,7 +70,6 @@
 #include "base/sensor/sensor.h"
 #include "gpu_runtime/runtime.h"
 #include "vision/vision_geometry_adapter.h"
-#include "vision/vision_material_adapter.h"
 #include "vision/vision_geometry_sync_policy.h"
 #include "vision/vision_skinning_bridge.h"
 #include "vision/vision_camera_adapter.h"
@@ -690,7 +689,6 @@ struct OpticsSystem::VisionPipelineRuntime {
     uint64_t scene_gpu_transform_version{0};
     bool engine_geometry_ready{false};
     bool engine_geometry_available{false};
-    bool waiting_for_initial_imports{false};
     bool participating_media{false};
     std::shared_ptr<const nlohmann::json> authored_media;
     std::size_t applied_signature{0};
@@ -700,7 +698,6 @@ struct OpticsSystem::VisionPipelineRuntime {
     std::unique_ptr<Vision::VisionSkinningBridge> skinning;
     std::vector<Vision::VisionInstanceTransform> instance_transforms;
     Vision::VisionMaterialBindings material_bindings;
-    Vision::StandardMaterialSlots standard_materials;
     std::unordered_set<EntityId> maskable_optics;
     bool transforms_pending{};
     bool visibility_pending{};
@@ -876,13 +873,11 @@ struct OpticsSystem::VisionPipelineRuntime {
     void reset_pipeline(ocarina::SP<vision::Pipeline> next_pipeline,
                         Corona::CameraVisionRenderMode next_mode) {
         commit_and_clear_contexts();
-        standard_materials.clear();
         pipeline = std::move(next_pipeline);
         mode = next_mode;
         scene_gpu_transform_version = 0;
         engine_geometry_ready = false;
         engine_geometry_available = false;
-        waiting_for_initial_imports = false;
         geometry_debounce.reset();
         engine_lighting.reset();
         next_geometry_retry = {};
@@ -1795,9 +1790,7 @@ void OpticsSystem::shutdown() {
 
 std::size_t OpticsSystem::compute_vision_scene_signature(const SceneDevice* locked_scene,
                                                         const VisionPipelineRuntime* runtime,
-                                                        bool use_bound_materials,
-                                                        bool* imports_pending) const {
-    if (imports_pending) *imports_pending = false;
+                                                        bool use_bound_materials) const {
     // Lightweight per-frame change detector. Traverses the same hierarchy as
     // build_vision_geometry (enabled scene �� actor �� profile �� optics �� geometry)
     // and folds the topology/transform/material-relevant fields into one hash.
@@ -1872,9 +1865,6 @@ std::size_t OpticsSystem::compute_vision_scene_signature(const SceneDevice* lock
                     mix(static_cast<std::size_t>(model->model_id));
                     // Refresh residency when Vision visits the model, once per scene traversal.
                     if (model->model_id) Resource::ResourceManager::get_instance().touch(model->model_id);
-                }
-                if (imports_pending && geom->gpu_build_state == GeometryDevice::GpuBuildState::PendingImport) {
-                    *imports_pending = true;
                 }
                 mix(static_cast<std::size_t>(geom->gpu_build_state));
                 mix(geom->mesh_handles.size());
@@ -1980,11 +1970,6 @@ Vision::VisionBuildResult OpticsSystem::rebuild_vision_scene(VisionPipelineRunti
         result = Vision::build_vision_geometry(scene, runtime.authored_media.get(),
                                                runtime.engine_geometry_available ? &runtime.material_bindings : nullptr);
         if (!result.complete()) return result;
-        if (!runtime.standard_materials.empty()) {
-            runtime.standard_materials.clear();
-            scene.material_registry().remove_unused_elements();
-        }
-        runtime.standard_materials = Vision::prepare_standard_materials(scene);
         if (runtime.scene_resource && !result.materials_only) {
             sync_logical_instances_from_pipeline_scene(*runtime.scene_resource, scene);
         }
@@ -2070,9 +2055,7 @@ void OpticsSystem::sync_vision_dynamic_scene(VisionPipelineRuntime& runtime) {
 
 void OpticsSystem::sync_vision_scene_topology(VisionPipelineRuntime& runtime) {
     if (!vision_initialized_) return;
-    bool imports_pending = false;
-    const std::size_t sig = compute_vision_scene_signature(nullptr, &runtime, false,
-        runtime.waiting_for_initial_imports ? &imports_pending : nullptr);
+    const std::size_t sig = compute_vision_scene_signature(nullptr, &runtime);
     const bool revision_changed = sig != runtime.pending_signature;
     if (revision_changed) {
         // Substitute the published overrides only on a dirty frame. A simultaneous
@@ -2109,20 +2092,13 @@ void OpticsSystem::sync_vision_scene_topology(VisionPipelineRuntime& runtime) {
         return;
     }
     const auto now = std::chrono::steady_clock::now();
-    // A batch can expose the camera before its CPU imports finish. Raster uploads
-    // keep changing the signature even when Vision can already use every mesh.
-    // Trigger one early attempt, retaining the complete-snapshot check below.
-    const bool first_imports_ready = runtime.waiting_for_initial_imports && !imports_pending;
-    if (!first_imports_ready &&
-        (now < runtime.next_geometry_retry || !runtime.geometry_debounce.poll(revision_changed, now))) return;
-    if (first_imports_ready) runtime.waiting_for_initial_imports = false;
+    if (now < runtime.next_geometry_retry || !runtime.geometry_debounce.poll(revision_changed, now)) return;
     runtime.geometry_debounce.reset();
     // Staging drops hidden actors. Snapshot the membership it will actually
     // publish, even if the previous runtime retained hidden slots.
     const auto build_signature = compute_vision_scene_signature();
     const auto result = rebuild_vision_scene(runtime);
     if (result.complete()) {
-        runtime.waiting_for_initial_imports = false;
         runtime.applied_signature = build_signature;
         runtime.pending_signature = build_signature;
         runtime.rebuild_retries = 0;
@@ -2326,9 +2302,8 @@ void OpticsSystem::run_vision_frame(uint64_t frame_index,
                 // SSAT and light fields have their own pixel layout and resolve.
                 const bool image_view = runtime.mode != CameraVisionRenderMode::SSAT &&
                                         input_buffer && input_buffer->impl_type() == "normal";
-                const bool mob_fgsr = image_view && env_flag_enabled("CORONA_VISION_MOB_FGSR");
-                const bool upscale = image_view && (camera.vision_super_resolution || mob_fgsr);
-                const bool paired = image_view && (camera.vision_frame_generation || mob_fgsr) && camera.window &&
+                const bool upscale = image_view && camera.vision_super_resolution;
+                const bool paired = image_view && camera.vision_frame_generation && camera.window &&
                                     !screenshot_pending && !camera.vision_accumulation;
                 const auto render_width = upscale ? (camera.width + 1u) / 2u : camera.width;
                 const auto render_height = upscale ? (camera.height + 1u) / 2u : camera.height;
@@ -2829,12 +2804,6 @@ bool OpticsSystem::initialize_engine_built_vision_runtime(VisionPipelineRuntime&
         }
         const auto build_signature = compute_vision_scene_signature();
         auto build_result = Vision::build_vision_geometry(scene, key.authored_media.get());
-        if (std::getenv("CORONA_DISPLAY_FIRST_FRAME")) {
-            CFW_LOG_INFO("Vision initial geometry counts candidates={} instances={} missing={} invalid={} complete={}",
-                         build_result.candidate_count, build_result.instance_count, build_result.skipped_no_data,
-                         build_result.invalid_data, build_result.complete());
-        }
-        auto standard_materials = Vision::prepare_standard_materials(scene);
         sync_logical_instances_from_pipeline_scene(*scene_resource, scene);
 
         const auto env = engine_vision_environment();
@@ -2846,12 +2815,10 @@ bool OpticsSystem::initialize_engine_built_vision_runtime(VisionPipelineRuntime&
         }
 
         runtime.reset_pipeline(std::move(pipeline), key.mode);
-        runtime.standard_materials = std::move(standard_materials);
         runtime.bind_dynamic_geometry(build_result);
         runtime.pipeline->activate_global_context();
         const auto current_signature = compute_vision_scene_signature();
         runtime.engine_geometry_available = build_result.complete();
-        runtime.waiting_for_initial_imports = build_result.skipped_no_data > 0 && !build_result.invalid_data;
         runtime.engine_geometry_ready = build_result.complete() && current_signature == build_signature;
         runtime.engine_lighting = Vision::make_vision_lighting_state(env);
         runtime.applied_signature = build_result.complete() ? build_signature : 0;

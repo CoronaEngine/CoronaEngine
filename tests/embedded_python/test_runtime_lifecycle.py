@@ -6,7 +6,6 @@ state, not dispatch.
 """
 from pathlib import Path
 import sys
-from unittest.mock import Mock
 
 import pytest
 
@@ -55,27 +54,6 @@ def test_start_records_running(host):
 
     assert host._runtime_state == "running"
     assert host._runtime_started is True
-
-
-@pytest.mark.parametrize("already_enabled", [False, True])
-def test_windows_watchdog_only_manages_the_hang_timer(host, tmp_path, monkeypatch, already_enabled):
-    # Isolate the process-wide hooks from pytest's own fault handler.
-    faults = Mock()
-    faults.is_enabled.return_value = already_enabled
-    monkeypatch.setitem(sys.modules, "faulthandler", faults)
-    monkeypatch.setattr(sys, "platform", "win32")
-    monkeypatch.setattr(sys, "executable", str(tmp_path / "corona_engine.exe"))
-
-    host.start_runtime()
-    assert host.update_runtime()
-    output = host._runtime_watchdog_file
-    assert output is not None and not output.closed
-    faults.dump_traceback_later.assert_called_once()
-    assert faults.method_calls[-1][0] == "cancel_dump_traceback_later"
-    host.shutdown_runtime()
-    assert output.closed
-    faults.enable.assert_not_called()
-    faults.disable.assert_not_called()
 
 
 def test_shutdown_is_terminal_and_reuses_its_snapshot(host):

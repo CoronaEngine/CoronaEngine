@@ -183,43 +183,6 @@ void test_a_running_owner_applies_the_request() {
     }
 }
 
-void test_actor_batch_uses_one_request() {
-    using namespace Corona::Ecs;
-    auto& channel = StructuralCommandChannel::instance();
-    channel.on_dag_started();
-    channel.affinity().reset();
-    channel.set_no_progress_budget(1500ms);
-    const auto before = entity_count();
-    const auto requests = channel.stats().requested;
-    CHECK(request_create_actor_batch({}).empty());
-    std::vector<CreateActorBundlePayload> bundles(32);
-    std::vector<Corona::EntityId> added;
-    for (std::size_t i = 0; i < bundles.size(); ++i) {
-        bundles[i].transform.position.x = static_cast<float>(i);
-        bundles[i].after_create = [&](Corona::EntityId actor) { added.push_back(actor); return true; };
-    }
-    std::atomic<bool> stop{false};
-    std::thread owner([&] {
-        while (!stop.load()) {
-            (void)apply_pending_structural_commands();
-            std::this_thread::sleep_for(200us);
-        }
-    });
-    auto handles = request_create_actor_batch(std::move(bundles));
-    stop.store(true);
-    owner.join();
-    CHECK(channel.stats().requested == requests + 1);
-    CHECK(handles.size() == 32);
-    CHECK(added.size() == handles.size());
-    for (std::size_t i = 0; i < handles.size(); ++i) {
-        CHECK(i < added.size() && handles[i].actor == added[i]);
-        CHECK(get<Transform>(handles[i].transform).position.x == static_cast<float>(i));
-        Corona::SharedDataHub::instance().clear_transform_updates(handles[i].transform);
-        rollback_actor_bundle(handles[i]);
-    }
-    CHECK(entity_count() == before);
-}
-
 /// 心跳的契约：**队列为空**的边界也要发心跳。
 ///
 /// 等待方要的是"边界还在推进"，而不是"队列被消费过"。如果心跳只在有命令时才发，
@@ -833,7 +796,6 @@ int main() {
     test_two_frames_is_a_diagnostic_threshold_not_a_wait_limit();
     test_before_assembly_the_calling_thread_applies_directly();
     test_a_running_owner_applies_the_request();
-    test_actor_batch_uses_one_request();
     test_an_empty_tick_boundary_still_publishes_the_heartbeat();
     test_a_stalled_boundary_fails_after_the_no_progress_budget();
     test_stop_settles_waiting_callers_and_rejects_new_requests();

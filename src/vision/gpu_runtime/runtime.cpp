@@ -1,5 +1,4 @@
 #include "runtime.h"
-#include "material_compile_batch.h"
 #include "core/runtime/platform.h"
 #include <cstdlib>
 #include <concurrency/dispatch.h>
@@ -14,11 +13,6 @@ bool ocarina::gpu_pass_profiling_enabled() noexcept {
 }
 
 namespace ocarina::gpu {
-MaterialCompileBatch *&MaterialCompileBatch::current() noexcept {
-    static thread_local MaterialCompileBatch *active = nullptr;
-    return active;
-}
-
 struct PipelineCache {
     string name;
     std::mutex mutex;

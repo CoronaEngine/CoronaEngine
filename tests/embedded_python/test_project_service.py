@@ -84,10 +84,6 @@ class FakeScene:
         self.environment = environment | {"authored_lighting": lighting}
         self.has_authored_lighting = bool(lighting)
 
-    def create_actors(self, descriptions):
-        self.engine.calls.append(("create_actors", len(descriptions)))
-        return [self.create_actor(desc) for desc in descriptions]
-
     def create_actor(self, desc):
         handle = self.engine.allocate()
         self.engine.actors[handle] = desc
@@ -182,26 +178,6 @@ def test_open_builds_the_scene_and_returns_the_mapping(engine, project):
     assert opened["active_camera"] == "second"
     assert engine.scenes[opened["scene"]].active_camera.id == opened["cameras"][1]["camera"]
     assert opened["diagnostics"] == []
-
-
-def test_build_submits_one_ordered_batch_and_applies_matrices(engine, project):
-    parsed = project_service._parse(project)
-    actors = parsed["scene"]["actors"]
-    matrix = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 4, 5, 6, 1]
-    actors.append(dict(actors[0], actor_guid="g2", name="Second", transform={"matrix": matrix}))
-    built = project_service._build(parsed)
-    assert engine.calls == [("create_actors", 2)]
-    assert list(built["actors"]) == ["g1", "g2"]
-    assert engine.actors[built["actors"]["g1"]]["name"] == "Box"
-    assert engine.actors[built["actors"]["g2"]]["matrix"] == matrix
-
-
-def test_incomplete_batch_rolls_back_scene(engine, project, monkeypatch):
-    monkeypatch.setattr(FakeScene, "create_actors", lambda self, descriptions: [])
-    with pytest.raises(BridgeError, match="expected 1 actors") as raised:
-        project_service.open_project(str(project))
-    assert raised.value.code == "ACTOR_CREATE_FAILED"
-    assert engine.scenes == {}
 
 
 def test_open_twice_is_a_conflict(engine, project):

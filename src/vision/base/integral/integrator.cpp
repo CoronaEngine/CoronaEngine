@@ -10,7 +10,6 @@
 #include "base/color/spectrum.h"
 #include "base/scattering/gi_principled_parameters.h"
 #include "base/scattering/gi_ideal_glass.h"
-#include "base/scattering/pt_material_callable.h"
 #include "base/sampler.h"
 #include <cstdlib>
 #include "path_work_capture.h"
@@ -174,9 +173,7 @@ void IlluminationIntegrator::compile_path_tracing(bool lobe_signals) noexcept {
         path_work_counters_ = device().create_buffer<path_cost::PathWorkCounters>(pipeline()->pixel_num(), "Ordinary PT work counters");
         OC_INFO("Path work counts enabled: mode=pt, stride=64, API-level calls");
     }
-    const auto material_source = scene().process_mediums() ? string{} : pt_material_callable(scene(), device());
     Kernel kernel = [&](PTParamVar param) {
-        if (!material_source.empty()) Function::current()->set_ray_callable(material_source);
         Env::instance().clear_global_vars();
         Uint2 pixel = dispatch_idx().xy();
         Bool sample_pixel = true;

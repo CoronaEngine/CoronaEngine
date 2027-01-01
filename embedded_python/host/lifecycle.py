@@ -123,20 +123,20 @@ class CoronaEditor:
     def _cancel_runtime_watchdog(cls):
         import faulthandler
 
-        output = cls._runtime_watchdog_file
-        if output is None:
-            return
         try:
-            faulthandler.cancel_dump_traceback_later()
-            if sys.platform != "win32" and faulthandler.is_enabled():
+            if faulthandler.is_enabled():
+                faulthandler.cancel_dump_traceback_later()
                 faulthandler.disable()
         finally:
+            output = cls._runtime_watchdog_file
             cls._runtime_watchdog_file = None
-            output.close()
+            if output is not None:
+                output.flush()
+                output.close()
 
     @classmethod
     def _disarm_runtime_watchdog(cls):
-        """Cancel the hang timer, keeping its file open.
+        """Cancel the hang timer, keeping the crash handler and its file open.
 
         The loop sleeps between frames, so the timer may cover only the work region. Closing
         the file here would reopen and log it again on every frame; ``_cancel_runtime_watchdog``
@@ -145,8 +145,7 @@ class CoronaEditor:
         import faulthandler
 
         try:
-            # is_enabled() tracks the crash handler, independently of the timer.
-            if cls._runtime_watchdog_file is not None:
+            if faulthandler.is_enabled():
                 faulthandler.cancel_dump_traceback_later()
         except Exception:
             logger.debug("event=runtime.watchdog.disarm_failed", exc_info=True)
@@ -165,11 +164,7 @@ class CoronaEditor:
                 output_path.parent.mkdir(parents=True, exist_ok=True)
                 cls._runtime_watchdog_file = output_path.open(
                     "a", encoding="utf-8", buffering=1)
-                # Windows file dialogs raise handled UI Automation RPC exceptions.
-                # CPython's process-wide exception hook can crash while walking
-                # Python frames on those native threads. The hang timer needs no hook.
-                if sys.platform != "win32":
-                    faulthandler.enable(file=cls._runtime_watchdog_file, all_threads=True)
+                faulthandler.enable(file=cls._runtime_watchdog_file, all_threads=True)
                 logger.info("event=runtime.watchdog.armed path=%s", output_path)
             faulthandler.cancel_dump_traceback_later()
             faulthandler.dump_traceback_later(

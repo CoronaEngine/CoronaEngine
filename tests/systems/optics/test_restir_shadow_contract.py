@@ -56,7 +56,6 @@ struct Interaction{Float3 pos,ng;
  static Float3 custom_offset_ray_origin(Float3 p,Float3 n,Float3 w){return offset_ray_origin(p,n*select(dot(n,w)>0,1.f,-1.f));}};
 __TWO_SIDED_FLAG__
 struct Context{
- bool has_environment=true;
  uint environment_index=2;
  bool has_two_sided_emitters=false;
  struct Primitives{

@@ -202,7 +202,7 @@ Float3 temporal_environment(Float3 rf0, Float nov, Float roughness) {
 }
 }
 
-KernelJob<PassShader> make_temporal(bool uniform_material) {
+PassShader compile_temporal(Device &device, bool uniform_material) {
     const char *probe = std::getenv("REBLUR_EDSL_TA_PROBE");
     const char *blend = std::getenv("REBLUR_EDSL_TA_BLEND_PROBE");
     const bool ta_blend_probe = probe && std::string_view(probe) == "1" && blend && std::string_view(blend) == "1";
@@ -703,10 +703,10 @@ KernelJob<PassShader> make_temporal(bool uniform_material) {
             };
         }
     };
-    return {std::move(kernel), "REBLUR-EDSL-TemporalAccumulation", uniform_pass_options};
+    return device.compile(kernel, "REBLUR-EDSL-TemporalAccumulation", uniform_pass_options);
 }
 
-KernelJob<PassShader> make_stabilization(bool has_base_color_metalness) {
+PassShader compile_stabilization(Device &device, bool has_base_color_metalness) {
     const char *probe = std::getenv("REBLUR_EDSL_EDGE_PROBE");
     const bool edge_probe = probe && std::string_view(probe) == "1";
     const bool xvirtual_chain_probe = probe && std::string_view(probe) == "4";
@@ -934,6 +934,6 @@ KernelJob<PassShader> make_stabilization(bool has_base_color_metalness) {
         }
 
     };
-    return {std::move(kernel), "REBLUR-EDSL-TemporalStabilization", uniform_pass_options};
+    return device.compile(kernel, "REBLUR-EDSL-TemporalStabilization", uniform_pass_options);
 }
 }

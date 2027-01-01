@@ -41,7 +41,7 @@ void LightSampler::add_light(TLight light) noexcept {
 
 Uint LightSampler::correct_index(Uint index) const noexcept {
     if (env_light() && env_separate_) {
-        return ocarina::select(index < device_env_index(), index, index + 1u);
+        return ocarina::select(index < env_index(), index, index + 1u);
     }
     return index;
 }
@@ -51,20 +51,6 @@ void LightSampler::prepare(GpuBindlessArray &bindless_array, Device &device) noe
         light->prepare();
     });
     lights().prepare(bindless_array, device);
-
-    const uint count = env_separate_ ? punctual_light_num() : light_num();
-    vector<uint> data(topology_bases + lights().topology_num());
-    data[selection_count] = count;
-    data[selection_pmf] = bit_cast<uint>(count ? 1.f / count : 0.f);
-    data[environment_index] = env_light() ? env_index() : InvalidUI32;
-    data[environment_pmf] = bit_cast<uint>(env_prob());
-    uint base = 0u;
-    for (uint i = 0; i < lights().topology_num(); ++i) {
-        data[topology_bases + i] = base;
-        base += lights().instance_num(i);
-    }
-    selection_ = device.create_buffer<uint>(data.size(), "LightSampler::selection");
-    selection_.upload_immediately(data.data());
 }
 
 void LightSampler::prepare() noexcept {
@@ -93,17 +79,45 @@ Uint LightSampler::extract_light_index(const vision::Interaction &it) const noex
 }
 
 Uint LightSampler::combine_to_light_index(const Uint &type_id, const Uint &inst_id) const noexcept {
-    if (lights().mode() == ocarina::EInstance || lights().topology_num() <= 1u) return inst_id;
-    return selection_.read(topology_bases + type_id, false) + inst_id;
+    vector<uint> nums;
+    Uint ret = 0u;
+    switch (lights().mode()) {
+        case ocarina::EInstance: {
+            ret = inst_id;
+            break;
+        }
+        case ocarina::ETopology: {
+            nums.reserve(lights().topology_num());
+            for (int i = 0; i < lights().topology_num(); ++i) {
+                nums.push_back(static_cast<uint>(lights().instance_num(i)));
+            }
+            DynamicArray<uint> arr{nums};
+            $for(Uint i = 0u; i < type_id; ++i) {
+                ret += arr[i];
+            };
+            ret += inst_id;
+            break;
+        }
+        default:
+            break;
+    }
+    return ret;
 }
 
 pair<Uint, Uint> LightSampler::extract_light_id(const Uint &index) const noexcept {
     Uint type_id = 0u;
-    Uint inst_id = index;
-    for (uint i = 1u; i < lights().topology_num(); ++i) {
-        const Uint base = selection_.read(topology_bases + i, false);
-        type_id = select(index >= base, i, type_id);
-        inst_id = select(index >= base, index - base, inst_id);
+    Uint inst_id = 0u;
+    vector<uint> nums;
+    nums.reserve(lights().topology_num());
+    for (int i = 0; i < lights().topology_num(); ++i) {
+        nums.push_back(static_cast<uint>(lights().instance_num(i)));
+    }
+
+    Uint accum = 0u;
+    for (uint i = 0; i < nums.size(); ++i) {
+        type_id = select(index >= accum, i, type_id);
+        inst_id = select(index >= accum, index - accum, inst_id);
+        accum += nums[i];
     }
     switch (lights().mode()) {
         case ocarina::EInstance:
@@ -125,12 +139,11 @@ Float LightSampler::PMF(const LightSampleContext &lsc, const Uint &index) const 
             return PMF_(lsc, index);
         }
         Float ret = 0;
-        const Float probability = device_env_prob();
-        $if(index == device_env_index()) {
-            ret = probability;
+        $if(index == env_index()) {
+            ret = env_prob();
         }
         $else {
-            ret = (1.f - probability) * PMF_(lsc, index);
+            ret = (1 - env_prob()) * PMF_(lsc, index);
         };
         return ret;
     }
@@ -145,14 +158,13 @@ SampledLight LightSampler::select_light(const LightSampleContext &lsc, Float u) 
             return select_light_(lsc, u);
         }
         SampledLight sampled_light;
-        const Float probability = device_env_prob();
-        $if(u < probability) {
-            sampled_light = SampledLight{device_env_index(), probability};
+        $if(u < env_prob()) {
+            sampled_light = SampledLight{env_index(), env_prob()};
         }
         $else {
-            u = remapping(u, probability, 1.f);
+            u = remapping(u, env_prob(), 1);
             sampled_light = select_light_(lsc, u);
-            sampled_light.PMF *= 1.f - probability;
+            sampled_light.PMF *= 1 - env_prob();
         };
         return sampled_light;
     }
@@ -240,7 +252,7 @@ LightEval LightSampler::evaluate_miss_wi(const LightSampleContext &p_ref, const 
     dispatch_environment([&](const Environment *env) {
         ret = env->evaluate_wi(p_ref, p_light, swl, mode);
     });
-    Float pmf = PMF(p_ref, device_env_index());
+    Float pmf = PMF(p_ref, env_index());
     ret.pdf *= pmf;
     return ret;
 }

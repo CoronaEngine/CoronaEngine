@@ -27,9 +27,6 @@ def offline_history_harness():
     if not compiler:
         pytest.skip("Standalone offline camera regression requires a C++20 compiler")
     source = (ROOT / "src/systems/optics/optics_system.cpp").read_text(encoding="utf-8")
-    sizing_start = source.index("const bool image_view =")
-    sizing_end = source.index("if (!prepare_vision_camera_view(", sizing_start)
-    sizing = source[sizing_start:sizing_end]
     prefix_start = source.index("const bool second_of_pair = paired && bridge->advance_paper_pair(")
     prefix_end = source.index("const auto render_start =", prefix_start)
     prefix = source[prefix_start:prefix_end]
@@ -45,7 +42,6 @@ def offline_history_harness():
             break
     loop = source[loop_start:end + 1]
     code = r'''
-#include "systems/common/diagnostic_env.h"
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -81,17 +77,11 @@ struct Integrator {
 } integrator;
 struct Renderer { Integrator* integrator() { return &::integrator; } } renderer;
 namespace ktm { struct fvec3 { float x{}, y{}, z{}; }; }
-enum class CameraVisionRenderMode { ReSTIR, SSAT };
-bool env_flag_enabled(const char* name) {
-    return Corona::Systems::Diagnostics::parse_env_flag(std::getenv(name));
-}
+enum class CameraVisionRenderMode { ReSTIR };
 struct Camera {
     ktm::fvec3 position{42.f,0.f,0.f}, forward{0.f,0.f,-1.f}, world_up{0.f,1.f,0.f};
     int vision_restir_settings=0;
     bool window=false;
-    bool vision_accumulation=false;
-    bool vision_super_resolution=false, vision_frame_generation=false;
-    unsigned width=1537, height=833;
 };
 struct Sensor {
     unsigned camera_revision=1, projection_revision=17;
@@ -173,22 +163,6 @@ void execute(Pipeline* pipeline,unsigned count,bool capturing,int expire_after,c
     RENDER_LOOP
 }
 int main(int argc,char** argv) {
-    if (argc > 1 && std::string_view(argv[1]) == "sizing") {
-        struct { CameraVisionRenderMode mode=CameraVisionRenderMode::ReSTIR; } runtime;
-        struct Buffer { std::string_view impl_type() const { return "normal"; } } buffer;
-        const auto* input_buffer = &buffer;
-        Camera camera;
-        camera.window = true;
-        const std::string_view view = argv[2];
-        const bool screenshot_pending = view == "capture";
-        camera.vision_accumulation = view == "accumulate";
-        camera.vision_super_resolution = view == "upscale";
-        camera.vision_frame_generation = view == "interpolate";
-        if (view == "ssat") runtime.mode = CameraVisionRenderMode::SSAT;
-        VIEW_SIZING
-        std::cout << render_width << ' ' << render_height << ' ' << paired;
-        return 0;
-    }
     Pipeline pipeline;
     execute(&pipeline,std::atoi(argv[1]),std::atoi(argv[2])!=0,std::atoi(argv[3]),argc>4?argv[4]:"");
     bool after_first_current=true;
@@ -211,7 +185,7 @@ int main(int argc,char** argv) {
         std::cout << "S," << pipeline.sync_calls << '\n';
     }
 }
-'''.replace("SYNC_PREFIX", prefix).replace("COMPATIBILITY_CHECK", compatibility).replace("RENDER_LOOP", loop).replace("VIEW_SIZING", sizing)
+'''.replace("SYNC_PREFIX", prefix).replace("COMPATIBILITY_CHECK", compatibility).replace("RENDER_LOOP", loop)
     temporary_root = ROOT / ".workspace/tmp/gi-guide-reuse-20261119/offline-camera-history-test"
     temporary_root.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=temporary_root) as directory:
@@ -219,34 +193,13 @@ int main(int argc,char** argv) {
         cpp, executable = directory / "harness.cpp", directory / "harness.exe"
         cpp.write_text(code, encoding="utf-8")
         if Path(compiler).stem.lower() == "cl":
-            command = [compiler, "/nologo", "/std:c++20", "/utf-8", "/EHsc", "/Od", "/I", str(ROOT / "src"),
+            command = [compiler, "/nologo", "/std:c++20", "/utf-8", "/EHsc", "/Od",
                        str(cpp), f"/Fe{executable}"]
         else:
-            command = [compiler, "-std=c++20", "-O0", "-I", str(ROOT / "src"), str(cpp), "-o", str(executable)]
+            command = [compiler, "-std=c++20", "-O0", str(cpp), "-o", str(executable)]
         built = subprocess.run(command, cwd=directory, capture_output=True, text=True, errors="replace")
         assert built.returncode == 0, built.stdout + built.stderr
         yield executable
-
-
-@pytest.mark.parametrize("flag,view,expected", [
-    (None, "window", (1537, 833, 0)),
-    (None, "capture", (1537, 833, 0)),
-    (None, "upscale", (769, 417, 0)),
-    (None, "interpolate", (1537, 833, 1)),
-    ("off", "window", (1537, 833, 0)),
-    ("1", "window", (769, 417, 1)),
-    ("1", "capture", (769, 417, 0)),
-    ("1", "accumulate", (769, 417, 0)),
-    ("1", "ssat", (1537, 833, 0)),
-])
-def test_mob_fgsr_requires_opt_in(offline_history_harness, flag, view, expected):
-    env = os.environ.copy()
-    env.pop("CORONA_VISION_MOB_FGSR", None)
-    if flag is not None:
-        env["CORONA_VISION_MOB_FGSR"] = flag
-    result = subprocess.run([str(offline_history_harness), "sizing", view],
-                            capture_output=True, text=True, check=True, env=env)
-    assert tuple(map(int, result.stdout.split())) == expected
 
 
 @pytest.mark.parametrize("count,capturing,expire_after,rendered,failed", [

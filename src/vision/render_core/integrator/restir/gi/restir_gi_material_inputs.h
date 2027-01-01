@@ -1,5 +1,4 @@
 #pragma once
-#include "base/scattering/material_program.h"
 
 #include "base/mgr/scene.h"
 #include "gpu_runtime/runtime.h"
@@ -91,12 +90,9 @@ public:
             const bool sg = detail::standard_specular_glossiness_workflow(workflow,
                 detail::standard_values_equal(detail::standard_number_values(material->input_slot("metallic")), 0.f), nonunit);
             uint flags = sg ? SpecularGlossiness : 0u;
-            // Programmed materials evaluate IOR, tint and roughness in the
-            // graph. Only the legacy encoding needs constant SG factors.
-            const bool programmed = material_program(material.get()) != nullptr;
             const auto *ior = material->input_slot("ior");
             const auto ior_values = detail::standard_number_values(ior);
-            OC_ERROR_IF(!programmed && ior && (!ior_values || ior_values->empty()), "ReSTIR GI material IoR must be a numeric input");
+            OC_ERROR_IF(ior && (!ior_values || ior_values->empty()), "ReSTIR GI material IoR must be a numeric input");
             const float material_ior = ior_values && !ior_values->empty() ? ior_values->front() : 1.5f;
             if (params.alpha_masked) {
                 const auto *image = detail::standard_base_texture(*material);
@@ -108,9 +104,9 @@ public:
             const uint quantized_cutoff = uint(std::clamp(params.alpha_cutoff, 0.f, 1.f) * 255.f + .5f);
             const float cutoff = float(quantized_cutoff) / 255.f;
             float gloss = 1.f;
-            sg_count += uint(sg);
-            legacy_count += uint(sg && workflow.empty());
-            if (sg && !programmed) {
+            if (sg) {
+                ++sg_count;
+                legacy_count += uint(workflow.empty());
                 const auto &encoded_factor = specular_multiply ? specular_rhs : specular_number;
                 OC_ERROR_IF(!encoded_factor || encoded_factor->empty(), "ReSTIR GI unsupported specular/glossiness source expression");
                 if (specular_multiply) flags |= SpecularTexture;
@@ -131,8 +127,6 @@ public:
             values[size_t(id) * MaterialStride] = make_uint4(flags, std::bit_cast<uint>(material_ior), std::bit_cast<uint>(gloss), std::bit_cast<uint>(cutoff));
         });
         metadata_ = device().create_buffer<uint4>(values.size(), "ReSTIR GI source material metadata");
-        // The second row of material zero is reserved for scene-wide flags.
-        values[1].x = uint(has_alpha_tested_);
         metadata_.upload_immediately(values.data());
         OC_INFO_FORMAT("ReSTIR GI material inputs: materials={}, specular_glossiness={}, legacy_exporter={}, metadata_bytes={}",
                        materials.all_instance_num(), sg_count, legacy_count, values.size() * sizeof(uint4));
@@ -143,7 +137,7 @@ public:
         (void)swl;
         return as<float>(metadata_.read(material_id * MaterialStride, false).y);
     }
-    [[nodiscard]] Bool has_alpha_tested() const noexcept { return metadata_.read(1u, false).x != 0u; }
+    OC_MAKE_MEMBER_GETTER(has_alpha_tested, )
     [[nodiscard]] Bool alpha_tested(const Uint &material_id) const noexcept {
         return (metadata_.read(material_id * MaterialStride, false).x & AlphaTested) != 0u;
     }
@@ -153,8 +147,7 @@ public:
     [[nodiscard]] Float opacity(const Interaction &it, const SampledWavelengths &swl) const noexcept {
         Float alpha = 1.f;
         scene().materials().dispatch(it.material_id(), [&](const Material *source) {
-            if (auto *program = material_program(source)) alpha = program->program_alpha(it);
-            else if (const auto *image = detail::standard_base_texture(*source))
+            if (const auto *image = detail::standard_base_texture(*source))
                 alpha = image->node()->evaluate(it, swl)->as_vec4().w;
         });
         return alpha;

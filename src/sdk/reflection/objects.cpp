@@ -440,23 +440,6 @@ std::weak_ptr<ActorEntry> SceneEntry::create_actor(const std::string& name, cons
     return reference(tables().actors, create_actor_entry(id, std::move(desc)));
 }
 
-std::vector<std::weak_ptr<ActorEntry>> SceneEntry::create_actors(std::vector<ActorDesc> descriptions) {
-    auto world = scene_or_throw(id);
-    for (auto& desc : descriptions) {
-        if (desc.geometry && desc.geometry->model_id) {
-            desc.geometry->model_id = model_or_throw(id, checked_id(desc.geometry->model_id))->model.bits;
-        }
-    }
-    auto created = unwrap(world.create_actors(descriptions), "create_actors");
-    std::vector<std::weak_ptr<ActorEntry>> result;
-    result.reserve(created.size());
-    for (const auto& actor : created) {
-        result.push_back(reference(tables().actors, actor_id_for(id, actor)));
-    }
-    scene_revision += created.size();
-    return result;
-}
-
 std::optional<std::weak_ptr<ActorEntry>> SceneEntry::actor_by_id(std::int64_t raw) const {
     auto actor = find_actor_entry(checked_id(raw), id);
     if (!actor) return std::nullopt;

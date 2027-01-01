@@ -12,28 +12,11 @@
 #include "base/mgr/scene.h"
 #include "base/mgr/pipeline.h"
 #include "ltc_sheen_table.h"
-#include "material_program_impl.h"
 #include "base/scattering/precomputed_table.h"
 #include "base/scattering/dielectric_precompute.h"
 
 namespace vision {
 using namespace ocarina;
-
-static Float2 principled_alpha(const Float &roughness, const Float &anisotropic) noexcept {
-    if (!Function::current()->ray_callable().empty()) {
-        Float4 result = invoke_ray_callable(make_float4(roughness, anisotropic, .001f, 0.f));
-        return result.xy();
-    }
-    return material_graph::Module::graph_ggx(roughness, anisotropic);
-}
-
-static Float principled_coat_alpha(const Float &roughness) noexcept {
-    if (!Function::current()->ray_callable().empty()) {
-        Float4 result = invoke_ray_callable(make_float4(roughness, 0.f, 0.f, 1.f));
-        return result.x;
-    }
-    return sqr(roughness);
-}
 
 /// reference https://tizianzeltner.com/projects/Zeltner2022Practical/
 /// reference https://github.com/tizian/ltc-sheen
@@ -475,8 +458,7 @@ public:
      "node_tab" : {}
  }
  */
-class PrincipledBSDF final : public Material, public gi_principled::ReceiverLayers, public MaterialProgram {
-    material_graph::Program program_;
+class PrincipledBSDF final : public Material, public gi_principled::ReceiverLayers {
 public:
 #define VS_MAKE_LOBE_TYPE(Type) E##Type
 #define VS_MAKE_LOBE_NAME(Type) #Type
@@ -529,7 +511,6 @@ private:
 #define PRINCIPLED_REGISTER_PARAM_(name, val, tag, extra, dim, required) ret.add_slot(#name, tag, dim, required);
             PRINCIPLED_SLOTS(PRINCIPLED_REGISTER_PARAM_)
 #undef PRINCIPLED_REGISTER_PARAM_
-            ret.add_plain("runtime_graph", ParamType::Bool);
             ret.add_plain("two_sided", ParamType::Bool);
             ret.add_plain("alpha_mode", ParamType::String);
             ret.add_plain("alpha_cutoff", ParamType::Float);
@@ -550,7 +531,6 @@ private:
 
 protected:
     [[nodiscard]] uint64_t compute_topology_hash() const noexcept override {
-        if (programmed()) return hash64(string{"PrincipledProgram.v2"}, static_cast<uint>(program_.profile()));
         uint64_t ret = Material::compute_topology_hash();
         ret = hash64(ret, switches_, two_sided_);
         return ret;
@@ -577,46 +557,6 @@ public:
         return switches_[ESheen] || switches_[ECoat];
     }
 
-    bool programmed() const noexcept override { return program_.enabled(); }
-    Float4 program_normal(const Interaction &it) const noexcept override {
-        Float4 n = make_float4(0.f);
-        if (program_.profile() != material_graph::Profile::Graph) return n;
-        Uint4 meta = *program_.record().program;
-        $if(meta.z != 0u) { n = program_.evaluate(it.uv).normal; };
-        return n;
-    }
-    Float program_alpha(const Interaction &it) const noexcept override {
-        return program_.opacity(it.uv);
-    }
-    void encode(RegistrableManaged<buffer_ty> &data) const noexcept override {
-        if (programmed()) program_.encode(data, Global::instance().pipeline()->device());
-        else Material::encode(data);
-    }
-    uint compacted_size() const noexcept override {
-        return programmed() ? program_.record().compacted_size() : Material::compacted_size();
-    }
-    uint alignment() const noexcept override {
-        return programmed() ? program_.record().alignment() : Material::alignment();
-    }
-    uint cal_offset(uint prev) const noexcept override {
-        return programmed() ? program_.record().cal_offset(prev) : Material::cal_offset(prev);
-    }
-    bool has_device_value() const noexcept override {
-        return programmed() ? program_.record().has_device_value() : Material::has_device_value();
-    }
-    void invalidate() const noexcept override {
-        return programmed() ? program_.record().invalidate() : Material::invalidate();
-    }
-    void after_decode() const noexcept override {
-        return programmed() ? program_.record().after_decode() : Material::after_decode();
-    }
-    void decode(const DataAccessor *da) const noexcept override {
-        return programmed() ? program_.record().decode(da) : Material::decode(da);
-    }
-    void decode(const DynamicArray<buffer_ty> &array) const noexcept override {
-        return programmed() ? program_.record().decode(array) : Material::decode(array);
-    }
-
     void initialize_slots(const vision::Material::Desc &desc) noexcept override {
         Material::initialize_slots(desc);
         const ParamSchema &schema = param_schema();
@@ -624,13 +564,6 @@ public:
 #define PRINCIPLED_INIT_SLOT_(name, val, tag, extra, dim, required) VS_INIT_SLOT(name, val, tag) extra;
         PRINCIPLED_SLOTS(PRINCIPLED_INIT_SLOT_)
 #undef PRINCIPLED_INIT_SLOT_
-        if (desc["runtime_graph"].as_bool(false)) {
-            try {
-                program_.build(*this, *Global::instance().pipeline(), two_sided_);
-            } catch (const std::exception &e) {
-                OC_WARNING("Material graph requires specialization: {}", e.what());
-            }
-        }
         update_switches();
     }
 
@@ -645,17 +578,6 @@ public:
     }
 
     void update_switches() noexcept {
-        if (programmed()) {
-            using material_graph::Profile;
-            const auto path = program_.profile();
-            const bool graph = path == Profile::Graph;
-            switches_[ESheen] = graph;
-            switches_[ECoat] = graph || path == Profile::Layered;
-            switches_[EMetallic] = graph || path == Profile::Layered || path == Profile::Metal;
-            switches_[ETrans] = graph || path == Profile::Glass || path == Profile::Translucent;
-            switches_[ESpec] = switches_[EDiffuse] = path != Profile::Metal && path != Profile::Glass;
-            return;
-        }
         // Only numeric leaves prove an exact value. Uniform graph averages need
         // not implement the graph's operation, and texture averages prove nothing.
         const auto is_value = [](const ShaderNodeSlot &slot, float value) {
@@ -698,28 +620,17 @@ public:
         ret.push_back(precompute_lobe<CoatLobe>());
         return ret;
     }
-    [[nodiscard]] ShadingFrame material_frame(const Interaction &it, const SampledWavelengths &swl,
-                                               const optional<material_graph::Parameters> &p) const noexcept {
-        if (gi_principled::reading()) return it.shading;
-        if (!p) return compute_shading_frame(it, swl);
-        if (program_.profile() != material_graph::Profile::Graph) return it.shading;
-        return material_detail::apply_program_normal(it, p->normal);
-    }
-
     [[nodiscard]] UP<Lobe> create_lobe_set(const Interaction &it, const SampledWavelengths &swl) const noexcept override {
         if (gi_principled::reading() || gi_principled::writing()) return create_gi_lobe_set(it, swl);
-        optional<material_graph::Parameters> p;
-        if (programmed()) p.emplace(program_.evaluate(it.uv));
-        ShadingFrame shading_frame = material_frame(it, swl, p);
-        Float transmission = (p ? Float{p->optics.z} : transmission_weight_.evaluate(it, swl)->as_scalar());
+        ShadingFrame shading_frame = compute_shading_frame(it, swl);
+        Float transmission = transmission_weight_.evaluate(it, swl)->as_scalar();
         Float cos_theta = dot(it.wo, it.ng);
         Float front_factor = cast<float>(cos_theta > 0.f);
-        if (programmed() || two_sided_) {
+        if (two_sided_) {
             // Two-sided reflection applies to opaque surfaces only. Keep the
             // geometric normal and transmissive interfaces unchanged so eta,
             // ray offsets and one-sided emission retain their original meaning.
             Bool opaque = transmission <= 0.f;
-            if (programmed()) opaque &= (*program_.record().surface).z > .5f;
             Float side = select(opaque && dot(it.wo, shading_frame.normal()) < 0.f, -1.f, 1.f);
             shading_frame.y *= side;
             shading_frame.z *= side;
@@ -733,14 +644,16 @@ public:
         auto &env = ocarina::Env::instance();
         const auto *base = env.has(gi_principled::DirectBaseKey) ? &env.get<Float4>(gi_principled::DirectBaseKey) : nullptr;
         const auto *spec = env.has(gi_principled::DirectSpecularKey) ? &env.get<Float4>(gi_principled::DirectSpecularKey) : nullptr;
-        SampledSpectrum color = base ? SampledSpectrum{base->xyz()} : (p ? spectrum()->decode_to_albedo(p->base.xyz(), swl).sample : color_.eval_albedo_spectrum(it, swl).sample);
-        DynamicArray<float> iors = (p ? DynamicArray<float>{1u, Float{p->optics.x}} : ior_.evaluate(it, swl).array);
+        SampledSpectrum color = base ? SampledSpectrum{base->xyz()} : color_.eval_albedo_spectrum(it, swl).sample;
+        DynamicArray<float> iors = ior_.evaluate(it, swl).array;
         Float ior = iors.as_scalar();
-        Float roughness = ocarina::clamp(base ? Float{base->w} : (p ? Float{p->base.w} : roughness_.evaluate(it, swl)->as_scalar()), 0.0001f, 1.f);
-        Float anisotropic = (p ? Float{p->optics.y} : anisotropic_.evaluate(it, swl)->as_scalar());
-        SampledSpectrum specular_tint = spec ? SampledSpectrum{spec->xyz()} : (p ? spectrum()->decode_to_albedo(p->spec.xyz(), swl).sample : spec_tint_.eval_albedo_spectrum(it, swl).sample);
+        Float roughness = ocarina::clamp(base ? Float{base->w} : roughness_.evaluate(it, swl)->as_scalar(), 0.0001f, 1.f);
+        Float anisotropic = anisotropic_.evaluate(it, swl)->as_scalar();
+        SampledSpectrum specular_tint = spec ? SampledSpectrum{spec->xyz()} : spec_tint_.eval_albedo_spectrum(it, swl).sample;
 
-        Float2 alpha = principled_alpha(roughness, anisotropic);
+        Float aspect = sqrt(1 - anisotropic * 0.9f);
+        Float2 alpha = make_float2(max(0.001f, sqr(roughness) / aspect),
+                                   max(0.001f, sqr(roughness) * aspect));
 
         Float alpha_min = min(alpha.x, alpha.y);
         Uint flag = select(alpha_min < alpha_threshold_, SurfaceData::NearSpec, SurfaceData::Glossy);
@@ -754,29 +667,28 @@ public:
 
         if (switches_[ESheen]) {
             outline("principled sheen", [&] {
-                SampledSpectrum sheen_tint = (p ? spectrum()->decode_to_albedo(p->sheen.xyz(), swl).sample : sheen_tint_.eval_albedo_spectrum(it, swl).sample);
-                Float sheen_weight = (p ? Float{p->sheen.w} : sheen_weight_.evaluate(it, swl)->as_scalar()) * front_factor;
+                SampledSpectrum sheen_tint = sheen_tint_.eval_albedo_spectrum(it, swl).sample;
+                Float sheen_weight = sheen_weight_.evaluate(it, swl)->as_scalar() * front_factor;
                 stable_layers &= sheen_weight == 0.f;
-                Float sheen_roughness = (p ? Float{p->surface.x} : sheen_roughness_.evaluate(it, swl)->as_scalar());
+                Float sheen_roughness = sheen_roughness_.evaluate(it, swl)->as_scalar();
                 UP<SheenLTC> sheen_ltc = make_unique<SheenLTC>(sheen_mode_, cos_theta,
                                                                sheen_tint * sheen_weight * weight,
                                                                sheen_roughness, swl, shading_frame);
                 SampledSpectrum sheen_albedo = sheen_ltc->albedo(cos_theta);
                 WeightedLobe sheen_lobe(sheen_albedo.average(), std::move(sheen_ltc));
-                if (programmed()) sheen_lobe.weight() = cast<float>(sheen_weight != 0.f);
                 lobes.push_back(std::move(sheen_lobe));
                 weight = layering_weight(sheen_albedo, weight);
             });
         }
         if (switches_[ECoat]) {
             outline("principled coat", [&] {
-                Float cc_weight = (p ? Float{p->coat.w} : coat_weight_.evaluate(it, swl)->as_scalar()) * front_factor;
+                Float cc_weight = coat_weight_.evaluate(it, swl)->as_scalar() * front_factor;
                 stable_layers &= cc_weight == 0.f;
-                Float cc_roughness = clamp((p ? Float{p->surface.y} : coat_roughness_.evaluate(it, swl)->as_scalar()), 0.0001f, 1.f);
-                cc_roughness = principled_coat_alpha(cc_roughness);
+                Float cc_roughness = clamp(coat_roughness_.evaluate(it, swl)->as_scalar(), 0.0001f, 1.f);
+                cc_roughness = sqr(cc_roughness);
                 Uint flag = select(cc_roughness < alpha_threshold_, SurfaceData::NearSpec, SurfaceData::Glossy);
-                Float cc_ior = (p ? Float{p->optics.w} : coat_ior_.evaluate(it, swl)->as_scalar());
-                SampledSpectrum cc_tint = (p ? spectrum()->decode_to_albedo(p->coat.xyz(), swl).sample : coat_tint_.eval_albedo_spectrum(it, swl).sample);
+                Float cc_ior = coat_ior_.evaluate(it, swl)->as_scalar();
+                SampledSpectrum cc_tint = coat_tint_.eval_albedo_spectrum(it, swl).sample;
                 SP<Fresnel> fresnel_cc = make_shared<FresnelDielectric>(SampledSpectrum(swl, cc_ior), swl);
                 SP<GGXMicrofacet> microfacet_cc = make_shared<GGXMicrofacet>(make_float2(cc_roughness));
                 UP<MicrofacetReflection> cc_refl = make_unique<MicrofacetReflection>(cc_weight * weight * cc_tint, swl,
@@ -785,13 +697,12 @@ public:
                 SampledSpectrum cc_albedo = cc_lobe->albedo(cos_theta);
                 WeightedLobe w_cc_lobe(cc_albedo.average(), std::move(cc_lobe));
                 weight = layering_weight(cc_albedo, weight);
-                if (programmed()) w_cc_lobe.weight() = cast<float>(cc_weight != 0.f);
                 lobes.push_back(std::move(w_cc_lobe));
             });
         }
         if (switches_[EMetallic]) {
             outline("principled metallic", [&] {
-                metallic = (spec ? Float{spec->w} : (p ? Float{p->spec.w} : metallic_.evaluate(it, swl)->as_scalar())) * front_factor;
+                metallic = (spec ? Float{spec->w} : metallic_.evaluate(it, swl)->as_scalar()) * front_factor;
                 SP<FresnelF82Tint> fresnel_f82 = make_shared<FresnelF82Tint>(color, swl);
                 fresnel_f82->init_from_F82(specular_tint);
                 UP<MicrofacetReflection> metal_refl = make_unique<MicrofacetReflection>(weight * metallic,
@@ -800,7 +711,6 @@ public:
                                         make_unique<MetallicLobe>(fresnel_f82, std::move(metal_refl), flag, shading_frame));
                 stable_lobe = select(stable_layers && metallic == 1.f && flag == SurfaceData::NearSpec,
                                      uint(lobes.size()), stable_lobe);
-                if (programmed()) metal_lobe.weight() = cast<float>(metallic != 0.f);
                 lobes.push_back(std::move(metal_lobe));
                 weight *= (1.0f - metallic);
             });
@@ -851,21 +761,18 @@ public:
     // GI-only construction. Keep the ordinary material path above verbatim so
     // compression cannot alter ordinary PT or ReSTIR DI shader generation.
     [[nodiscard]] UP<Lobe> create_gi_lobe_set(const Interaction &it, const SampledWavelengths &swl) const noexcept {
-        uint gi_configuration = (uint(!programmed() && two_sided_) << 6u) | (uint(sheen_mode_ == SheenLTC::Approximate) << 7u);
+        uint gi_configuration = (uint(two_sided_) << 6u) | (uint(sheen_mode_ == SheenLTC::Approximate) << 7u);
         for (uint i = 0u; i < LobeType::Count; ++i) gi_configuration |= uint(switches_[i]) << i;
         gi_principled::begin_material(it.material_id(), gi_configuration, swl.dimension() == 3u && spectrum()->impl_type() == "srgb");
-        optional<material_graph::Parameters> p;
-        if (programmed() && !gi_principled::reading()) p.emplace(program_.evaluate(it.uv));
-        ShadingFrame shading_frame = material_frame(it, swl, p);
-        Float transmission = gi_principled::scalar(18u, [&] { return (p ? Float{p->optics.z} : transmission_weight_.evaluate(it, swl)->as_scalar()); });
+        ShadingFrame shading_frame = gi_principled::reading() ? it.shading : compute_shading_frame(it, swl);
+        Float transmission = gi_principled::scalar(18u, [&] { return transmission_weight_.evaluate(it, swl)->as_scalar(); });
         Float cos_theta = dot(it.wo, it.ng);
         Float front_factor = cast<float>(cos_theta > 0.f);
-        if (programmed() || two_sided_) {
+        if (two_sided_) {
             // Two-sided reflection applies to opaque surfaces only. Keep the
             // geometric normal and transmissive interfaces unchanged so eta,
             // ray offsets and one-sided emission retain their original meaning.
             Bool opaque = transmission <= 0.f;
-            if (programmed()) opaque &= (*program_.record().surface).z > .5f;
             Float side = select(opaque && dot(it.wo, shading_frame.normal()) < 0.f, -1.f, 1.f);
             shading_frame.y *= side;
             shading_frame.z *= side;
@@ -876,20 +783,22 @@ public:
         }
         const_cast<Interaction &>(it).shading = shading_frame;
         LobeSet::Lobes lobes;
-        SampledSpectrum color = gi_principled::color(0u, [&] { return (p ? spectrum()->decode_to_albedo(p->base.xyz(), swl).sample : color_.eval_albedo_spectrum(it, swl).sample); });
+        SampledSpectrum color = gi_principled::color(0u, [&] { return color_.eval_albedo_spectrum(it, swl).sample; });
         DynamicArray<float> iors = gi_principled::reading()
-            ? DynamicArray<float>{1u, gi_principled::value(16u)} : (p ? DynamicArray<float>{1u, Float{p->optics.x}} : ior_.evaluate(it, swl).array);
+            ? DynamicArray<float>{1u, gi_principled::value(16u)} : ior_.evaluate(it, swl).array;
         if (gi_principled::writing()) {
             gi_principled::row(4u).x = iors.as_scalar();
             if (iors.size() != 1u) Env::instance().get<Bool>(gi_principled::ReadyKey) = false;
         }
         Float ior = iors.as_scalar();
-        Float authored_roughness = gi_principled::scalar(3u, [&] { return (p ? Float{p->base.w} : roughness_.evaluate(it, swl)->as_scalar()); });
+        Float authored_roughness = gi_principled::scalar(3u, [&] { return roughness_.evaluate(it, swl)->as_scalar(); });
         Float roughness = ocarina::clamp(authored_roughness, 0.0001f, 1.f);
-        Float anisotropic = gi_principled::scalar(17u, [&] { return (p ? Float{p->optics.y} : anisotropic_.evaluate(it, swl)->as_scalar()); });
-        SampledSpectrum specular_tint = gi_principled::color(4u, [&] { return (p ? spectrum()->decode_to_albedo(p->spec.xyz(), swl).sample : spec_tint_.eval_albedo_spectrum(it, swl).sample); });
+        Float anisotropic = gi_principled::scalar(17u, [&] { return anisotropic_.evaluate(it, swl)->as_scalar(); });
+        SampledSpectrum specular_tint = gi_principled::color(4u, [&] { return spec_tint_.eval_albedo_spectrum(it, swl).sample; });
 
-        Float2 alpha = principled_alpha(roughness, anisotropic);
+        Float aspect = sqrt(1 - anisotropic * 0.9f);
+        Float2 alpha = make_float2(max(0.001f, sqr(roughness) / aspect),
+                                   max(0.001f, sqr(roughness) * aspect));
 
         Float alpha_min = min(alpha.x, alpha.y);
         Uint flag = gi_principled::reading()
@@ -908,33 +817,32 @@ public:
 
         if (switches_[ESheen]) {
             outline("principled sheen", [&] {
-                SampledSpectrum sheen_tint = gi_principled::color(8u, [&] { return (p ? spectrum()->decode_to_albedo(p->sheen.xyz(), swl).sample : sheen_tint_.eval_albedo_spectrum(it, swl).sample); });
-                Float sheen_weight = gi_principled::scalar(11u, [&] { return (p ? Float{p->sheen.w} : sheen_weight_.evaluate(it, swl)->as_scalar()); }) * front_factor;
+                SampledSpectrum sheen_tint = gi_principled::color(8u, [&] { return sheen_tint_.eval_albedo_spectrum(it, swl).sample; });
+                Float sheen_weight = gi_principled::scalar(11u, [&] { return sheen_weight_.evaluate(it, swl)->as_scalar(); }) * front_factor;
                 stable_layers &= sheen_weight == 0.f;
-                Float sheen_roughness = gi_principled::scalar(20u, [&] { return (p ? Float{p->surface.x} : sheen_roughness_.evaluate(it, swl)->as_scalar()); });
+                Float sheen_roughness = gi_principled::scalar(20u, [&] { return sheen_roughness_.evaluate(it, swl)->as_scalar(); });
                 UP<SheenLTC> sheen_ltc = make_unique<SheenLTC>(sheen_mode_, cos_theta,
                                                                sheen_tint * sheen_weight * weight,
                                                                sheen_roughness, swl, shading_frame);
                 SampledSpectrum sheen_albedo = sheen_ltc->albedo(cos_theta);
                 WeightedLobe sheen_lobe(sheen_albedo.average(), std::move(sheen_ltc));
-                if (programmed()) sheen_lobe.weight() = cast<float>(sheen_weight != 0.f);
                 lobes.push_back(std::move(sheen_lobe));
                 weight = layering_weight(sheen_albedo, weight);
             });
         }
         if (switches_[ECoat]) {
             outline("principled coat", [&] {
-                Float cc_weight = gi_principled::scalar(15u, [&] { return (p ? Float{p->coat.w} : coat_weight_.evaluate(it, swl)->as_scalar()); }) * front_factor;
+                Float cc_weight = gi_principled::scalar(15u, [&] { return coat_weight_.evaluate(it, swl)->as_scalar(); }) * front_factor;
                 stable_layers &= cc_weight == 0.f;
-                Float cc_roughness = clamp(gi_principled::scalar(21u, [&] { return (p ? Float{p->surface.y} : coat_roughness_.evaluate(it, swl)->as_scalar()); }), 0.0001f, 1.f);
-                cc_roughness = principled_coat_alpha(cc_roughness);
+                Float cc_roughness = clamp(gi_principled::scalar(21u, [&] { return coat_roughness_.evaluate(it, swl)->as_scalar(); }), 0.0001f, 1.f);
+                cc_roughness = sqr(cc_roughness);
                 Uint flag = gi_principled::reading()
                     ? select((gi_principled::flags() & gi_principled::CoatNearBit) != 0u, SurfaceData::NearSpec, SurfaceData::Glossy)
                     : select(cc_roughness < alpha_threshold_, SurfaceData::NearSpec, SurfaceData::Glossy);
                 if (gi_principled::writing()) gi_principled::set_flags(gi_principled::flags() |
                     select(flag == SurfaceData::NearSpec, gi_principled::CoatNearBit, 0u));
-                Float cc_ior = gi_principled::scalar(19u, [&] { return (p ? Float{p->optics.w} : coat_ior_.evaluate(it, swl)->as_scalar()); });
-                SampledSpectrum cc_tint = gi_principled::color(12u, [&] { return (p ? spectrum()->decode_to_albedo(p->coat.xyz(), swl).sample : coat_tint_.eval_albedo_spectrum(it, swl).sample); });
+                Float cc_ior = gi_principled::scalar(19u, [&] { return coat_ior_.evaluate(it, swl)->as_scalar(); });
+                SampledSpectrum cc_tint = gi_principled::color(12u, [&] { return coat_tint_.eval_albedo_spectrum(it, swl).sample; });
                 SP<Fresnel> fresnel_cc = make_shared<FresnelDielectric>(SampledSpectrum(swl, cc_ior), swl);
                 SP<GGXMicrofacet> microfacet_cc = make_shared<GGXMicrofacet>(make_float2(cc_roughness));
                 UP<MicrofacetReflection> cc_refl = make_unique<MicrofacetReflection>(cc_weight * weight * cc_tint, swl,
@@ -943,13 +851,12 @@ public:
                 SampledSpectrum cc_albedo = cc_lobe->albedo(cos_theta);
                 WeightedLobe w_cc_lobe(cc_albedo.average(), std::move(cc_lobe));
                 weight = layering_weight(cc_albedo, weight);
-                if (programmed()) w_cc_lobe.weight() = cast<float>(cc_weight != 0.f);
                 lobes.push_back(std::move(w_cc_lobe));
             });
         }
         if (switches_[EMetallic]) {
             outline("principled metallic", [&] {
-                metallic = gi_principled::scalar(7u, [&] { return (p ? Float{p->spec.w} : metallic_.evaluate(it, swl)->as_scalar()); }) * front_factor;
+                metallic = gi_principled::scalar(7u, [&] { return metallic_.evaluate(it, swl)->as_scalar(); }) * front_factor;
                 SP<FresnelF82Tint> fresnel_f82 = make_shared<FresnelF82Tint>(color, swl);
                 fresnel_f82->init_from_F82(specular_tint);
                 UP<MicrofacetReflection> metal_refl = make_unique<MicrofacetReflection>(weight * metallic,
@@ -968,7 +875,6 @@ public:
                                                                         flag, ideal_metal, shading_frame));
                 stable_lobe = select(ideal_metal,
                                      uint(lobes.size()), stable_lobe);
-                if (programmed()) metal_lobe.weight() = cast<float>(metallic != 0.f);
                 lobes.push_back(std::move(metal_lobe));
                 weight *= (1.0f - metallic);
             });

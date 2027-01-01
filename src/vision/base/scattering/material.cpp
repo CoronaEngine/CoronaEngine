@@ -2,7 +2,7 @@
 // Created by Zero on 28/10/2022.
 //
 
-#include "material_program.h"
+#include "material.h"
 #include "prepared_bsdf.h"
 #include "gi_principled_parameters.h"
 #include "base/import/param_schema.h"
@@ -605,10 +605,7 @@ Uint Material::combine_flag(const Float3 &wo, const Float3 &wi, Uint flag) noexc
 Float3 Material::gi_unoriented_shading_normal(const Interaction &it,
                                              const SampledWavelengths &swl) const noexcept {
     Float3 normal = it.shading.normal();
-    if (auto *program = material_program(this)) {
-        Float4 n = program->program_normal(it);
-        $if(n.w > 0.f) { normal = normalize(it.shading.to_world(Float3{n.xyz()})); };
-    } else if (normal_) {
+    if (normal_) {
         Float3 local_normal = normal_.evaluate(it, swl)->as_vec3();
         normal = normalize(it.shading.to_world(local_normal));
     }
@@ -618,9 +615,7 @@ Float3 Material::gi_unoriented_shading_normal(const Interaction &it,
 PartialDerivative<Float3> Material::compute_shading_frame(const Interaction &it,
                                                           const SampledWavelengths &swl) const noexcept {
     PartialDerivative<Float3> ret = it.shading;
-    if (auto *program = material_program(this)) {
-        return material_detail::apply_program_normal(it, program->program_normal(it));
-    } else if (normal_) {
+    if (normal_) {
         Float3 normal = normal_.evaluate(it, swl)->as_vec3();
         Float3 world_normal = ret.to_world(normal);
         world_normal = material_detail::clamp_ns(world_normal, it.ng, it.wo);

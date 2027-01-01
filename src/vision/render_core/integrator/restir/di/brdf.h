@@ -48,11 +48,11 @@ inline void with_narrow_glossy(const MaterialEvaluator &bsdf, Visit &&visit) {
 
 [[nodiscard]] inline Bool diffuse_proposal(const Context &ctx, const Surface &surface, const MaterialEvaluator &bsdf) {
     Bool eligible = false;
-    $if(ctx.split_glossy) {
+    if (ctx.split_glossy) {
         with_narrow_glossy(bsdf, [&](const WeightedLobe &) {
             eligible = primary_receiver(ctx, surface.plane_hash);
         });
-    };
+    }
     return eligible;
 }
 
