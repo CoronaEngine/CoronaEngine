@@ -7,6 +7,7 @@ namespace vision::gi_principled {
 // assuming that a numeric zero in a material slot disabled its layer.
 struct ReceiverLayers {
     [[nodiscard]] virtual bool uses_sheen_or_coat() const noexcept = 0;
+    [[nodiscard]] virtual uint compiled_lobe_count() const noexcept = 0;
 protected:
     ~ReceiverLayers() = default;
 };

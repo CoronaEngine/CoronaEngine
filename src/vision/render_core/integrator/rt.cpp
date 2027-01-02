@@ -100,7 +100,7 @@ private:
     [[nodiscard]] static bool merge_restir_settings(DataWrap &settings, const DataWrap &overrides) {
         if (!overrides.is_object()) return false;
         static const std::map<std::string, std::pair<double, double>> ranges{
-            {"M_light", {0, 100}}, {"M_bsdf", {0, 100}}, {"max_age", {0, 100}},
+            {"resolution_divisor", {1, 2}}, {"M_light", {0, 100}}, {"M_bsdf", {0, 100}}, {"max_age", {0, 100}},
             {"max_recursion", {1, 100}}, {"sample_num", {1, 32}}, {"diffuse_factor", {0, 1}},
             {"history_limit", {0, 50}}, {"theta", {0, 90}}, {"depth", {0, 1}}, {"radius", {0, 50}}};
         for (const auto &[key, value] : overrides.items()) {
@@ -135,6 +135,7 @@ private:
     SP<ReSTIRGI> indirect_;
     DataWrap scene_restir_settings_;
     Shader<void(uint, float, float, uint)> combine_;
+    Shader<void(Texture2D, float, float)> combine_texture_;
     Shader<void(float, float)> prepare_denoiser_;
     Shader<void(ReSTIRDILobeStageParam)> stage_restir_di_lobes_;
     Shader<void()> compose_denoiser_;
@@ -307,15 +308,24 @@ public:
 
     void compile_composition() noexcept {
         TSensor &camera = scene().sensor();
+        auto radiance = [&](const Float &di, const Float &ii) {
+            Float3 direct = di_radiance_->read_radiance(dispatch_id()).xyz();
+            Float3 indirect = indirect_->read_radiance(dispatch_id()).xyz();
+            return direct * di + indirect * ii;
+        };
+        Kernel texture = [&](Texture2DVar output, Float di, Float ii) {
+            camera->load_data();
+            const Float4 color = make_float4(radiance(di, ii), 1.f);
+            output.write(dispatch_idx().xy(), ocarina::Env::instance().zero_if_nan_inf(color));
+        };
+        combine_texture_ = device().compile(texture, "combine-texture");
         Kernel kernel = [&](Uint frame_index, Float di, Float ii, Uint resolved_lobes) {
             camera->load_data();
             Float3 L;
             $if(resolved_lobes != 0u) {
                 L = frame_buffer().rt_buffer().read(dispatch_id()).xyz();
             } $else {
-                Float3 direct = di_radiance_->read_radiance(dispatch_id()).xyz();
-                Float3 indirect = indirect_->read_radiance(dispatch_id()).xyz();
-                L = direct * di + indirect * ii;
+                L = radiance(di, ii);
             };
             frame_buffer().add_sample(dispatch_idx().xy(), L, frame_index);
         };
@@ -423,7 +433,8 @@ public:
         const bool retain_raw = retain_raw_radiance(native_denoising, precise_lobes);
         const bool native_changed = indirect_->native_reblur_enabled() != native_denoising;
         const bool radiance_changed = di_radiance_->compact_radiance() != compact ||
-            indirect_->compact_radiance() != compact || indirect_->retain_raw() != retain_raw;
+            indirect_->compact_radiance() != compact || indirect_->retain_raw() != retain_raw ||
+            indirect_->sampling_grid_changed();
         if (native_changed || radiance_changed) {
             // Rebind before switching modes. Leaving shared ReBLUR compiles
             // the standalone GI passes and must capture the new raw outputs.
@@ -449,7 +460,10 @@ public:
         submit(frame_buffer().compute_GBuffer(frame_index_), &IntegratorStageProfile::gbuffer_ms);
         const char *di_mode = restir_di_mode();
         const bool gi_enabled = indirect_->open();
-        ReSTIRGI *shared_gi = gi_enabled ? indirect_.get() : nullptr;
+        // A specular camera prefix can end at a direct-light receiver even with GI disabled.
+        const bool build_planes = gi_enabled || (di_settings_->open() && stable_planes_enabled() &&
+                                                 !indirect_->backend_incompatibility());
+        ReSTIRGI *shared_gi = build_planes ? indirect_.get() : nullptr;
         const bool publish_gi_proposal = native_denoising && restir_gi::primary_light_diagnostic_enabled();
         const bool di_lobe_signals = native_denoising ||
             (!gi_enabled && denoiser_ && denoiser_->requires_lobe_signals());
@@ -486,9 +500,9 @@ public:
         restir_di_was_active_ = use_di;
         const float2 factors = make_float2(di_settings_->factor(), indirect_->factor());
         // Build lends layer zero to DI until Fill initializes the radiance planes.
-        if (gi_enabled) {
+        if (build_planes) {
             submit(indirect_->dispatch_build(frame_index_, use_di),
-                   &IntegratorStageProfile::restir_gi_ms);
+                   gi_enabled ? &IntegratorStageProfile::restir_gi_ms : &IntegratorStageProfile::restir_di_ms);
             // Start primary rays and stable planes while the CPU records DI and GI.
             // Subsequent work stays ordered on this stream without a host wait.
             if (native_denoising && use_di) stream << commit();
@@ -645,6 +659,7 @@ public:
                 auto gi = denoise_input(true);
                 gi.use_stable_planes = true; gi.layer_count = layers; gi.layer_index = layer;
                 gi.allow_fused_composition = compose;
+                gi.half_resolution_gi = indirect_->half_resolution();
                 auto d = indirect_->native_reblur_diffuse(layer), sp = indirect_->native_reblur_specular(layer);
                 gi.lobe_signals = {d, sp, d, sp};
                 // In split composition the primary Pack can also read Direct at
@@ -715,10 +730,18 @@ public:
             end_denoise_timing(stream);
         }
         }
-        // Raw ownership is unchanged. Filtered output resolves that same sum
-        // before channel factors are applied exactly once in presentation.
-        submit(combine_(frame_index_, denoiser ? 1.f : di_settings_->factor(), denoiser ? 1.f : indirect_->factor(), uint(denoiser))
-                   .dispatch(pipeline()->resolution()), &IntegratorStageProfile::combine_ms);
+        // ReLAX can finish directly in the presenter's linear texture.
+        // Raw lighting still needs its channel factors applied exactly once.
+        if (!rp->linear_texture_written()) {
+            auto *target = denoiser ? nullptr : pipeline()->claim_linear_texture();
+            if (target) {
+                submit(combine_texture_(*target, factors.x, factors.y).dispatch(rp->resolution()),
+                       &IntegratorStageProfile::combine_ms);
+            } else {
+                submit(combine_(frame_index_, factors.x, factors.y, uint(denoiser)).dispatch(rp->resolution()),
+                       &IntegratorStageProfile::combine_ms);
+            }
+        }
         submit(frame_buffer().post_path_tracing(frame_index_), &IntegratorStageProfile::postprocess_ms);
         submit(frame_buffer().render_final(frame_index_), &IntegratorStageProfile::render_final_ms);
         increase_frame_index();

@@ -98,7 +98,7 @@ struct Pipeline {
     std::vector<Camera> observed_previous, observed_current;
     Scene& scene() { return scene_value; }
     void upload_data() { gpu_previous=host_previous; ++uploads; }
-    void display_linear(double) { throw std::runtime_error("offline camera used window output"); }
+    void display_linear(double, bool) { throw std::runtime_error("offline camera used window output"); }
     void display(double) {
         observed_previous.push_back(gpu_previous);
         observed_current.push_back(current_camera);
@@ -129,7 +129,7 @@ void execute(Pipeline* pipeline,unsigned count,bool capturing,int expire_after,c
     Camera camera;
     Phase vision_phase;
     constexpr unsigned render_width = 640, render_height = 480;
-    constexpr bool paired = false, image_view = false;
+    constexpr bool paired = false, image_view = false, accept_texture = false;
     const bool screenshot_pending = capturing;
     struct Bridge {
         bool advance_paper_pair(const Camera&, unsigned) { return false; }

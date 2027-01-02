@@ -15,6 +15,7 @@ def test_gi_reuses_only_the_physical_camera_segment():
     assert 'frame_buffer().rays().read(index)->to_ray_state()' in link
     assert 'cur_visibility_buffer_var(frame_index).read(index)' in link
     assert 'context.hit = &camera_hit' in link
+    assert 'context.complete_terminal_direct = true;' in link
     program = r'''
 #include <cassert>
 #include <iostream>
@@ -98,3 +99,74 @@ int main() {
 '''
     compile_run(program.replace('__PENDING_STATE__', source[init_start:init_end])
                 .replace('__SELECT_OR_TRACE__', source[query_start:query_end]), 'gi-camera-hit')
+
+
+def test_gi_finishes_only_the_last_surviving_scatter():
+    source = (ROOT / 'src/vision/base/integral/integrator.cpp').read_text(encoding='utf-8-sig')
+    start = source.index('uint compiled_lobes =')
+    end = source.index('Env::instance().set("bounces"', start)
+    tail = source.index('if (!fuse_terminal) {', end)
+    finish = source.index('if (hc.Ld_specular)', tail)
+    program = r'''
+#include <cassert>
+#include <iostream>
+using Uint = unsigned;
+using Int = int;
+#define $if if
+#define $for for
+#define $break break
+enum class MISMode { EBoth, LightOnly };
+using uint = unsigned;
+struct Material { virtual ~Material() = default; };
+namespace gi_principled {
+struct ReceiverLayers : Material {
+    uint lobes;
+    explicit ReceiverLayers(uint n) : lobes(n) {}
+    uint compiled_lobe_count() const { return lobes; }
+};
+}
+struct Scene {
+    uint lobes;
+    Scene materials() const { return *this; }
+    template<class Fn> void for_each_representative(Fn f) const {
+        gi_principled::ReceiverLayers a{2}, b{lobes - 2};
+        f(&a);
+        f(&b);
+    }
+};
+void check(Uint max_depth, Uint stop, bool enabled, MISMode mis_mode_, Uint lobes) {
+    auto scene = [=] { return Scene{lobes}; };
+    bool continuation_ready = false, only_direct = false;
+    Uint continuation_depth = 0;
+    struct { bool complete_terminal_direct, lobe_hitdist = false; } hc{enabled};
+    auto select = [](bool cond, Uint a, Uint b) { return cond ? a : b; };
+    Uint queries = 0, scatters = 0;
+    auto mis_bsdf = [&](Uint depth, bool inner) {
+        assert(depth == queries);
+        assert(inner || depth == max_depth);
+        ++queries;
+    };
+    __LOOP__
+        ++scatters;
+        if (scatters == stop) break; // e.g. Russian roulette on the last scatter
+    __TAIL__
+    assert(fuse_terminal == (enabled && mis_mode_ == MISMode::EBoth && lobes >= 9));
+    bool terminal = enabled && mis_mode_ == MISMode::EBoth && max_depth > 0 && stop > max_depth;
+    assert(scatters == (stop < max_depth ? stop : max_depth));
+    assert(queries == scatters + terminal);
+}
+int main() {
+    for (Uint depth = 0; depth <= 128; ++depth) {
+        for (Uint stop = 1; stop <= depth + 1; ++stop) {
+            for (Uint lobes : {7u, 8u, 9u, 12u}) {
+                check(depth, stop, true, MISMode::EBoth, lobes);
+                check(depth, stop, false, MISMode::EBoth, lobes);
+                check(depth, stop, true, MISMode::LightOnly, lobes);
+            }
+        }
+    }
+    std::cout << "PASS terminal GI visibility only after the last surviving MIS scatter\n";
+}
+'''
+    compile_run(program.replace('__LOOP__', source[start:end])
+                .replace('__TAIL__', source[tail:finish]), 'gi-terminal')

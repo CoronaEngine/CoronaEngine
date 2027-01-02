@@ -30,6 +30,9 @@ OC_STRUCT(vision, ReSTIRGIBaseSurface, words) {};
 OC_STRUCT(vision, ReSTIRGIPTReference, fields, identity, metadata, hit_words) {};
 
 namespace vision::restir_gi {
+[[nodiscard]] Uint encode_normal(const Float3 &normal) noexcept;
+[[nodiscard]] Float3 decode_normal(const Uint &packed) noexcept;
+
 // With both optional layers off, begin_material leaves their tint (10,11)
 // and weight/roughness (15,16) words zero. Keep all other encodings intact.
 inline constexpr array<uint, 18> BaseSurfaceWords{
@@ -141,9 +144,11 @@ struct PTSurfaceView {
     $if(s.valid) {
         const Float4 position_depth = make_float4(s.it.pos, s.depth);
         for (uint i = 0u; i < 4u; ++i) p.words[i] = as<uint>(Float{position_depth[i]});
-        p.words[4] = pack_pair(standard_oct(normalize(s.it.ng)));
-        p.words[5] = pack_pair(standard_oct(s.it.shading.z));
-        p.words[6] = pack_pair(standard_oct(s.it.shading.x));
+        // Re-evaluation uses the original draw's PDF. Preserve the angular
+        // precision of narrow glossy lobes with the reservoir's SNORM16 codec.
+        p.words[4] = encode_normal(s.it.ng);
+        p.words[5] = encode_normal(s.it.shading.z);
+        p.words[6] = encode_normal(s.it.shading.x);
         p.words[7] = s.it.material_id();
         for (uint i = 0u; i < 4u; ++i) p.words[8u + i] = standard_r11(s.parameters[i].xyz());
         p.words[12] = pack_pair(make_float2(s.parameters[0].w, s.parameters[1].w));
@@ -154,8 +159,8 @@ struct PTSurfaceView {
         p.words[17] = standard_r11(s.diffuse_guide);
         p.words[18] = standard_r11(s.specular_guide);
         // Material similarity only uses roughness.y. BSDF roughness is in word 12.
-        p.words[19] = pack_pair(s.it.wo.xy());
-        p.words[20] = pack_pair(make_float2(s.it.wo.z, s.roughness.y));
+        p.words[19] = encode_normal(s.it.wo);
+        p.words[20] = as<uint>(s.roughness.y);
         // Bits 0..18 hold material flags, 19..27 the branch (at most five vertices),
         // 28..29 the plane, and 30..31 the nonzero and sign bits of handedness.
         const Float hand = sign(dot(cross(s.it.shading.z, s.it.shading.x), s.it.shading.y));
@@ -170,9 +175,9 @@ struct PTSurfaceView {
     PTSurfaceView s;
     s.it.pos = make_float3(as<float>(p.words[0]), as<float>(p.words[1]), as<float>(p.words[2]));
     s.depth = as<float>(p.words[3]);
-    s.it.ng = standard_unoct(unpack_storage_half2(p.words[4]));
-    s.it.shading.z = standard_unoct(unpack_storage_half2(p.words[5]));
-    s.it.shading.x = standard_unoct(unpack_storage_half2(p.words[6]));
+    s.it.ng = decode_normal(p.words[4]);
+    s.it.shading.z = decode_normal(p.words[5]);
+    s.it.shading.x = decode_normal(p.words[6]);
     s.it.set_material(p.words[7]);
     const Uint data = p.words[21];
     const Float hand = as<float>((data & 0x80000000u) | select((data & 0x40000000u) != 0u, 0x3f800000u, 0u));
@@ -190,9 +195,8 @@ struct PTSurfaceView {
     s.parameters[5] = make_float4(sw.y, cw.y, 0.f, as<float>(data & 0x7ffffu));
     s.diffuse_guide = standard_unr11(p.words[17]);
     s.specular_guide = standard_unr11(p.words[18]);
-    const Float2 view_z_roughness = unpack_storage_half2(p.words[20]);
-    s.it.wo = make_float3(unpack_storage_half2(p.words[19]), view_z_roughness.x);
-    s.roughness = make_float2(0.f, view_z_roughness.y);
+    s.it.wo = decode_normal(p.words[19]);
+    s.roughness = make_float2(0.f, as<float>(p.words[20]));
     return s;
 }
 

@@ -57,10 +57,11 @@ class ReSTIRDI final : private Toolkit {
     float light_world_radius_{};
     Shader<void()> prepare_light_geometry_;
     Shader<void(uint)> presample_, shade_;
+    restir_di::ReuseSchedule schedule_;
     Shader<void(uint, uint)> candidates_;
-    Shader<void(uint, uint3, uint)> reuse_;
+    Shader<void(uint, uint3, uint)> reuse_, spatial_;
 
-    [[nodiscard]] bool shared_shading() const noexcept { return shared_gi_ && lobe_signals_; }
+    [[nodiscard]] bool shared_shading() const noexcept { return shared_gi_ && shared_gi_->native_reblur_enabled() && lobe_signals_; }
 
     template<typename T>
     [[nodiscard]] static GpuBuffer<T> uploaded(const vector<T> &values, const char *name) {
@@ -176,7 +177,7 @@ class ReSTIRDI final : private Toolkit {
             bind(reservoirs_, "ReSTIR DI packed reservoir", restir_di::screen_tile_size, restir_di::reservoir_slice_count);
         }
         bind(surface_normals_, "ReSTIR DI surface normals", 1u, 2u);
-        if (shared_gi_ && (settings.temporal_enabled() || settings.spatial_enabled())) {
+        if (shared_gi_ && settings.temporal_enabled()) {
             // Final shading replaces these only after every reuse read.
             bind(previous_hits_, "ReSTIR DI stable receiver hits", 1u, 1u);
             bind(previous_views_, "ReSTIR DI stable receiver views and branches", 1u, 1u);
@@ -353,41 +354,65 @@ class ReSTIRDI final : private Toolkit {
         const bool use_spatial = settings.spatial_enabled();
         OC_INFO_FORMAT("ReSTIR DI reuse settings: temporal={}, spatial={}, history_limit={}, spatial_radius={}",
                        use_temporal, use_spatial, settings.history_limit(), settings.spatial_radius());
-        Kernel reuse = [&](Uint frame, Uint3 slices, Uint history) {
-            Function::current()->require_ray_query_compute_workgroups();
-            sampler->load_data();
-            const auto ctx = context(frame, (history & has_history_bit) != 0u);
-            const Uint2 pixel = dispatch_idx().xy();
-            const auto surface = restir_di::load_surface(ctx, make_int2(pixel), false);
-            restir_di::ReservoirVar reservoir;
-            $if(restir_di::valid_surface(surface)) {
-                auto candidate = restir_di::load_reservoir(ctx, pixel, slices.x);
-                restir_di::ResolvedLight canonical;
-                $if(restir_di::valid_reservoir(candidate)) {
-                    canonical = restir_di::resolve_light(ctx, candidate.light_index, candidate->uv());
-                    const auto sample = restir_di::evaluate_light_point(ctx, candidate.light_index, canonical.emission,
-                                                                        canonical.point, surface);
-                    $if(!restir_di::visible(surface, sample)) {
-                        // Keep the candidate count even when the selected light is blocked.
-                        restir_di::ReservoirVar rejected;
-                        rejected.count = candidate.count;
-                        candidate = rejected;
+        schedule_ = {use_temporal, use_spatial, shared_gi_ && shared_gi_->open()};
+        const auto compile_reuse = [&](bool spatial_pass, const char *name) {
+            const bool temporal = use_temporal && !spatial_pass;
+            const bool spatial = spatial_pass || (use_spatial && !schedule_.separate_spatial());
+            Kernel reuse = [&](Uint frame, Uint3 slices, Uint history) {
+                Function::current()->require_ray_query_compute_workgroups();
+                sampler->load_data();
+                auto ctx = context(frame, (history & has_history_bit) != 0u);
+                ctx.spatial_pass = spatial_pass;
+                const Uint2 pixel = dispatch_idx().xy();
+                const auto surface = restir_di::load_surface(ctx, make_int2(pixel), false);
+                restir_di::ReservoirVar reservoir;
+                $if(restir_di::valid_surface(surface)) {
+                    reservoir = restir_di::load_reservoir(ctx, pixel, slices.x);
+                    const auto swl = spec->sample_wavelength(sampler);
+                    if (spatial_pass) {
+                        constexpr uint spatial_dimension = 1026u;
+                        sampler->set_seed(pixel, frame, spatial_dimension);
+                    }
+                    const auto merge = [&] {
+                        restir_di::ResolvedLight canonical;
+                        $if(restir_di::valid_reservoir(reservoir)) {
+                            canonical = restir_di::resolve_light(ctx, reservoir.light_index, reservoir->uv());
+                            if (!spatial_pass) {
+                                const auto sample = restir_di::evaluate_light_point(ctx, reservoir.light_index,
+                                                                                    canonical.emission, canonical.point, surface);
+                                $if(!restir_di::visible(surface, sample)) {
+                                    // A blocked draw still counts towards the estimate.
+                                    restir_di::ReservoirVar rejected;
+                                    rejected.count = reservoir.count;
+                                    reservoir = rejected;
+                                };
+                            }
+                        };
+                        reservoir = restir_di::reuse_direct(ctx, pixel, surface, reservoir, canonical, slices.y, swl, bias_mode,
+                                                            sampler, temporal, spatial, settings.spatial_radius(), settings.history_limit(),
+                                                            (history & same_geometry_bit) != 0u, (history & jitter_bit) != 0u);
                     };
+                    if (spatial_pass && settings.spatial_samples() > 1u) {
+                        // Only the local winner changes. Neighbors always come from the completed input slice.
+                        $for(Uint i = 0u; i < settings.spatial_samples(); ++i) { merge(); };
+                    } else {
+                        merge();
+                    }
                 };
-                const auto swl = spec->sample_wavelength(sampler);
-                reservoir = restir_di::reuse_direct(ctx, pixel, surface, candidate, canonical, slices.y, swl, bias_mode, sampler,
-                                                     use_temporal, use_spatial, settings.spatial_radius(), settings.history_limit(),
-                                                     (history & same_geometry_bit) != 0u, (history & jitter_bit) != 0u);
+                restir_di::store_reservoir(ctx, pixel, slices.z, reservoir);
             };
-            restir_di::store_reservoir(ctx, pixel, slices.z, reservoir);
+            reuse.function()->set_block_dim(32u, 1u);
+            auto shader = device().compile(reuse, name, {.reuse_static_program = true});
+            shader.prewarm_compute();
+            return shader;
         };
-        reuse.function()->set_block_dim(32u, 1u);
-        reuse_ = device().compile(reuse, "ReSTIR DI visibility and spatiotemporal reuse", {.reuse_static_program = true});
-        reuse_.prewarm_compute();
+        reuse_ = compile_reuse(false, use_spatial && !schedule_.separate_spatial()
+            ? "ReSTIR DI visibility and spatiotemporal reuse" : "ReSTIR DI visibility and temporal reuse");
+        if (schedule_.separate_spatial()) spatial_ = compile_reuse(true, "ReSTIR DI spatial reuse");
 
         auto shade_pixel = [&](const Uint &frame, const Uint2 &pixel, const Uint &i) {
             const auto ctx = context(frame, Bool{false});
-            const Uint slice = restir_di::final_reservoir_slice(frame);
+            const Uint slice = schedule_.final_slice(frame);
             const auto receiver = restir_di::load_receiver(ctx, i);
             // Only the camera's own emission and sky bypass the denoiser.
             // Emission behind delta events is already recorded by GI Build.
@@ -419,7 +444,7 @@ class ReSTIRDI final : private Toolkit {
                 }
             };
             $if(receiver.hit->is_hit()) {
-                if (shared_gi_ && (use_temporal || use_spatial)) {
+                if (shared_gi_ && use_temporal) {
                     previous_hits_.write(i, receiver.hit_words(), false);
                     previous_views_.write(i, receiver.view_words(), false);
                 }
@@ -609,13 +634,12 @@ public:
         CommandBatch batch;
         batch << prepare_light_geometry_().dispatch(light_count_);
         batch << presample_(frame).dispatch(make_uint2(restir_di::tile_size, restir_di::tile_count));
-        batch << candidates_(frame, restir_di::final_reservoir_slice(frame)).dispatch(extent_);
+        batch << candidates_(frame, schedule_.initial_slice(frame)).dispatch(extent_);
         return batch;
     }
 
     [[nodiscard]] CommandBatch dispatch(uint frame, bool jittered) {
-        // Reuse only reads the current pixel's candidate. Neighbors use the history slot.
-        const uint current = restir_di::final_reservoir_slice(frame);
+        const uint current = schedule_.initial_slice(frame);
         const uint3 slices = make_uint3(current, current ^ 1u, current);
         const bool same_lattice = sample_history_.begin_frame(frame, uint(jittered));
         const bool has_history = same_lattice && previous_frame_ != InvalidUI32 && previous_frame_ + 1u == frame;
@@ -633,6 +657,10 @@ public:
         previous_frame_ = frame;
         CommandBatch batch;
         batch << reuse_(frame, slices, history).dispatch(extent_);
+        if (schedule_.separate_spatial()) {
+            const uint3 spatial_slices = make_uint3(current, current, schedule_.final_slice(frame));
+            batch << spatial_(frame, spatial_slices, same_geometry_bit).dispatch(extent_);
+        }
         if (!shared_shading()) batch << shade_(frame).dispatch(extent_);
         return batch;
     }

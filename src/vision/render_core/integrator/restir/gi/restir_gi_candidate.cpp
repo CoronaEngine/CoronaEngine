@@ -316,6 +316,7 @@ Float4 build_pt_prefix(const PrefixStorage &storage, ReSTIRGI &env, const Uint &
             header[plane] = branch;
             $if(gi_prefix_receiver_eligible(hit->is_hit(), consumed, has_remainder) && (dominant_plane == 3u || dominant)) {
                 dominant_plane = plane;
+                if (!env.open()) storage.write_di_receiver(dispatch_id(), node);
                 aux.di_throughput = standard_r11(beta);
                 if (motion_camera) {
                     aux.packed_motion = pack_motion(*motion_camera, virtual_point, previous_virtual_point);
@@ -340,7 +341,7 @@ Float4 build_pt_prefix(const PrefixStorage &storage, ReSTIRGI &env, const Uint &
                     storage.denoiser.write_motion_y(dispatch_id(), plane, Float{guide.specular_factor.w});
                 };
             }
-            storage.write(plane, node);
+            if (env.open()) storage.write(plane, node);
             $break;
         };
     };

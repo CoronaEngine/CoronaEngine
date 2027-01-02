@@ -6,6 +6,7 @@
 #include "utils.h"
 #include <cstdlib>
 #include <fstream>
+#include <type_traits>
 
 namespace vision::relax {
 namespace {
@@ -350,6 +351,7 @@ Shader<void(PrefixParam)> ReLAX::compile_prefix(bool compact) {
         Float4 d = pack_signal(diffuse, guide.diffuse_factor.xyz());
         Float4 s = pack_signal(specular, guide.specular_factor.xyz());
         if (compact) {
+            d.w = select(diffuse.w < 0.f, diffuse.w, d.w);
             field2d_view(p.noisy_d).write_at(i, encode_fp16(d)); field2d_view(p.noisy_s).write_at(i, encode_fp16(s));
         } else {
             field2d_view(p.packed_diffuse).write_at(i, d); field2d_view(p.packed_specular).write_at(i, s);
@@ -376,7 +378,7 @@ void ReLAX::compile() noexcept {
     publish_ = device().compile(publish, "RELAX-PublishPT");
     // A thin feature may move between stable planes. Reproject their sum
     // with the front surface and bound it to the current local color range.
-    Kernel resolve = [](BufferVar<float4> guide, BufferVar<float4> output, Uint frame, Uint valid, Float travel) {
+    auto resolve = [](BufferVar<float4> &guide, auto &output, Uint frame, Uint valid, Float travel) {
         ocarina::configure_block(16u, 8u);
         Uint i = dispatch_id();
         Uint2 size = dispatch_dim().xy();
@@ -484,9 +486,21 @@ void ReLAX::compile() noexcept {
             c = lerp(weight, c, clamp(history, lo, hi));
         };
         field2d_view(guide).write_at(current + i, make_float4(c, motion.z));
-        field2d_view(output).write_at(i, make_float4(c, 1.f));
+        const Float4 color = make_float4(c, 1.f);
+        if constexpr (std::is_same_v<std::remove_cvref_t<decltype(output)>, Texture2DVar>) {
+            output.write(dispatch_idx().xy(), ocarina::Env::instance().zero_if_nan_inf(color));
+        } else {
+            field2d_view(output).write_at(i, color);
+        }
     };
-    resolve_edges_ = device().compile(resolve, "RELAX-ResolveEdges");
+    Kernel buffer = [&](BufferVar<float4> guide, BufferVar<float4> output, Uint frame, Uint valid, Float travel) {
+        resolve(guide, output, frame, valid, travel);
+    };
+    Kernel texture = [&](BufferVar<float4> guide, Texture2DVar output, Uint frame, Uint valid, Float travel) {
+        resolve(guide, output, frame, valid, travel);
+    };
+    resolve_edges_ = device().compile(buffer, "RELAX-ResolveEdges");
+    resolve_texture_ = device().compile(texture, "RELAX-ResolveEdgesTexture");
     filter_->compile(device());
     compiled_ = true;
     record_time("CompileCPU", 0u, 0u, compile_clock.elapse_ms());
@@ -559,6 +573,7 @@ CommandBatch ReLAX::dispatch(RealTimeDenoiseInput &input) noexcept {
     if (submit) { submit(ret, "PrepareGuidesAndPack"); ret.clear(); }
     FilterParam p;
     p.shared_planes = shared;
+    p.half_resolution_gi = input.half_resolution_gi;
     p.compose = shared && input.allow_fused_composition;
     // Keep the explicit per-lobe AntiFirefly path unchanged.
     const bool resolve = p.compose && filter_->pack_to_prepass() && !filter_->settings.anti_firefly;
@@ -595,8 +610,13 @@ CommandBatch ReLAX::dispatch(RealTimeDenoiseInput &input) noexcept {
         const auto &a = input.camera_pos;
         const auto &b = input.prev_camera_pos;
         const float travel = std::hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]) / unproject;
-        ret << resolve_edges_(filter_->guide_storage(), frame_buffer().rt_buffer().view(),
-                              input.frame_index, uint(valid), travel).dispatch(input.resolution);
+        if (auto *target = pipeline()->claim_linear_texture()) {
+            ret << resolve_texture_(filter_->guide_storage(), *target, input.frame_index, uint(valid), travel)
+                       .dispatch(input.resolution);
+        } else {
+            ret << resolve_edges_(filter_->guide_storage(), frame_buffer().rt_buffer().view(),
+                                  input.frame_index, uint(valid), travel).dispatch(input.resolution);
+        }
         resolved_frame_ = input.frame_index;
         if (submit) { submit(ret, "ResolveEdges"); ret.clear(); }
     }

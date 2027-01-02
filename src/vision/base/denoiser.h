@@ -54,6 +54,8 @@ struct RealTimeDenoiseInput {
     // The shared ReSTIR planes can add their filtered RGB to this bypass in order.
     BufferView<float4> prepared_reblur_bypass;
     bool allow_fused_composition{true};
+    // Lobe buffers are full size even if indirect lighting was reconstructed.
+    bool half_resolution_gi{};
 
 //    BufferView<float4> output;
 //    BufferView<float4> radiance;
