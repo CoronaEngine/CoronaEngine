@@ -266,6 +266,13 @@ def record_scope(context, payload, edits):
                 domain = "scene"
             _check(context, domain, edit["target"], key)
         origin = replace(origin, edit_id=item.edit_id, transaction_id=item.origin.transaction_id)
+    # Single-property edits are journaled alongside their agent.applied marker.
+    for edit in edits:
+        task = edit["target"].get("objectId")
+        if (edit["domain"] == "project" and edit["action"] == "agent.applied"
+                and isinstance(task, str) and task.startswith("assistant-model-") and len(task) <= 128):
+            origin = replace(origin, task_id=origin.task_id or task)
+            break
     return signals.operation_scope(origin)
 
 

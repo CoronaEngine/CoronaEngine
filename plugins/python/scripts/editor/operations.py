@@ -88,7 +88,12 @@ def record(context, domain, action, target, *, source="user", status="success", 
     if source == "user" and (action.startswith("agent.") or
                              (origin and origin.task_id and origin.task_id.startswith(("assistant-", "edu-")))):
         source = "builtin-ai"
-        agent = "教学助手"
+        task = origin.task_id if origin and origin.task_id else target.get("objectId")
+        if isinstance(task, str) and task.startswith("assistant-model-"):
+            from editor.agent import NAME
+            agent = NAME
+        else:
+            agent = "教学助手"
     with _lock:
         _select(session, root)
         entry = dict(id=uuid4().hex, timestamp=time.time_ns() // 1_000_000,
