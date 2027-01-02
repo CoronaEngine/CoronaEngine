@@ -1,6 +1,7 @@
 #pragma once
 
 #include <filesystem>
+#include <map>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -16,6 +17,7 @@ struct PluginConfig {
     std::vector<std::string> dependencies;
     // Unspecified keeps strict startup and the legacy mode-specific runtime policy.
     std::optional<bool> required;
+    std::map<std::string, std::string> dependency_versions;
 };
 
 struct StartupConfig {

@@ -9,6 +9,7 @@
 #include <nlohmann/json.hpp>
 
 #include <atomic>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <future>
@@ -150,6 +151,11 @@ void check_optional_client(bool fail_registration) {
 }
 void check_editor(int argc, char** argv) {
     Host::PageBindings bindings;
+    static std::function<void(Host::ScriptValue)> pending;
+    bindings.subscribe_scene = [](int64_t, std::function<void(Host::ScriptValue)> notify) -> std::shared_ptr<void> {
+        pending = std::move(notify);
+        return std::make_shared<int>(1);
+    };
     bindings.reflection = []() -> Host::ScriptBinding {
         return [](std::string_view op, const Host::ScriptValue& data) {
             if (op != "echo") throw std::runtime_error("unknown");
@@ -162,6 +168,38 @@ void check_editor(int argc, char** argv) {
     auto* api = static_cast<const corona_editor_api*>(editor.get_service(
         CORONA_EDITOR_SERVICE, 1, sizeof(corona_editor_api)));
     check(api && api->post_background, "editor service available");
+    int notified = 0;
+    void* watch{};
+    {
+        Host::PluginContext owner("watcher");
+        watch = api->subscribe_owned(owner.token(), 1,
+            [](void* user, const char*) { ++*static_cast<int*>(user); }, &notified,
+            [](void* user) { *static_cast<int*>(user) += 10; });
+        check(watch != nullptr, "owned watch registered");
+        pending(nullptr);
+        check(notified == 1, "active notification");
+        auto session = Host::plugin_session(owner.token());
+        static std::promise<void> started, resume;
+        check(api->post_owned(owner.token(), [] {
+            started.set_value();
+            resume.get_future().wait_for(std::chrono::seconds(5));
+        }), "accept owned task");
+        check(started.get_future().wait_for(std::chrono::seconds(5)) == std::future_status::ready,
+              "owned task started");
+        auto closing = std::async(std::launch::async, [session] { session->fail_startup("retired"); });
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+        while (session->active && std::chrono::steady_clock::now() < deadline) std::this_thread::yield();
+        check(!session->active && closing.wait_for(std::chrono::milliseconds(20)) == std::future_status::timeout,
+              "retirement waits for running callbacks");
+        resume.set_value();
+        closing.get();
+        check(!api->post_owned(owner.token(), [] {}), "retired session rejects tasks");
+        pending(nullptr);
+        check(notified == 11, "retirement cancels retained callbacks and releases user once");
+    }
+    api->unsubscribe_owned(watch);
+    pending(nullptr);
+    check(notified == 11, "late unsubscribe is safe");
     check(!api->post_background(nullptr), "reject an empty background task");
     static std::promise<std::thread::id> ran;
     auto done = ran.get_future();

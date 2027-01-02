@@ -28,4 +28,10 @@ typedef struct corona_editor_api {
     /* Queue a serialized drain on the host background pool. Never run inline.
      * The host drains admitted work before releasing plugin code. */
     int (ABI_CALL* post_background)(void (ABI_CALL* task)(void));
+    /* Optional tail. The host cancels pending work and drains active calls
+     * before shutdown. Release successful handles even after cancellation. */
+    void* (ABI_CALL* subscribe_owned)(void* plugin_token, int64_t scene, corona_json_fn notify,
+                                     void* user, void (ABI_CALL* release)(void*));
+    void (ABI_CALL* unsubscribe_owned)(void* subscription);
+    int (ABI_CALL* post_owned)(void* plugin_token, void (ABI_CALL* task)(void));
 } corona_editor_api;

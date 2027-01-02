@@ -90,6 +90,10 @@ int main(int argc, char* argv[]) {
 
         write_config(path, R"({"plugins":[{"name":"python","path":"p"}]})");
         const auto plugin_defaults = read_startup_config(path, nullptr);
+        write_config(path, R"({"plugins":[{"name":"app","path":"p","dependencies":["a",{"name":"b","version":">=1.10.0"}]}]})");
+        const auto versioned = read_startup_config(path, nullptr);
+        expect(versioned.plugins.front().dependencies == std::vector<std::string>{"a", "b"} &&
+               versioned.plugins.front().dependency_versions.at("b") == ">=1.10.0", "mixed dependency forms");
         expect(plugin_defaults.plugins.size() == 1 && plugin_defaults.plugins[0].enabled &&
                    plugin_defaults.plugins[0].options == "{}" && !plugin_defaults.plugins[0].required.has_value(),
                "Plugin defaults must be enabled=true and options={}");
@@ -109,6 +113,7 @@ int main(int argc, char* argv[]) {
                  R"({"plugins":[{"name":"python","path":""}]})",
                  R"({"plugins":[{"name":1,"path":"p"}]})",
                  R"({"plugins":[{"name":"python","path":"p","enabled":"true"}]})",
+                 R"({"plugins":[{"name":"python","path":"p","dependencies":[{"name":"b","version":">=1."}]}]})",
                  R"({"plugins":[{"name":"python","path":"p","dependencies":"name"}]})",
                  R"({"plugins":[{"name":"python","path":"p","dependencies":[""]}]})",
                  R"({"plugins":[{"name":"python","path":"p","options":[]}]})",

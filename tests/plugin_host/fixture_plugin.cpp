@@ -1,4 +1,5 @@
 #include <abi/bindings/data.h>
+#include <abi/services/plugin_reflection.h>
 #include <CoronaEngineC.h>
 #include <abi/services/presentation.h>
 
@@ -117,6 +118,81 @@ extern "C" abi_status ABI_CALL test_plugin_initialize(
     static const int answer = 42;
     if (host->register_service(plugin_token, "fixture.value", 1, &answer, sizeof(answer)) != ABI_OK)
         return ABI_INTERNAL;
+    if (register_provider || g_fail_init) {
+        const auto* extensions = static_cast<const corona_plugin_reflection*>(
+            host->get_service(plugin_token, CORONA_PLUGIN_REFLECTION, 1, sizeof(corona_plugin_reflection)));
+        if (!extensions) return ABI_NOT_FOUND;
+        const corona_plugin_parameter param{"value", VALUE_INT};
+        const corona_plugin_function echo{"echo", &param, 1, VALUE_INT,
+            [](void*, const reflection_value* args, size_t count, corona_emit_value emit, void* sink) -> abi_status {
+                return count == 1 ? emit(sink, args) : ABI_INVALID_ARGUMENT;
+            }, nullptr, 1};
+        if (extensions->register_function(plugin_token, &echo) != ABI_OK ||
+            extensions->register_function(plugin_token, &echo) == ABI_OK) return ABI_INTERNAL;
+        static int destroyed;
+        destroyed = 0;
+        if (host->register_service(plugin_token, "fixture.destroyed", 1, &destroyed, sizeof(destroyed)) != ABI_OK)
+            return ABI_INTERNAL;
+        const corona_plugin_property value{"value", VALUE_INT,
+            [](void* self, const reflection_value*, size_t, corona_emit_value emit, void* sink) -> abi_status {
+                return emit(sink, static_cast<reflection_value*>(self));
+            },
+            [](void* self, const reflection_value* args, size_t, corona_emit_value, void*) -> abi_status {
+                *static_cast<reflection_value*>(self) = args[0];
+                return ABI_OK;
+            }};
+        const corona_plugin_method read{"read", nullptr, 0, VALUE_INT, value.get};
+        corona_plugin_type type{"Counter", &param, 1,
+            [](void*, const reflection_value* args, size_t, void** out) -> abi_status {
+                *out = new reflection_value(args[0]);
+                return ABI_OK;
+            },
+            [](void* ptr) { ++destroyed; delete static_cast<reflection_value*>(ptr); },
+            nullptr, &read, 1, &value, 1, 1};
+        if (extensions->register_type(plugin_token, &type) != ABI_OK ||
+            extensions->register_type(plugin_token, &type) == ABI_OK) return ABI_INTERNAL;
+        type.name = "Other";
+        if (extensions->register_type(plugin_token, &type) != ABI_OK) return ABI_INTERNAL;
+        const auto id = extensions->object_type(plugin_token, "Counter");
+        if (!id || extensions->object_type(plugin_token, "Missing")) return ABI_INTERNAL;
+        const corona_plugin_parameter source{"source", id};
+        static const corona_plugin_reflection* api;
+        api = extensions;
+        corona_plugin_function alias{"alias", &source, 1, id,
+            [](void*, const reflection_value* args, size_t, corona_emit_value, void* sink) -> abi_status {
+                const auto copy = args[0];
+                if (api->borrow_object(&copy)) return ABI_INTERNAL;
+                return api->emit_object(sink, api->borrow_object(args));
+            }, nullptr, 1};
+        if (extensions->register_function(plugin_token, &alias) != ABI_OK) return ABI_INTERNAL;
+        const corona_plugin_constant modes[] = {{"Down", -1}, {"Up", 1}};
+        const corona_plugin_constant ambiguous[] = {{"Up", 1}, {"UP", 2}};
+        uint32_t mode{}, settings{}, nested{};
+        if (extensions->register_enum(plugin_token, "Mode", ambiguous, 2, 1, &mode) != ABI_INVALID_ARGUMENT ||
+            mode || extensions->register_enum(plugin_token, "Mode", modes, 2, 1, &mode) != ABI_OK)
+            return ABI_INTERNAL;
+        const corona_plugin_parameter fields[] = {{"mode", mode}, {"label", VALUE_STRING}, {"count", VALUE_INT}};
+        if (extensions->register_struct(plugin_token, "Settings", &source, 1, 1, &settings) != ABI_INVALID_ARGUMENT ||
+            extensions->register_struct(plugin_token, "Settings", fields, 3, 1, &settings) != ABI_OK)
+            return ABI_INTERNAL;
+        const corona_plugin_parameter config{"config", settings};
+        if (extensions->register_struct(plugin_token, "Nested", &config, 1, 1, &nested) != ABI_OK)
+            return ABI_INTERNAL;
+        const corona_plugin_parameter item{"item", nested};
+        const corona_plugin_function copy{"copy_settings", &item, 1, nested, echo.call, nullptr, 1};
+        if (extensions->register_function(plugin_token, &copy) != ABI_OK) return ABI_INTERNAL;
+        const corona_plugin_function invalid{"bad_mode", nullptr, 0, mode,
+            [](void*, const reflection_value*, size_t, corona_emit_value emit, void* sink) -> abi_status {
+                reflection_value value{};
+                value.type = VALUE_ENUM;
+                value.scalar.unsigned_integer = 77;
+                return emit(sink, &value);
+            }, nullptr, 1};
+        if (extensions->register_function(plugin_token, &invalid) != ABI_OK) return ABI_INTERNAL;
+        alias.name = "bad_alias";
+        alias.result_type = extensions->object_type(plugin_token, "Other");
+        if (extensions->register_function(plugin_token, &alias) != ABI_OK) return ABI_INTERNAL;
+    }
 #endif
     if (fail_prepare) {
         auto* output = static_cast<const corona_presentation_api*>(host->get_service(

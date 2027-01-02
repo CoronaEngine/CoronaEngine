@@ -1,9 +1,11 @@
 #include <abi/reflection/api.h>
+#include <abi/bindings/reflection_binding.h>
 #include <kernel/execution/read_scope.h>
 #include <reflection/core/registry.h>
 
 #include <cstdio>
 #include <cstdlib>
+#include <type_traits>
 
 using namespace Corona::Reflection;
 #define CHECK(condition)                                                        \
@@ -29,12 +31,75 @@ struct Counter {
     int next() { return ++n; }
 };
 std::shared_ptr<Counter> counter;
+
+// Freeze the required v7 prefix independently of future tail extensions.
+struct RequiredApi {
+    struct_header header;
+    abi_status (ABI_CALL* acquire_snapshot)(const reflection_snapshot**);
+    void (ABI_CALL* release_snapshot)(const reflection_snapshot*);
+    void (ABI_CALL* release_result)(const reflection_result*);
+    abi_status (ABI_CALL* retain)(uint64_t, uint64_t*);
+    abi_status (ABI_CALL* release)(uint64_t);
+};
+static_assert(sizeof(RequiredApi) == offsetof(reflection_api, read_consistent));
+#define CHECK_SLOT(slot) static_assert(offsetof(RequiredApi, slot) == offsetof(reflection_api, slot) && \
+    std::is_same_v<decltype(RequiredApi::slot), decltype(reflection_api::slot)>)
+CHECK_SLOT(header);
+CHECK_SLOT(acquire_snapshot);
+CHECK_SLOT(release_snapshot);
+CHECK_SLOT(release_result);
+CHECK_SLOT(retain);
+CHECK_SLOT(release);
+#undef CHECK_SLOT
+
+void compatibility(const reflection_api& current) {
+    namespace Binding = Corona::Abi::Binding;
+    auto reject = [](const reflection_api* candidate) {
+        try {
+            Binding::checked(candidate);
+            CHECK(false);
+        } catch (const Binding::Error& e) {
+            CHECK(e.status == ABI_NOT_READY);
+        }
+    };
+    reject(nullptr);
+    auto candidate = current;
+    for (auto version : {ABI_VERSION - 1, ABI_VERSION + 1}) {
+        CHECK(!api(version));
+        candidate.header.version = version;
+        reject(&candidate);
+    }
+    candidate = current;
+    candidate.header.size = sizeof(RequiredApi) - 1;
+    reject(&candidate);
+    for (auto size : {sizeof(RequiredApi), sizeof(RequiredApi) + sizeof(current.read_consistent) - 1}) {
+        candidate.header.size = static_cast<uint32_t>(size);
+        Binding::Snapshot legacy(candidate);
+        CHECK(!legacy.abi.read_consistent && legacy.view);
+    }
+    candidate = current;
+    candidate.header.size += 16;
+    CHECK(Binding::copy_api(candidate).read_consistent == current.read_consistent);
+    candidate.read_consistent = nullptr;
+    CHECK(!Binding::copy_api(candidate).read_consistent);
+    auto missing = [&](auto slot) {
+        auto incomplete = current;
+        incomplete.*slot = nullptr;
+        reject(&incomplete);
+    };
+    missing(&reflection_api::acquire_snapshot);
+    missing(&reflection_api::release_snapshot);
+    missing(&reflection_api::release_result);
+    missing(&reflection_api::retain);
+    missing(&reflection_api::release);
+}
 }  // namespace
 
-int main() {
+int main() try {
     CHECK(!api(1) && !api(2) && !api(3) && !api(4) && !api(ABI_VERSION - 1));
     auto* a = api(ABI_VERSION);
     CHECK(a && a->header.size == sizeof(*a) && a->header.version == ABI_VERSION);
+    compatibility(*a);
     using Corona::Kernel::State::ReadScope;
     CHECK(a->read_consistent(nullptr, nullptr) == ABI_INVALID_ARGUMENT);
     CHECK(!ReadScope::current());
@@ -65,6 +130,16 @@ int main() {
     CHECK(owner.ok());
     const reflection_snapshot* view = nullptr;
     CHECK(a->acquire_snapshot(&view) == ABI_OK && view->function_count == 4);
+    {
+        Corona::Abi::Binding::Snapshot indexed(*a);
+        for (const auto& fn : indexed.functions()) CHECK(&indexed.global(fn.name) == &fn);
+        try {
+            indexed.global("unknown");
+            CHECK(false);
+        } catch (const Corona::Abi::Binding::Error& e) {
+            CHECK(e.status == ABI_NOT_FOUND);
+        }
+    }
     auto find = [](const auto* entries, size_t count, std::string_view name) {
         for (size_t i = 0; i < count; ++i)
             if (entries[i].name == name) return entries + i;
@@ -177,4 +252,8 @@ int main() {
     a->release_snapshot(view);
     CHECK(out && out->error && *out->error);
     a->release_result(out);
+    return 0;
+} catch (const std::exception& e) {
+    std::fprintf(stderr, "reflection API test failed: %s\n", e.what());
+    return 1;
 }

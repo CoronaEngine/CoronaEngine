@@ -136,12 +136,16 @@ struct InputShape {
             const auto* ref = value.get_if<ObjectRef>();
             if (!ref || ref->type_id() != type.id)
                 throw Failure{ABI_INVALID_ARGUMENT, "wrong object element type"};
+            if (!type.borrow_object && ref->runtime_instance()) return value;
             auto weak = type.borrow_object(*ref);
             if (weak.is_null()) throw Failure{ABI_STALE_HANDLE, "expired object element"};
             return weak;
         }
         if (!type.pack) {
-            auto converted = detail::convert(decode(v), type.native, script);
+            auto decoded = decode(v);
+            if (auto dynamic = decoded.get_if<RuntimeValue>(); dynamic && dynamic->type != type.id)
+                throw Failure{ABI_INVALID_ARGUMENT, "wrong runtime value type"};
+            auto converted = detail::convert(decoded, type.native, script);
             if (!converted) throw Failure{ABI_INVALID_ARGUMENT, "element type mismatch"};
             return *converted;
         }

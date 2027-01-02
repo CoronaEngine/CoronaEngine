@@ -7,6 +7,40 @@
 
 namespace Corona::Reflection {
 
+Registration& Registration::runtime_enum(std::string name, const std::map<std::string, int64_t>& constants) {
+    declare<RuntimeValue>(std::move(name), TypeKind::Enumeration);
+    auto& t = types_.back();
+    t.underlying = typeid(int64_t);
+    t.info.enum_bits = [](const Value& v) { return static_cast<uint64_t>(v.get<RuntimeValue>().number); };
+    for (const auto& [key, number] : constants)
+        t.info.values.emplace(key, RuntimeValue{{}, number, {}});
+    return *this;
+}
+
+Registration& Registration::runtime_struct(std::string name, std::vector<Parameter> fields) {
+    declare<RuntimeValue>(std::move(name), TypeKind::Structure);
+    auto& t = types_.back();
+    RuntimeValue prototype{};
+    for (auto& item : fields) {
+        const auto index = t.info.fields.size();
+        t.field_types.push_back(item.type);
+        t.runtime_fields.push_back(std::move(item.runtime_type));
+        auto& field = t.info.fields.emplace_back();
+        field.name = std::move(item.name);
+        field.read = [index](const Value& v) { return v.get<RuntimeValue>().fields.at(index); };
+        field.write = [index](Value& v, const Value& value) {
+            auto copy = v.get<RuntimeValue>();
+            copy.fields.at(index) = value;
+            v = std::move(copy);
+        };
+        select(field, DeclarationKind::Field);
+        if (!item.default_value) error_ = "missing prototype field";
+        else prototype.fields.push_back(*item.default_value);
+    }
+    select(t.info, DeclarationKind::Type);
+    return meta("prototype", std::move(prototype));
+}
+
 namespace {
 std::atomic<uint64_t> next_instance{};
 
@@ -47,6 +81,7 @@ struct Resolver {
 
     const TypeInfo* lookup(std::type_index key) {
         if (auto it = batch.types.find(key); it != batch.types.end()) return it->second.get();
+        if (key == typeid(detail::RuntimeInstance) || key == typeid(RuntimeValue)) return nullptr;
         if (auto it = batch.dependencies.find(key); it != batch.dependencies.end()) return it->second.get();
         for (auto& [id, existing] : state.batches) {
             for (auto index : {&existing->types, &existing->dependencies}) {
@@ -92,6 +127,19 @@ struct Resolver {
         return type->id;
     }
 
+    TypeId runtime_type(const std::string& name, const Declaration& decl) const {
+        auto find = [&](const detail::Batch& source) -> TypeId {
+            for (const auto& [key, type] : source.types)
+                if ((key == typeid(detail::RuntimeInstance) || key == typeid(RuntimeValue)) &&
+                    type->name == name && type->visible({decl.access})) return type->id;
+            return {};
+        };
+        if (auto id = find(batch); id.serial) return id;
+        for (const auto& [_, existing] : state.batches)
+            if (auto id = find(*existing); id.serial) return id;
+        throw std::invalid_argument("unknown runtime type " + name);
+    }
+
     FunctionInfo bind(detail::FunctionDraft& f, detail::TypeDraft* owner = nullptr) {
         auto& info = f.info;
         if (owner) {
@@ -102,7 +150,8 @@ struct Resolver {
         if (!f.invoke || f.owner != (owner ? owner->type : std::type_index(typeid(void))))
             throw std::invalid_argument(info.name + ": invalid callable");
         info.id = {state.instance, ++state.next};
-        info.return_type = resolve(f.result, info, info.name, f.wrap_object != nullptr);
+        info.return_type = f.runtime_result.empty() ? resolve(f.result, info, info.name, f.wrap_object != nullptr)
+                                                    : runtime_type(f.runtime_result, info);
         if (f.wrap_object) {
             // Bind to the declaring registry and registration, even for isolated registries.
             f.invoke = [invoke = std::move(f.invoke), wrap = f.wrap_object, type = info.return_type](
@@ -115,7 +164,7 @@ struct Resolver {
             auto where = info.name + " parameter " + std::to_string(info.params.size()) + " " + p.name;
             unique_name(names, p.name, where);
             if (p.type == typeid(void)) throw std::invalid_argument(where + ": void parameter");
-            auto id = resolve(p.type, info, where);
+            auto id = p.runtime_type.empty() ? resolve(p.type, info, where) : runtime_type(p.runtime_type, info);
             if (p.default_value) {
                 auto value = detail::convert(*p.default_value, p.type, {});
                 if (!value) throw std::invalid_argument(where + ": invalid default");
@@ -139,7 +188,9 @@ struct Resolver {
             auto& field = type.fields[i];
             unique_name(names, field.name, type.name);
             field.restrict_to(type);
-            field.type = resolve(t.field_types[i], field, type.name + "." + field.name);
+            field.type = !t.runtime_fields.empty() && !t.runtime_fields[i].empty()
+                ? runtime_type(t.runtime_fields[i], field)
+                : resolve(t.field_types[i], field, type.name + "." + field.name);
         }
         for (auto& f : t.methods) {
             unique_name(names, f.info.name, type.name);
@@ -246,10 +297,21 @@ RegistrationResult Registry::commit(Registration&& input) {
         }
         for (auto& t : batch.types_) {
             unique_name(names, t.info.name, "type");
-            if (!keys.insert(t.type).second)
+            if (candidate->types.contains(t.type) ||
+                (t.type != typeid(detail::RuntimeInstance) && t.type != typeid(RuntimeValue) &&
+                 !keys.insert(t.type).second))
                 throw std::invalid_argument(t.info.name + ": duplicate C++ type");
             t.info.native = t.type;
             t.info.id = {state_->instance, ++state_->next};
+            if (t.type == typeid(RuntimeValue)) {
+                auto stamp = [&](Value& value) {
+                    auto copy = value.get<RuntimeValue>();
+                    copy.type = t.info.id;
+                    value = std::move(copy);
+                };
+                if (t.info.kind == TypeKind::Structure) stamp(t.info.metadata.at("prototype"));
+                for (auto& [_, value] : t.info.values) stamp(value);
+            }
             candidate->types.emplace(t.type, std::make_shared<TypeInfo>(t.info));
         }
         Resolver resolver{*state_, *candidate};
@@ -339,6 +401,7 @@ std::shared_ptr<const TypeInfo> Registry::find_type(TypeId id, CallContext ctx) 
 
 std::shared_ptr<const TypeInfo> Registry::type_of(const Value& value, CallContext ctx) const {
     if (auto* ref = value.get_if<ObjectRef>()) return find_type(ref->type_id(), ctx);
+    if (auto* runtime = value.get_if<RuntimeValue>()) return find_type(runtime->type, ctx);
     return find_visible_type(*state_, ctx, [&](const TypeInfo& type) { return type.native == value.type(); });
 }
 

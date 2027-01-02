@@ -12,10 +12,13 @@ add_executable(corona_reflection_api_tests test_reflection_api.cpp)
 target_link_libraries(corona_reflection_api_tests PRIVATE corona::reflection)
 add_test(NAME ReflectionApiTests COMMAND corona_reflection_api_tests)
 
+add_executable(corona_reflection_benchmark EXCLUDE_FROM_ALL reflection_benchmark.cpp)
+target_link_libraries(corona_reflection_benchmark PRIVATE corona::reflection)
+
 add_executable(corona_reflection_metadata_tests test_api_metadata.cpp)
 target_link_libraries(corona_reflection_metadata_tests PRIVATE corona::reflection)
 add_test(NAME ReflectionMetadataTests COMMAND corona_reflection_metadata_tests)
 
-add_executable(corona_javascript_binding_tests test_javascript_binding.cpp)
-target_link_libraries(corona_javascript_binding_tests PRIVATE corona::javascript_binding corona::reflection)
-add_test(NAME JavaScriptBindingTests COMMAND corona_javascript_binding_tests)
+add_executable(corona_json_binding_tests test_json_binding.cpp)
+target_link_libraries(corona_json_binding_tests PRIVATE corona::json_binding corona::reflection)
+add_test(NAME JsonBindingTests COMMAND corona_json_binding_tests)

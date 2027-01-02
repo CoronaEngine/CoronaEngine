@@ -140,7 +140,7 @@ def test_plugin_manifest_defaults_and_local_overrides(tmp_path: Path):
     source, dest = tmp_path / "default.json", tmp_path / "CoronaEngine.json"
     manifest = tmp_path / "plugins/telemetry/plugin.json"
     _write(source, {})
-    startup = {"required": False, "dependencies": ["clock"], "options": {"period": 3}}
+    startup = {"required": False, "dependencies": ["clock", {"name": "storage", "version": ">=2.0"}], "options": {"period": 3}}
     _write(manifest, {"name": "telemetry", "target": "telemetry_module", "startup": startup})
     command = [sys.executable, str(SCRIPT), "--source", str(source), "--destination", str(dest),
                "--manifest", str(manifest), "telemetry_bin"]
@@ -151,7 +151,9 @@ def test_plugin_manifest_defaults_and_local_overrides(tmp_path: Path):
     _write(dest, {"plugins": []})
     subprocess.run(command, check=True)
     assert json.loads(dest.read_text(encoding="utf-8")) == {"plugins": []}
-    for invalid in ({"path": "outside"}, {"required": 1}, {"dependencies": "clock"}):
+    for invalid in ({"path": "outside"}, {"required": 1}, {"dependencies": "clock"},
+                    {"dependencies": [{"name": "clock", "version": ">=2."}]},
+                    {"dependencies": ["clock", {"name": "clock", "version": "1"}]}):
         _write(manifest, {"name": "telemetry", "startup": invalid})
         assert subprocess.run(command, capture_output=True).returncode != 0
 

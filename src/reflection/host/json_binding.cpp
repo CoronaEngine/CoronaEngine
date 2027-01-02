@@ -1,4 +1,4 @@
-#include "reflection_binding.h"
+#include "json_binding.h"
 
 #include <nlohmann/json.hpp>
 
@@ -14,7 +14,7 @@
 #include <utility>
 #include <vector>
 
-namespace Corona::Host::JavaScript {
+namespace Corona::Host::JsonBinding {
 namespace {
 namespace Binding = Corona::Abi::Binding;
 using Data = ScriptValue;
@@ -50,15 +50,20 @@ bool flag(const auto& declaration, std::string_view key, bool fallback = false) 
 
 struct Snapshot : Binding::Snapshot {
     Policy access;
-    Snapshot(const reflection_api& api, Policy policy) : Binding::Snapshot(api), access(std::move(policy)) {
+    const bool full;
+    Snapshot(const reflection_api& api, Policy policy, bool full_api)
+        : Binding::Snapshot(api), access(std::move(policy)), full(full_api) {
+        if (!full && access.exposure.empty()) return;
+        for (const auto& fn : functions())
+            if (full || flag(fn, access.exposure)) access.globals.emplace(fn.name);
         for (const auto& t : all_types()) {
-            if (t.kind != REFLECTION_OBJECT || !access.reflected_objects.contains(t.name)) continue;
+            if (t.kind != REFLECTION_OBJECT || (!full && !flag(t, access.exposure))) continue;
             auto [it, inserted] = access.objects.try_emplace(t.name);
             if (!inserted) continue;  // An explicit grant always takes precedence.
             for (const auto& p : std::span(t.properties, t.property_count))
-                if (flag(p, "editor", true)) it->second.properties.emplace(p.name);
+                if (full || flag(p, access.exposure, true)) it->second.properties.emplace(p.name);
             for (const auto& fn : std::span(t.methods, t.method_count))
-                if (flag(fn, "editor", true)) it->second.methods.emplace(method_name(fn.name));
+                if (full || flag(fn, access.exposure, true)) it->second.methods.emplace(method_name(fn.name));
         }
     }
 
@@ -93,6 +98,10 @@ struct Snapshot : Binding::Snapshot {
         for (const auto& fn : functions())
             if (access.globals.contains(fn.name)) schema["functions"][fn.name] = signature(fn);
         for (const auto& t : all_types()) {
+            if (t.kind == REFLECTION_STRUCTURE || t.kind == REFLECTION_ENUMERATION) {
+                if (full || (!access.exposure.empty() && flag(t, access.exposure))) collect(schema, t.id);
+                continue;
+            }
             auto policy = access.objects.find(t.name);
             if (policy == access.objects.end()) continue;
             auto& row = schema["types"][t.name];
@@ -108,7 +117,7 @@ struct Snapshot : Binding::Snapshot {
     }
 };
 
-// The FIFO worker owns one session per document. No native handle is accepted from JS.
+// Only session-local references are accepted from clients.
 struct Session : Snapshot {
     using Snapshot::Snapshot;
     std::map<uint64_t, Binding::OwnedValue> refs;
@@ -135,6 +144,13 @@ struct Call : Binding::Frame {
     reflection_value input(reflection_id id, const Data& data, reflection_value current = {}) {
         const auto& t = session.type(id);
         reflection_value v{};
+        if (t.kind == REFLECTION_OBJECT) {
+            require(data.is_object() && data.contains("$ref"), "Object reference required");
+            auto ref = target(data);
+            require(ref.type_id.registry == id.registry && ref.type_id.serial == id.serial,
+                    "Object argument type mismatch");
+            return ref;
+        }
         if (t.kind == REFLECTION_OPTIONAL)
             return data.is_null() ? v : input(t.underlying_type, data, current);
         if (t.kind == REFLECTION_ENUMERATION) {
@@ -332,8 +348,8 @@ struct Call : Binding::Frame {
             const auto args = params.value("args", Data::array());
             const auto kwargs = params.value("kwargs", Data::object());
             require(args.is_array() && kwargs.is_object());
-            // JS exposes only the typed portion of a variadic signature.
-            if (fn.is_variadic) require(args.size() <= fn.parameter_count, "Untyped JS arguments are unsupported");
+            // The JSON protocol exposes only the typed portion of a variadic signature.
+            if (fn.is_variadic) require(args.size() <= fn.parameter_count, "Untyped JSON arguments are unsupported");
             std::vector<std::string> keywords;
             for (auto it = kwargs.begin(); it != kwargs.end(); ++it) keywords.push_back(it.key());
             auto values = Binding::bind_arguments(fn, args.size(), keywords,
@@ -360,8 +376,52 @@ struct Call : Binding::Frame {
         return nullptr;
     }
 
+    Data describe(const Data& params) {
+        auto schema = session.describe();
+        // Arbitrary metadata can name private factories and other capabilities.
+        // Restricted sessions always keep the original filtered schema.
+        if (!session.full || !params.contains("includeMetadata") || params.at("includeMetadata") != true)
+            return schema;
+
+        auto annotations = [&](const auto& declaration) {
+            auto result = Data::object();
+            for (const auto& item : std::span(declaration.metadata, declaration.metadata_count))
+                result[item.key] = output(item.value);
+            return result;
+        };
+        auto enrich = [&](Data& signature, const reflection_function& fn) {
+            signature["metadata"] = annotations(fn);
+            signature["variadic"] = bool(fn.is_variadic);
+            signature["isConst"] = bool(fn.is_const);
+            signature["threadBound"] = bool(fn.thread_bound);
+            for (size_t i = 0; i < fn.parameter_count; ++i) {
+                const auto& value = fn.parameters[i].default_value;
+                if (value.type != VALUE_MISSING) signature["parameters"][i]["default"] = output(value);
+            }
+        };
+        for (const auto& fn : session.functions()) enrich(schema.at("functions").at(fn.name), fn);
+        auto& info = schema["typeInfo"] = Data::object();
+        for (const auto& t : session.all_types()) {
+            auto& row = info[t.name];
+            row["kind"] = t.kind;
+            row["metadata"] = annotations(t);
+            if (t.underlying_type.serial) row["underlyingType"] = session.type(t.underlying_type).name;
+            for (const auto& field : std::span(t.fields, t.field_count))
+                row["fields"][field.name] = {{"metadata", annotations(field)}, {"writable", field.set != nullptr}};
+            for (const auto& value : std::span(t.values, t.value_count))
+                row["values"][value.key] = Output::scalar(value.value.scalar.unsigned_integer);
+            if (t.kind != REFLECTION_OBJECT) continue;
+            auto& object = schema.at("types").at(t.name);
+            for (const auto& prop : std::span(t.properties, t.property_count))
+                object.at("properties").at(prop.name)["metadata"] = annotations(prop);
+            for (const auto& fn : std::span(t.methods, t.method_count))
+                enrich(object.at("methods").at(std::string(method_name(fn.name))), fn);
+        }
+        return schema;
+    }
+
     Data execute(std::string_view op, const Data& params) {
-        if (op == "describe") return session.describe();
+        if (op == "describe") return describe(params);
         if (op != "batch") return single(op, params);
         const auto& calls = params.at("calls");
         require(calls.is_array() && calls.size() <= max_batch, "Invalid batch size");
@@ -371,10 +431,8 @@ struct Call : Binding::Frame {
         return result;
     }
 };
-}  // namespace
-
-ScriptBinding bind_reflection(const reflection_api& api, Policy policy) {
-    return [session = std::make_shared<Session>(api, std::move(policy))](std::string_view op, const Data& params) {
+ScriptBinding bind_session(std::shared_ptr<Session> session) {
+    return [session = std::move(session)](std::string_view op, const Data& params) {
         auto first = Session::next.load();
         try {
             return Call{*session}.execute(op, params);
@@ -386,4 +444,13 @@ ScriptBinding bind_reflection(const reflection_api& api, Policy policy) {
         }
     };
 }
-}  // namespace Corona::Host::JavaScript
+}  // namespace
+
+ScriptBinding bind_reflection(const reflection_api& api) {
+    return bind_session(std::make_shared<Session>(api, Policy{}, true));
+}
+
+ScriptBinding bind_reflection(const reflection_api& api, Policy policy) {
+    return bind_session(std::make_shared<Session>(api, std::move(policy), false));
+}
+}  // namespace Corona::Host::JsonBinding

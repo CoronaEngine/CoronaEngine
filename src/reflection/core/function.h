@@ -41,6 +41,7 @@ struct Parameter {
     std::string name;
     std::type_index type;
     std::optional<Value> default_value{};
+    std::string runtime_type{};
 };
 
 struct ParameterInfo {

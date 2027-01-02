@@ -17,6 +17,13 @@ struct Elements {
     std::vector<std::string> keys;  // UTF-8 string keys for maps only.
 };
 
+// Dynamic values are copied on write and keep the declaring registration's ID.
+struct RuntimeValue {
+    TypeId type;
+    int64_t number{};
+    std::vector<Value> fields;
+};
+
 struct TypeInfo : Declaration {
     TypeId id;
     std::type_index native{typeid(void)};

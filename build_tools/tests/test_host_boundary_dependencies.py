@@ -40,7 +40,6 @@ CORE_FORBIDDEN_INCLUDES = (
     "host/plugin_host",
     "abi/services/",
     "reflection/host/",
-    "reflection/javascript/",
     "cef/",
     "nanobind",
     "Python.h",
@@ -217,7 +216,7 @@ def test_html_service_only_consumes_host_script_bindings():
     found = _violations(root, ("reflection/", "CoronaEngineC.h"))
     assert not found, "HTML service reaches a binding implementation:\n" + "\n".join(found)
     cmake = _text(root.parent / "CMakeLists.txt")
-    for target in ("corona::reflection", "corona_reflection", "corona::javascript_binding"):
+    for target in ("corona::reflection", "corona_reflection", "corona::json_binding"):
         assert target not in cmake, f"the HTML service links {target}"
 
 

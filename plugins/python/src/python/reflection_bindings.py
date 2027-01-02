@@ -243,7 +243,7 @@ def _build(module, types, functions, previous, previous_classes):
     # Keep non-identifier names available to string-based tools as well.
     bindings = {info["name"]: function(info) for info in functions}
     for t in types:
-        if t["kind"] != "structure":
+        if t["kind"] not in ("structure", "object"):
             continue
         cls = classes[t["id"]]
         factory = bindings.get(cls.__metadata__.get("constructor"))
@@ -267,7 +267,9 @@ def _build(module, types, functions, previous, previous_classes):
         if name not in exports and vars(module).get(name) is value:
             delattr(module, name)
     vars(module).update(exports)
-    module.__reflection__ = MappingProxyType({"functions": MappingProxyType(bindings)})
+    nominal = {t["name"]: classes[t["id"]] for t in types if t["kind"] in ("object", "structure", "enum")}
+    module.__reflection__ = MappingProxyType({"functions": MappingProxyType(bindings),
+                                             "types": MappingProxyType(nominal)})
     return exports, classes
 
 

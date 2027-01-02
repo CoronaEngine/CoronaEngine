@@ -2,6 +2,7 @@
 #include <host/plugin_host/plugin_host.h>
 
 #include <core/engine_extensions.h>
+#include <host/plugin_version.h>
 #include <horizon/core/logging.h>
 #include <kernel/system/system_base.h>
 #include <kernel/system/lifecycle_dependencies.h>
@@ -65,20 +66,71 @@ PluginShutdownGuard::PluginShutdownGuard(std::string_view name, std::string_view
           std::_Exit(EXIT_FAILURE);
       }) {}
 
+PluginSession::Call::Call(std::shared_ptr<PluginSession> owner) {
+    if (!owner) return;
+    std::lock_guard lock(owner->mutex_);
+    if (!owner->active) return;
+    ++owner->calls_;
+    owner_ = std::move(owner);
+}
+
+PluginSession::Call::~Call() {
+    if (!owner_) return;
+    std::lock_guard lock(owner_->mutex_);
+    if (--owner_->calls_ == 0) owner_->idle_.notify_all();
+}
+
+bool PluginSession::own(const std::shared_ptr<Resource>& resource) {
+    std::lock_guard lock(mutex_);
+    if (!active) return false;
+    owned_.push_back(resource);
+    return true;
+}
+
+bool PluginSession::track(const std::shared_ptr<Resource>& resource) {
+    std::lock_guard lock(mutex_);
+    if (!active) return false;
+    std::erase_if(resources_, [](const auto& item) { return item.expired(); });
+    resources_.push_back(resource);
+    return true;
+}
+
+void PluginSession::retire() {
+    std::vector<std::weak_ptr<Resource>> pending;
+    std::vector<std::shared_ptr<Resource>> owned;
+    {
+        std::unique_lock lock(mutex_);
+        active = false;
+        if (calls_) {
+            PluginShutdownGuard guard(name, "callback drain");
+            idle_.wait(lock, [&] { return calls_ == 0; });
+        }
+        pending.swap(resources_);
+        owned.swap(owned_);
+    }
+    remove_input_reader(this);
+    for (auto it = owned.rbegin(); it != owned.rend(); ++it) (*it)->cancel();
+    // Destructors and plugin callbacks may call back into the host.
+    for (auto it = pending.rbegin(); it != pending.rend(); ++it)
+        if (auto resource = it->lock()) resource->cancel();
+}
+
 bool PluginSession::fail_startup(std::string message) {
     startup_error = std::move(message);
     active = false;
-    // A system or presentation client may fail after the DLLs initialized.
-    // Do not start later consumers, even if their system priorities differ.
-    std::vector<PluginSession*> pending{this};
-    while (!pending.empty()) {
-        auto* current = pending.back();
-        pending.pop_back();
-        for (auto& weak : current->consumers) {
-            if (auto child = weak.lock(); child && child->active.exchange(false))
-                pending.push_back(child.get());
+    // Reject new calls on the entire affected branch before releasing resources.
+    std::vector<std::shared_ptr<PluginSession>> pending;
+    auto block = [&](auto& visit, PluginSession& current) -> void {
+        for (auto& weak : current.consumers) {
+            if (auto child = weak.lock(); child && child->active.exchange(false)) {
+                visit(visit, *child);
+                pending.push_back(std::move(child));
+            }
         }
-    }
+    };
+    block(block, *this);
+    for (auto& child : pending) child->retire();
+    retire();
     return !required_for_startup;
 }
 
@@ -425,18 +477,22 @@ extern "C" const reflection_api* ABI_CALL host_get_reflection_api(
 }
 
 extern "C" void ABI_CALL host_get_input_stats(void* token, input_queue_stats* output) {
-    if (!token_from(token) || !output) return;
-    const auto s = Corona::Host::input_stats();
+    auto owner = plugin_session(token);
+    PluginSession::Call call(owner);
+    if (!call || !output) return;
+    const auto s = Corona::Host::input_stats(owner.get());
     *output = {s.capacity, s.queue_size, s.queue_peak, s.events_received, s.events_processed,
                s.events_merged, s.events_dropped, s.overflow_resets, s.latency_ms};
 }
 
 extern "C" size_t ABI_CALL host_input_drain(
     void* plugin_token, input_event_fn on_event, void* user) {
-    if (token_from(plugin_token) == nullptr || on_event == nullptr) {
+    auto owner = plugin_session(plugin_token);
+    PluginSession::Call call(owner);
+    if (!call || on_event == nullptr) {
         return 0;
     }
-    const auto events = drain_input_events();
+    const auto events = drain_input_events(owner.get());
     for (const auto& item : events) {
         input_event event{};
         event.kind = item.kind.c_str();
@@ -474,18 +530,18 @@ extern "C" size_t ABI_CALL host_input_drain(
 }
 
 extern "C" void ABI_CALL host_set_game_input_mode(void* plugin_token, int mode) {
-    if (token_from(plugin_token) == nullptr) {
-        return;
-    }
-    Corona::Host::set_game_input_mode(mode);
+    PluginSession::Call call(plugin_session(plugin_token));
+    if (call) Corona::Host::set_game_input_mode(mode);
 }
 
 extern "C" void ABI_CALL host_set_game_text_input(void* plugin_token, int enabled) {
-    if (token_from(plugin_token)) Corona::Host::set_game_text_input(enabled != 0);
+    PluginSession::Call call(plugin_session(plugin_token));
+    if (call) Corona::Host::set_game_text_input(enabled != 0);
 }
 
 extern "C" void ABI_CALL host_set_game_mouse(void* token, const game_mouse_settings* s) {
-    if (!token_from(token) || !s || !s->cursor) return;
+    PluginSession::Call call(plugin_session(token));
+    if (!call || !s || !s->cursor) return;
     Corona::Host::GameMouse mouse;
     mouse.relative = s->relative != 0;
     mouse.visible = s->visible != 0;
@@ -503,7 +559,8 @@ extern "C" void ABI_CALL host_set_game_mouse(void* token, const game_mouse_setti
 }
 
 extern "C" void ABI_CALL host_warp_game_mouse(void* token, double x, double y) {
-    if (token_from(token)) Corona::Host::warp_game_mouse(x, y);
+    PluginSession::Call call(plugin_session(token));
+    if (call) Corona::Host::warp_game_mouse(x, y);
 }
 
 extern "C" int ABI_CALL host_game_input_mode(void* plugin_token) {
@@ -571,7 +628,16 @@ extern "C" abi_status ABI_CALL host_report_failure(void* key, const char* messag
     }
 }
 
+std::shared_ptr<PluginSession> plugin_session(void* key, bool initializing) {
+    std::lock_guard lock(token_registry_mutex());
+    auto* token = static_cast<PluginHostToken*>(key);
+    if (!live_tokens().contains(token)) return nullptr;
+    if (initializing && (token->owner != std::this_thread::get_id() || !token->initializing)) return nullptr;
+    return token->session;
+}
+
 PluginContext::PluginContext(std::string name) : token_(std::make_unique<PluginHostToken>()) {
+    token_->session->name = name;
     token_->name = std::move(name);
     {
         std::lock_guard lock(token_registry_mutex());
@@ -607,7 +673,7 @@ PluginContext::~PluginContext() {
         std::lock_guard lock(token_registry_mutex());
         live_tokens().erase(token_.get());
     }
-    token_->session->active = false;
+    token_->session->retire();
     if (token_->registry) token_->registry->remove(token_->name);
     for (const auto& [bit, name] : token_->systems) {
         (void)unregister_engine_system_provider(bit, name);
@@ -693,18 +759,6 @@ std::filesystem::path resolve_plugin_path(const std::string& configured, std::st
     return {};
 }
 
-void register_plugin_dll_directory(const std::filesystem::path& directory) {
-#if defined(_WIN32)
-    if (!directory.empty()) {
-        std::filesystem::path native_directory = directory;
-        native_directory.make_preferred();
-        (void)AddDllDirectory(native_directory.c_str());
-    }
-#else
-    (void)directory;
-#endif
-}
-
 void* load_plugin_module(const std::filesystem::path& path, std::string* error) {
 #if defined(_WIN32)
     std::filesystem::path native_path = path;
@@ -761,6 +815,61 @@ plugin_entry_fn resolve_plugin_entry(void* module_handle, std::string* error) {
 #endif
 }
 
+// Keep one process reference per validated module. Do not hold the cache
+// mutex across loader callbacks, entry points or plugin initialization.
+struct ModuleCache {
+    std::mutex mutex;
+    std::map<std::filesystem::path, void*> modules;
+#if defined(_WIN32)
+    std::map<std::filesystem::path, DLL_DIRECTORY_COOKIE> directories;
+#endif
+};
+
+struct ModuleLease {
+    void* handle{};
+    ~ModuleLease() {
+        if (!handle) return;
+#if defined(_WIN32)
+        FreeLibrary(static_cast<HMODULE>(handle));
+#else
+        dlclose(handle);
+#endif
+    }
+};
+
+ModuleCache& module_cache() {
+    static ModuleCache cache;
+    return cache;
+}
+
+void* acquire_module(const std::filesystem::path& path, ModuleLease& lease, std::string* error) {
+    auto& cache = module_cache();
+    {
+        std::lock_guard lock(cache.mutex);
+        if (auto it = cache.modules.find(path); it != cache.modules.end()) return it->second;
+    }
+    lease.handle = load_plugin_module(path, error);
+    return lease.handle;
+}
+
+bool pin_module(const std::filesystem::path& path, ModuleLease& lease, std::string* error) {
+    if (!lease.handle) return true;
+    auto& cache = module_cache();
+    std::lock_guard lock(cache.mutex);
+#if defined(_WIN32)
+    auto directory = path.parent_path();
+    auto [dir, inserted] = cache.directories.try_emplace(directory, nullptr);
+    if (inserted && !(dir->second = AddDllDirectory(directory.c_str()))) {
+        const auto code = GetLastError();
+        cache.directories.erase(dir);
+        *error = "cannot register plugin DLL directory: " + std::to_string(code);
+        return false;
+    }
+#endif
+    if (cache.modules.emplace(path, lease.handle).second) lease.handle = nullptr;
+    return true;
+}
+
 bool validate_plugin_descriptor(const plugin_desc& plugin, std::string* error) {
     if (plugin.header.version != ABI_VERSION) {
         if (error != nullptr) {
@@ -805,7 +914,7 @@ struct PluginHost::Impl {
     std::shared_ptr<PluginSession> initializing;
 };
 
-PluginHost::PluginHost() : impl_(std::make_unique<Impl>()) {}
+PluginHost::PluginHost() : impl_(std::make_unique<Impl>()) { publish_plugin_reflection(*this); }
 
 PluginHost::~PluginHost() {
     shutdown();
@@ -865,6 +974,9 @@ bool PluginHost::load(const std::vector<Corona::Startup::PluginConfig>& plugins,
             consumers[it->second].push_back(i);
             ++remaining[i];
         }
+        for (const auto& [dep, constraint] : config.dependency_versions)
+            if (!unique.contains(dep) || !Startup::valid_plugin_constraint(constraint))
+                return fail(config.name, "invalid dependency version for " + dep);
         if (!remaining[i]) ready.insert(i);
     }
     std::vector<std::size_t> order;
@@ -911,7 +1023,16 @@ bool PluginHost::load(const std::vector<Corona::Startup::PluginConfig>& plugins,
     for (auto index : order) {
         const auto& config = plugins[index];
         auto& status = info.at(config.name);
-        if (blocked(status)) {
+        if (!blocked(status)) {
+            for (const auto& [dep, constraint] : config.dependency_versions) {
+                const auto& version = info.at(dep).version;
+                if (Startup::matches_plugin_version(version, constraint)) continue;
+                status.state = PluginState::Blocked;
+                status.error = "requires " + dep + " " + constraint + ", found " + version;
+                break;
+            }
+        }
+        if (status.state == PluginState::Blocked) {
             if (!fatal(status)) continue;
             shutdown();
             return false;
@@ -986,14 +1107,16 @@ bool PluginHost::load_one(const Corona::Startup::PluginConfig& config, std::stri
     const std::string resolved_text = Corona::Utils::path_to_utf8(resolved);
 
     std::string module_error;
-    void* module_handle = load_plugin_module(resolved, &module_error);
+    const auto canonical = std::filesystem::canonical(resolved);
+    ModuleLease lease;
+    void* module_handle = acquire_module(canonical, lease, &module_error);
     if (module_handle == nullptr) {
         if (error != nullptr) {
             *error = "plugin '" + config.name + "': " + module_error;
         }
         return false;
     }
-    register_plugin_dll_directory(resolved.parent_path());
+
 
     plugin_entry_fn entry = resolve_plugin_entry(module_handle, &module_error);
     if (entry == nullptr) {
@@ -1028,6 +1151,12 @@ bool PluginHost::load_one(const Corona::Startup::PluginConfig& config, std::stri
         return false;
     }
 
+    // After initialize is entered, even a failed module can own deferred
+    // code. Only release unvalidated or duplicate loader references.
+    if (!pin_module(canonical, lease, &module_error)) {
+        *error = "plugin '" + config.name + "': " + module_error;
+        return false;
+    }
     auto context = std::make_unique<PluginContext>(config.name);
     context->token_->registry = &impl_->registry;
     context->token_->session->name = config.name;
@@ -1126,6 +1255,7 @@ void PluginHost::collect_failures(std::vector<PluginFailure>* output) {
     // A dependent may already be inside update() with a borrowed service.
     // Stop consumers first. Module storage stays live until normal shutdown.
     for (auto it = affected.rbegin(); it != affected.rend(); ++it) {
+        (*it)->session->retire();
         for (const auto& binding : (*it)->bindings) {
             if (auto adapter = adapter_from(binding)) {
                 const auto state = adapter->get_state();
@@ -1162,6 +1292,7 @@ bool PluginHost::shutdown(std::uint32_t required_systems) {
         auto& loaded = impl_->loaded.back();
         auto& status = impl_->info.at(loaded.context->name());
         abi_status shutdown_status = ABI_OK;
+        loaded.context->token_->session->retire();
         if (loaded.plugin.shutdown != nullptr) {
             PluginShutdownGuard guard(status.name, "plugin.shutdown");
             shutdown_status = loaded.plugin.shutdown(

@@ -6,6 +6,8 @@
 namespace Corona::Reflection::detail {
 
 using Invoker = std::function<Value(void*, const std::vector<Value>&)>;
+// Local to a registration batch. Runtime instances are distinguished by TypeId.
+struct RuntimeInstance { virtual ~RuntimeInstance() = default; };
 
 template <class T>
 struct WeakResult {};
@@ -14,11 +16,20 @@ struct WeakResult<std::weak_ptr<T>> { using Target = T; };
 
 struct FunctionDraft {
     FunctionInfo info;
+    std::string runtime_result;
     std::type_index owner{typeid(void)}, result{typeid(Value)};
     std::vector<Parameter> params;
     Invoker invoke;
     size_t named{};
     Value (*wrap_object)(const Value&, TypeId){};
+
+    static Value wrap_owned(const Value& result, TypeId type) {
+        ObjectRef ref;
+        ref.type_ = type;
+        ref.owner_ = result.get<std::shared_ptr<RuntimeInstance>>();
+        ref.object_ = ref.owner_;
+        return ref;
+    }
 
     template <class T>
     static Value wrap(const Value& result, TypeId type) {

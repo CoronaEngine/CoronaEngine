@@ -81,6 +81,54 @@ int ABI_CALL post_background(void (ABI_CALL* task)(void)) noexcept {
     } catch (...) { return 0; }
 }
 void ABI_CALL unsubscribe(void* subscription) { delete static_cast<Watch*>(subscription); }
+
+struct SceneWatch final : PluginSession::Resource {
+    Watch watch;
+    std::shared_ptr<Listener> listener;
+    void cancel() noexcept override {
+        watch.reset();
+        listener.reset();
+    }
+};
+
+using OwnedWatch = std::shared_ptr<SceneWatch>;
+void* ABI_CALL subscribe_owned(void* token, int64_t scene, corona_json_fn notify, void* user,
+                               void (ABI_CALL* release)(void*)) noexcept {
+    if (!notify || !release || !editor.subscribe_scene) return nullptr;
+    try {
+        auto owner = plugin_session(token);
+        PluginSession::Call call(owner);
+        if (!call) return nullptr;
+        auto resource = std::make_shared<SceneWatch>();
+        auto handle = std::make_unique<OwnedWatch>(resource);
+        resource->listener = std::make_shared<Listener>();
+        resource->listener->user = user;
+        resource->watch = editor.subscribe_scene(scene,
+            [owner, notify, ref = std::weak_ptr(resource->listener)](ScriptValue value) {
+                PluginSession::Call guard(owner);
+                if (!guard) return;
+                if (auto listener = ref.lock()) {
+                    try { notify(listener->user, value.dump().c_str()); } catch (...) {}
+                }
+            });
+        if (!resource->watch || !owner->track(resource)) return nullptr;
+        resource->listener->release = release;
+        return handle.release();
+    } catch (...) { return nullptr; }
+}
+
+void ABI_CALL unsubscribe_owned(void* handle) { delete static_cast<OwnedWatch*>(handle); }
+int ABI_CALL post_owned(void* token, void (ABI_CALL* task)(void)) noexcept {
+    if (!task) return 0;
+    try {
+        auto owner = plugin_session(token);
+        if (!owner || !owner->active) return 0;
+        return Concurrency::ThreadPool::instance().submit_void(Concurrency::TaskClass::Background, [owner, task] {
+            PluginSession::Call call(owner);
+            if (call) task();
+        });
+    } catch (...) { return 0; }
+}
 }  // namespace
 
 bool publish_application_services(PluginHost& host, int argc, char** argv, PageBindings bindings) {
@@ -96,7 +144,8 @@ bool publish_application_services(PluginHost& host, int argc, char** argv, PageB
     if (!GameLaunch::game_project_directory().empty() || !bindings.reflection) return true;
     editor = std::move(bindings);
     static corona_editor_api api;
-    api = {editor.file_dialog.c_str(), open_session, close_session, invoke, subscribe, unsubscribe, post_background};
+    api = {editor.file_dialog.c_str(), open_session, close_session, invoke, subscribe, unsubscribe, post_background,
+           subscribe_owned, unsubscribe_owned, post_owned};
     return host.provide_service(CORONA_EDITOR_SERVICE, 1, &api, sizeof(api));
 }
 }  // namespace Corona::Host

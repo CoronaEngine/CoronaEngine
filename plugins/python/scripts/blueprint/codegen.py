@@ -62,6 +62,21 @@ def py_bool(value):
     return "True" if str(value or "").strip().lower() == "true" else "False"
 
 
+def _plugin_call(definition, read):
+    # Resolve only the registered path from the live catalog, never graph fields.
+    path = py_string(definition["plugin_function"])
+    args = ", ".join(read(p["id"]) for p in definition["inputs"] if p["id"].startswith("arg_"))
+    action = definition.get("plugin_action")
+    if action in ("get", "set", "call"):
+        target = read("target")
+        member = py_string(definition["plugin_member"])
+        if action == "set":
+            return f"setattr({target}, {member}, {read('value')})"
+        access = f"getattr({target}, {member})"
+        return f"{access}({args})" if action == "call" else access
+    return f'ctx.sdk.__reflection__["functions"][{path}]({args})'
+
+
 def _py_variable(value):
     if isinstance(value, bool):
         return "True" if value else "False"
@@ -102,6 +117,7 @@ class _Generator:
         self.blueprint_id = blueprint_id
         self.blueprint_name = blueprint_name
         self.nodes = {}
+        self.plugin_results = {}
         for node in self.graph.get("nodes") or ():
             if isinstance(node, dict) and isinstance(node.get("id"), str):
                 self.nodes[node["id"]] = node
@@ -191,6 +207,12 @@ class _Generator:
                 self.diag("error", "连线引用的端口已不存在，请检查节点接口", target["id"])
                 continue
             kinds = {port["type"], dest["type"]}
+            if dest.get("objectType") and dest["objectType"] != port.get("objectType"):
+                self.diag("error", f"需要 {dest['objectType']} 类型的插件对象", target["id"])
+                continue
+            if port.get("objectType") and dest["type"] != "any":
+                self.diag("error", "插件对象不能接到基础类型端口", target["id"])
+                continue
             if len(kinds) > 1 and ("exec" in kinds or "any" not in kinds):
                 self.diag("error", "连线两端的端口类型不匹配", target["id"])
                 continue
@@ -234,6 +256,8 @@ class _Generator:
         edge = self.data_edges.get(f'{node.get("id")}:{port_id}')
         fields = node.get("fields") or {}
         if edge is None:
+            if port and port.get("objectType"):
+                self.diag("error", f"请连接 {port['objectType']} 类型的插件对象", node.get("id"))
             return _literal_for_port(port, fields.get(port_id))
         source = self.nodes.get(edge.get("source"))
         if source is None:
@@ -333,6 +357,27 @@ class _Generator:
             else:
                 value = f"{source}.transform.scale.{port_id.lower()}"
             return f"({value} if ({source} := {lookup}) is not None else {fallback})"
+        if "plugin_value" in definition:
+            cls = f'ctx.sdk.__reflection__["types"][{py_string(definition["plugin_value"])}]'
+            action = definition["plugin_action"]
+            if action == "enum":
+                selector = definition["fields"][0]
+                key = fields.get("key", selector["default"])
+                if key not in [item["value"] for item in selector["options"]]:
+                    self.diag("error", "枚举选项已失效", node["id"])
+                    return "None"
+                return f"{cls}[{py_string(key)}]"
+            if action == "field":
+                return f"getattr({read('target')}, {py_string(definition['plugin_member'])})"
+            args = ", ".join(f"{py_string(p['id'][4:])}: {read(p['id'])}" for p in definition["inputs"])
+            return f"{cls}(**{{{args}}})"
+        if "plugin_function" in definition:
+            if definition.get("plugin_action") in ("create", "call", "function"):
+                if node["id"] not in self.plugin_results:
+                    self.diag("error", "使用插件结果前需要先执行对应节点", node["id"])
+                    return "None"
+                return self.plugin_results[node["id"]]
+            return _plugin_call(definition, read)
         if node_type.startswith("sdk.get."):
             owner, prop = definition["member"].split(".")
             if owner == "Scene":
@@ -430,7 +475,16 @@ class _Generator:
         def vector(x, y, z):
             return f"ctx.sdk.vec3({read(x)}, {read(y)}, {read(z)})"
 
-        if node_type == "update_controller":
+        if "plugin_function" in definition:
+            expression = _plugin_call(definition, read)
+            if definition.get("plugin_action") and len(definition["outputs"]) > 1:
+                # Evaluate stateful calls once even if several ports consume the result.
+                name = f"{self._prefix}result_{len(self.lines)}"
+                self.plugin_results[node_id] = name
+                emit(f"{name} = {expression}")
+            else:
+                emit(expression)
+        elif node_type == "update_controller":
             if self.nodes[self.event_id]["type"] != "on_control":
                 self.diag("error", "更新控制器只能接在控制器更新前事件下", node_id)
                 return
@@ -609,6 +663,14 @@ class _Generator:
         return written
 
     def emit_chain(self, start_id, indent, inside_loop, ancestors):
+        outer = self.plugin_results
+        self.plugin_results = outer.copy()
+        try:
+            return self._emit_chain(start_id, indent, inside_loop, ancestors)
+        finally:
+            self.plugin_results = outer
+
+    def _emit_chain(self, start_id, indent, inside_loop, ancestors):
         pad = INDENT * indent
         seen = set()
         emitted = 0

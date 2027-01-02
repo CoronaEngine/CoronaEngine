@@ -10,9 +10,27 @@ from __future__ import annotations
 import argparse
 import copy
 import json
+import re
 import sys
 import tempfile
 from pathlib import Path
+
+
+def _valid_version_part(text):
+    digits = text.lstrip("0") or "0"
+    return len(digits) <= 10 and int(digits) <= 4294967295
+
+
+def _dependency_name(dep):
+    # Both tools ship standalone. Match the numeric host grammar without loading DLLs.
+    if isinstance(dep, str):
+        return dep
+    if (isinstance(dep, dict) and set(dep) == {"name", "version"}
+            and isinstance(dep["name"], str) and isinstance(dep["version"], str)
+            and re.fullmatch(r"(?:>=|<=|==|>|<|=)?[0-9]+(?:[.][0-9]+){0,2}", dep["version"])
+            and all(_valid_version_part(n) for n in re.findall(r"[0-9]+", dep["version"]))):
+        return dep["name"]
+    return ""
 
 
 def parse_plugin_spec(spec: str) -> dict:
@@ -79,8 +97,10 @@ def _startup_entry(path: Path, binary: str, manifest: dict) -> dict:
         if flag in config and not isinstance(config[flag], bool):
             raise ValueError(f"{flag} must be boolean in {path}")
     deps = config.get("dependencies", [])
-    if not isinstance(deps, list) or not all(isinstance(d, str) and d for d in deps):
+    if not isinstance(deps, list) or not all(_dependency_name(d) for d in deps):
         raise ValueError(f"invalid dependencies in {path}")
+    if len(set(map(_dependency_name, deps))) != len(deps):
+        raise ValueError(f"duplicate dependencies in {path}")
     if not isinstance(config.get("options", {}), dict):
         raise ValueError(f"invalid options in {path}")
     return {"name": name, "path": f"plugins/{name}/{binary}", "enabled": True, "options": {}, **config}

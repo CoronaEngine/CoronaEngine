@@ -70,17 +70,16 @@ void register_scene_objects(Reflection::Registration& batch) {
         .constructor("color", +[](double r, double g, double b, double a) { return Color{r, g, b, a}; })
         .param("r", 1.).param("g", 1.).param("b", 1.).param("a", 1.);
     register_sdk_values(batch);
-    // The editor imports public members of granted object types. Keep
-    // operations reserved for runtime scripts out of that view.
+    // Members inherit their owner's exposure unless explicitly opted out.
     batch.object_type<ModelEntry>("Model", [](const ModelEntry& item) {
         return item.alive();
-    })
+    }).meta("editor", true)
         .property("id", &ModelEntry::identity)
         .members<&ModelEntry::state, &ModelEntry::release>();
 
     batch.object_type<ActorEntry>("Actor", [](const ActorEntry& item) {
         return scene_alive(item.scene) && item.actor;
-    })
+    }).meta("editor", true)
         .property("id", &ActorEntry::identity)
         .members<&ActorEntry::guid,
                  &ActorEntry::name, &ActorEntry::set_name,
@@ -110,7 +109,7 @@ void register_scene_objects(Reflection::Registration& batch) {
 
     batch.object_type<CameraEntry>("Camera", [](const CameraEntry& item) {
         return scene_alive(item.scene) && item.camera;
-    })
+    }).meta("editor", true)
         .property("id", &CameraEntry::identity)
         .members<&CameraEntry::active,
                  &CameraEntry::pose, &CameraEntry::set_pose,
@@ -125,7 +124,7 @@ void register_scene_objects(Reflection::Registration& batch) {
 
     batch.object_type<SceneEntry>("Scene", [](const SceneEntry& item) {
         return static_cast<bool>(item.scene);
-    })
+    }).meta("editor", true)
         .property("id", &SceneEntry::identity)
         .members<&SceneEntry::name, &SceneEntry::set_name,
                  &SceneEntry::enabled, &SceneEntry::set_enabled,
@@ -160,9 +159,9 @@ void register_scene_objects(Reflection::Registration& batch) {
         .reflect<&SceneEntry::actor_by_guid>().param("guid")
         .reflect<&SceneEntry::create_camera>().param("desc", make_desc<CameraDesc>())
         .reflect<&SceneEntry::destroy>().meta("blueprint", false);
-    batch.function("engine.scenes", &scenes);
-    batch.function("engine.create_scene", &create_scene).param("name", "");
-    batch.function("scene.get", &get_scene).param("scene");
+    batch.function("engine.scenes", &scenes).meta("editor", true);
+    batch.function("engine.create_scene", &create_scene).param("name", "").meta("editor", true);
+    batch.function("scene.get", &get_scene).param("scene").meta("editor", true);
 }
 
 }  // namespace
@@ -186,7 +185,7 @@ bool install(Reflection::Registry& registry) {
     batch.function("scene.subscribe_changes", &subscribe_changes).param("scene");
     batch.function("scene.take_changes", &take_changes).param("subscription");
     batch.function("scene.unsubscribe_changes", &unsubscribe_changes).param("subscription");
-    batch.function("scene.revision", &revision);
+    batch.function("scene.revision", &revision).meta("editor", true);
     batch.function("scene.exchange_operation_id", &exchange_operation_id).param("id");
     owner = registry.commit(std::move(batch));
     return owner.ok();

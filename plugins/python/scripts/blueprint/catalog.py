@@ -4,6 +4,7 @@ Python owns events, control flow and expressions. SDK adapters preserve the
 serialized IDs of older graphs and flatten compound values for the canvas.
 """
 import json
+from inspect import signature
 
 from host import native
 from shared.interface_registry import InterfaceRegistry, SCALARS
@@ -415,6 +416,100 @@ def _method(member, adapters):
     return dict(entry, call=args)
 
 
+def _plugin_port(key, label, typ, objects, *, input_port=False):
+    if typ in objects:
+        return dict(port(key, label, "any"), objectType=typ)
+    if typ in SCALARS:
+        kind = _PORT_TYPES[SCALARS[typ]]
+        return port(key, label, kind, _DEFAULT[kind] if input_port else None)
+    return None
+
+
+def _plugin_inputs(fn, objects, method=False):
+    kinds = fn.__reflection__["parameter_types"]
+    params = tuple(signature(fn).parameters)[int(method):]
+    if len(params) != len(kinds):
+        return None
+    inputs = []
+    for name, typ in zip(params, kinds):
+        item = _plugin_port("arg_" + name, name, typ, objects, input_port=True)
+        if item is None:
+            return None
+        inputs.append(item)
+    return inputs
+
+
+def _plugin_outputs(result, objects):
+    if result == "void":
+        return [THEN]
+    if result in objects:
+        return [THEN, dict(port("value", result, "any"), objectType=result)]
+    if result in SCALARS:
+        return [THEN, port("value", "结果", _PORT_TYPES[SCALARS[result]])]
+    return None
+
+
+def _plugin_value_nodes(owner, cls, objects):
+    prefix = "plugin." + owner
+    output = _plugin_port("value", owner, owner, objects)
+    if cls.__reflection__["kind"] == "enum":
+        names = list(cls.__members__)
+        key = prefix + ".enum"
+        select = choice("key", "枚举值", names)
+        select["default"] = cls.__metadata__.get("default_key", names[0])
+        item = node(key, owner, "actions", owner, [], [output], [select])
+        yield key, None, dict(item, source="engine", plugin_value=owner, plugin_action="enum")
+        return
+    target = _plugin_port("target", owner, owner, objects)
+    inputs = []
+    for name in cls.__annotations__:
+        typ = getattr(cls, name).__reflection__["type"]
+        item = _plugin_port("arg_" + name, name, typ, objects, input_port=True)
+        if item is None:
+            return
+        inputs.append(item)
+    key = prefix + ".make"
+    item = node(key, "构造 " + owner, "actions", owner, inputs, [output])
+    yield key, None, dict(item, source="engine", plugin_value=owner, plugin_action="make")
+    for name in cls.__annotations__:
+        typ = getattr(cls, name).__reflection__["type"]
+        key = prefix + ".get." + name
+        item = node(key, "读取 " + owner + "." + name, "actions", owner, [target],
+                    [_plugin_port("value", name, typ, objects)])
+        yield key, None, dict(item, source="engine", plugin_value=owner, plugin_action="field", plugin_member=name)
+
+
+def _plugin_type_nodes(path, factory, owner, inputs, objects):
+    cls = signature(factory).return_annotation
+    target = dict(port("target", owner, "any"), objectType=owner)
+
+    def entry(action, name, args, outputs):
+        key = f"plugin.{owner}.{action}" + (f".{name}" if name else "")
+        title = {"create": "创建 ", "set": "设置 ", "get": "读取 ", "call": ""}[action]
+        title += f"{owner}.{name}" if name else owner
+        result = node(key, title, "actions", title, args, outputs)
+        return key, path, dict(result, source="engine", plugin_function=path,
+                               plugin_action=action, plugin_member=name)
+
+    yield entry("create", "", [EXEC, *inputs], _plugin_outputs(owner, objects))
+    for name, member in vars(cls).items():
+        info = getattr(member, "__reflection__", {})
+        if info.get("kind") == "property":
+            output = _plugin_port("value", name, info["type"], objects)
+            if output is None:
+                continue
+            yield entry("get", name, [target], [output])
+            if info["writable"]:
+                item = _plugin_port("value", name, info["type"], objects, input_port=True)
+                yield entry("set", name, [EXEC, target, item], [THEN])
+        elif info.get("kind") == "method":
+            args = _plugin_inputs(member, objects, method=True)
+            outputs = _plugin_outputs(info["return_type"], objects)
+            if args is None or outputs is None:
+                continue
+            yield entry("call", name, [EXEC, target, *args], outputs)
+
+
 def build_catalog(sdk):
     registry = InterfaceRegistry(sdk)
     adapters = {n["type"]: n for n in SDK_ADAPTERS}
@@ -472,8 +567,47 @@ def build_catalog(sdk):
         for entry in nodes(member):
             yield entry["type"], dict(entry, source="engine", member=member.path)
 
-    extensions = ((n["type"], None, dict(n, source="python")) for n in PYTHON_NODES)
-    return registry.project("blueprint", extensions, generate)
+    def extensions():
+        for entry in PYTHON_NODES:
+            yield entry["type"], None, dict(entry, source="python")
+        values = {}
+        for path, cls in getattr(sdk, "__reflection__", {}).get("types", {}).items():
+            meta = getattr(cls, "__metadata__", {})
+            if meta.get("plugin") and meta.get("blueprint") and cls.__reflection__["kind"] in ("enum", "structure"):
+                values[path] = cls
+        objects = set(values)
+        for path, cls in values.items():
+            yield from _plugin_value_nodes(path, cls, objects)
+        for fn in registry.functions.values():
+            meta = getattr(fn, "__metadata__", {})
+            if meta.get("plugin") and meta.get("blueprint") and meta.get("plugin_type"):
+                objects.add(meta["plugin_type"])
+        for path, fn in registry.functions.items():
+            meta = getattr(fn, "__metadata__", {})
+            if not meta.get("plugin") or not meta.get("blueprint"):
+                continue
+            info = fn.__reflection__
+            result = info["return_type"]
+            inputs = _plugin_inputs(fn, objects)
+            if inputs is None:
+                continue
+            if meta.get("plugin_type") == result:
+                yield from _plugin_type_nodes(path, fn, result, inputs, objects)
+                continue
+            outputs = _plugin_outputs(result, objects)
+            if outputs is None:
+                continue
+            stateful = result in objects or any("objectType" in arg for arg in inputs)
+            if result == "void" or stateful:
+                inputs.insert(0, EXEC)
+            else:
+                outputs = outputs[1:]
+            entry = node("plugin." + path, path, "actions", path, inputs, outputs)
+            if stateful:
+                entry["plugin_action"] = "function"
+            yield entry["type"], path, dict(entry, source="engine", plugin_function=path)
+
+    return registry.project("blueprint", extensions(), generate)
 
 
 def current_catalog():

@@ -9,7 +9,7 @@
 #include <string>
 #include <vector>
 
-namespace Corona::Host::JavaScript {
+namespace Corona::Host::JsonBinding {
 using Names = std::set<std::string, std::less<>>;
 
 struct Members {
@@ -27,14 +27,18 @@ struct Lookup {
 
 using ReadProperty = std::function<ScriptValue(std::string_view)>;
 struct Policy {
+    // Optional host-defined metadata key. Roots opt in, members inherit from
+    // their object unless explicitly disabled. Empty policies grant nothing.
+    std::string exposure;
     Names globals;
     std::map<std::string, Members, std::less<>> objects;
-    // Opt in by type. Explicit member lists above remain restrictive.
-    Names reflected_objects;
     std::vector<Lookup> (*resolve)(const ScriptValue&) = nullptr;
     void (*validate_write)(std::string_view type, std::string_view property,
                            const ScriptValue& value, const ReadProperty& read) = nullptr;
 };
 
+// Trusted runtime: bind the complete API-visible snapshot, including plugins.
+ScriptBinding bind_reflection(const reflection_api& api);
+// Restricted host: apply the supplied policy to both discovery and calls.
 ScriptBinding bind_reflection(const reflection_api& api, Policy policy);
-}  // namespace Corona::Host::JavaScript
+}  // namespace Corona::Host::JsonBinding

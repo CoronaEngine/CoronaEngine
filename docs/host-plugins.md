@@ -71,6 +71,12 @@ target_include_directories(clock_module PRIVATE "${PROJECT_SOURCE_DIR}/include")
 - 插件可用顶层字段 `migrate_from_defaults` 声明旧版本默认启用的插件名列表。仅当本次构建在该列表基础上只新增此插件，且输出目录原有列表与旧默认项逐项完全一致时，构建才会自动补入该插件。运行时不会改写配置。
 - [Python 插件](../plugins/python/CMakeLists.txt) 将模块、运行库和 `python-runtime/` 部署到 `plugins/python/`。脚本源码位于 [plugins/python/scripts](../plugins/python/scripts/README.md)。安装时编辑器和 Player 仍从 `CabbageEditor/` 加载脚本，Player 只打包 [清单](../plugins/python/player-files.txt) 指定的文件。关闭插件后，构建工具仍使用 Python 解释器。
 
+### 独立插件开发包
+
+在已配置的构建目录执行 `cmake --install build/examples/release --config Release --component corona-plugin-sdk --prefix build/plugin-install`。安装包提供 C ABI、可选反射服务声明和 CMake 目标 `Corona::Plugin`。
+
+依赖可混用名称和版本条件，例如 `"dependencies": ["clock", {"name": "numbers", "version": ">=1.0"}]`。版本使用一至三段无符号十进制整数，缺省段补零。支持单个 `>=`、`>`、`<=`、`<`、`=` 或 `==` 条件，省略运算符表示相等。构建和导出检查配置，宿主启动时再与提供者的 `plugin_desc.version` 比较。版本不满足时按依赖不可用处理。
+
 ### 二进制 SDK
 
 需要预编译库的插件可在 `plugin.json` 声明 `binary_sdk`，参考 [CEF 清单](../plugins/cef/plugin.json)。`version` 标识缓存版本，`url` 是包含 `{asset}` 的 HTTPS 地址，`assets` 按操作系统和 CPU 架构提供文件标识与 SHA-256。更换归档时应一起更新缓存版本和校验值。构建工具在解压前验证归档，插件的 CMake 文件用 `corona_plugin_sdk_root(变量名)` 获取本机 SDK 目录。
@@ -186,6 +192,68 @@ if (!clock) return ABI_NOT_FOUND;
 同名同版本的服务不能覆盖。查询要求版本完全匹配、表大小达到调用方所需的字节数。插件只能借用宿主服务及其**直接声明**的依赖所发布的服务。服务指针不能跨插件关闭保存。先停止访问服务的线程，再从插件的 shutdown 返回。
 
 服务与版本查询追加在 ABI v7 的宿主表尾部。旧字段偏移保持不变。只使用前缀的插件可用 `offsetof` 加最后使用字段的大小来检查最小表长度。
+
+### 输入、异步任务与反射
+
+插件首次调用 `input_drain` 时获得脚本队列中仍待处理的事件，此后有独立的有界队列和统计。需要持续接收输入的插件应在初始化时首次读取。其他插件和脚本先读不会消耗本插件后续收到的事件。退出时宿主删除该队列。鼠标模式和窗口仍为全局状态。
+
+编辑器扩展使用带插件令牌的 `subscribe_owned` 和 `post_owned`。会话失效后，宿主拒绝新任务，跳过尚未执行的回调，等待已进入的回调结束，再撤销资源。订阅方仍需对每个成功返回的句柄调用一次 `unsubscribe_owned`，允许在宿主取消订阅后释放。旧接口和插件自行创建的线程仍由插件负责清理。
+
+插件可在初始化期间通过 `corona.plugin_reflection` 注册全局函数。宿主复制签名，回调和用户数据必须保持有效直到宿主撤销注册。支持布尔值、有符号和无符号 64 位整数、双精度浮点数、字符串及空返回。非空返回必须在回调内同步提交一次。Python 使用插件命名空间，蓝图按 `blueprint` 标志发现函数。
+
+### JSON 反射绑定的访问范围
+
+可信脚本宿主调用 `JsonBinding::bind_reflection(api)`，自动发现当前 Reflection ABI 快照中公开的函数、对象、结构体与枚举，包括已注册的插件接口。注册内容变化后需要创建新会话。只应将此入口交给可信代码。
+
+受限宿主调用 `JsonBinding::bind_reflection(api, policy)`。空策略不授予任何能力。宿主通过 `policy.exposure` 指定元数据键，全局函数和对象类型需显式标记为 true，成员继承所属类型的设置，可单独标记为 false。描述和调用使用同一份授权结果。宿主还可以明确指定函数或对象成员，显式成员列表优先。
+
+编辑器页面使用 `editor` 标志，保留选择对象的解析规则和写入校验。插件默认不会获得编辑器页面访问权限。`--api-schema` 输出编辑器可见范围。
+
+可信宿主可以通过 `binding("describe", {{"includeMetadata", true}})` 获取详细描述。默认调用仍返回精简描述。受限会话会忽略此选项，避免通过元数据泄露工厂名称或其他未授权声明。
+
+- 函数和方法附带 `metadata`、`variadic`、`isConst` 和 `threadBound`。必填参数没有 `default` 键，显式空默认值保留为 JSON `null`。可变参数标志描述 ABI 签名，JSON 调用仍只接受已声明类型的参数。
+- 对象属性在原描述中附带 `metadata`。`typeInfo` 按类型名索引，包含 ABI 类型种类 `kind`、元数据、适用的底层类型名、字段可写性及字段元数据。`values` 使用原始枚举名和无符号 64 位位模式，超出安全整数范围时按 `{"$int":"..."}` 编码。
+
+### 反射兼容性与性能验证
+
+同一 ABI 版本的反射表必须提供从表头到 `release` 的完整前缀。`read_consistent` 只有在表长覆盖整个指针且指针非空时可用。不同 ABI 版本需要重新协商。运行 `ReflectionApiTests` 验证表布局和边界，运行 `SdkProjectServiceTests` 验证 SDK 注册、Python 和 JSON 的一致性。
+
+在配置好 examples-release 的 Windows 开发环境中运行独立基准：
+
+```powershell
+cmake --build --preset examples-release --target corona_reflection_benchmark
+./build/examples/release/tests/services/Release/corona_reflection_benchmark.exe
+```
+
+基准对 40、512、2048 个无参全局函数分别取七轮中位数，以纳秒输出快照创建与释放、线性查找、索引查找、已知描述符调用和按名调用的单次耗时。名称索引随快照创建和释放。查找只测命中，不含 JSON 编解码、Python 调用和游戏逻辑。建议同一次运行横向比较两种查找方式，避免将机器相关的绝对耗时作为 CI 阈值。
+
+### 插件对象
+
+通过 `get_service` 按 `sizeof(corona_plugin_reflection)` 查询服务，确认宿主支持新增的 `register_type`。在插件初始化期间提交 `corona_plugin_type`，将类型、构造函数、属性和方法一起注册。类型、成员建议使用 ASCII 标识符。宿主复制描述符中的名称与签名，插件负责保证回调代码、构造函数的 user 指针一直有效。注册流程见[测试插件](../tests/plugin_host/fixture_plugin.cpp)。
+
+- 类型名由插件名和本地类型名组成。注册 `calculator.Counter` 同时生成 `calculator.create_Counter`，Python 可直接调用 `ce.calculator.Counter(10.0)`。通用 JSON 绑定自动发现工厂和类型。
+- 构造成功返回唯一、非空的实例指针。构造失败时插件自行回收临时资源。宿主只向脚本传递已有反射 ABI 的对象句柄。不同类型即使布局相同，也不能互用成员。
+- 成员回调第一参数为实例指针。属性 getter 无参数并返回属性值，setter 接受一个同类型值并返回 void，省略 setter 即为只读。属性支持基础类型、同一插件的对象、枚举和结构体。对象属性的 getter 使用 `emit_object`，setter 使用 `borrow_object`。
+- 最后一个持有者释放，或插件先行退出时，宿主调用一次 destroy。会话停止接收新调用后会等待已进入的回调结束，再撤销类型并销毁存活实例。旧句柄释放不会再次销毁对象。回调可能来自不同脚本线程，插件负责保护并发访问的状态。
+- 启用 blueprint 后生成构造、属性读取、属性写入及方法节点。构造与方法在执行链上调用一次，输出只能由后续节点使用。对象端口通过 objectType 校验完整类型名。对象引用只在本次事件执行期间使用，不能序列化进工程。
+
+### 同一插件内的对象传递
+
+1. 先注册被引用的类型。初始化期间用 `api->object_type(token, "Counter")` 查询本地类型码，返回零表示未找到。类型码只用于本次装配中的签名声明。类型引用自身时使用 `CORONA_PLUGIN_SELF`。宿主将声明解析为反射类型 ID，在进入回调前校验所有对象参数。
+2. 在回调内用 `api->borrow_object(&args[i])` 读取实例指针。仅当前回调原始参数数组中的对象参数有效。不要复制参数后借用，也不要跨线程、跨回调保存或释放借来的指针。
+3. 对象结果通过 `api->emit_object(sink, ptr)` 同步返回一次。传入当前实例或借来的同类型实例会共享所有权。传入新实例时，成功后由宿主接管，失败时插件负责释放新实例。禁止返回临时变量、空指针或把其他类型的实例重新标记为结果类型。构造函数仍须返回全新的实例。
+4. JSON 绑定的对象实参只接受当前会话的有效远程引用。蓝图仅为允许蓝图访问的类型生成对象端口，含对象输入或返回值的全局函数使用执行端口，避免重复创建对象。
+
+[插件宿主测试](../tests/plugin_host/test_plugin_host.cpp) 验证了创建实例、通过 `alias` 返回已有引用以及释放引用的行为。
+
+### 枚举与结构体
+
+安装包中的 `corona/plugin_reflection.h` 在服务表末尾提供 `register_enum` 和 `register_struct`。在初始化期间先注册被引用类型。成功时通过 `out_type` 获得本次装配的本地类型码，可用于声明参数、返回值、属性和后续结构体字段。注册失败时类型码置零。
+
+- 枚举使用有符号 64 位常量，首项为默认值。同一枚举内数值不能重复，名称转小写后也必须唯一。Python 使用具名枚举成员，JS 使用小写名称。插件回调中的 `VALUE_ENUM` 将整数位模式放在 `scalar.unsigned_integer`，返回值必须是已声明的常量。
+- 结构体由基础类型及已注册的枚举、结构体组成，最多嵌套 64 层。字段默认使用零、空字符串或所引用类型的默认值。结构体按值复制，修改副本不影响原值。结构体不持有对象引用。
+- 插件回调接收的 `VALUE_STRUCT` 通过 `items` 和 `count` 提供按声明顺序排列的字段。新建返回值时把 `handle` 和 `type_id` 初始化为零，填入全部字段后同步调用 `emit`。宿主在返回前完成校验和复制。脚本绑定继续使用反射 ABI 的结构体句柄。
+- 开启蓝图支持后，枚举生成下拉选择节点，结构体生成构造和字段读取节点。字段和参数端口按完整类型名检查连线。更改已保存蓝图引用的枚举项后，需要重新选择有效选项。
 
 ### 系统
 

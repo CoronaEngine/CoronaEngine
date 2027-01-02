@@ -102,6 +102,23 @@ def _legacy_plugins(platform_name: str) -> list[dict]:
     return result
 
 
+def _valid_version_part(text):
+    digits = text.lstrip("0") or "0"
+    return len(digits) <= 10 and int(digits) <= 4294967295
+
+
+def _dependency_name(dep):
+    # Both tools ship standalone. Match the numeric host grammar without loading DLLs.
+    if isinstance(dep, str):
+        return dep
+    if (isinstance(dep, dict) and set(dep) == {"name", "version"}
+            and isinstance(dep["name"], str) and isinstance(dep["version"], str)
+            and re.fullmatch(r"(?:>=|<=|==|>|<|=)?[0-9]+(?:[.][0-9]+){0,2}", dep["version"])
+            and all(_valid_version_part(n) for n in re.findall(r"[0-9]+", dep["version"]))):
+        return dep["name"]
+    return ""
+
+
 def _validate_startup_plugins(runtime: Path, modules: dict[str, str], providers: set[str],
                               platform_name: str, legacy: bool) -> None:
     """Resolve the exported launch configuration without loading any native code."""
@@ -159,11 +176,12 @@ def _validate_startup_plugins(runtime: Path, modules: dict[str, str], providers:
                 or not isinstance(item.get("options", {}), dict)
                 or not isinstance(item.get("enabled", True), bool)
                 or not isinstance(item.get("required", True), bool)
-                or not isinstance(deps, list) or not all(isinstance(d, str) and d for d in deps)):
+                or not isinstance(deps, list) or not all(_dependency_name(d) for d in deps)):
             raise ExportError(f"{label} 插件名称重复或字段无效")
         seen.add(name)
         if not item.get("enabled", True):
             continue
+        deps = list(map(_dependency_name, deps))
         if len(deps) != len(set(deps)):
             raise ExportError(f"{label} 插件 {name} 重复声明依赖")
         enabled[name] = set(deps)

@@ -2,6 +2,8 @@
 
 #include <CoronaEngine.h>
 #include <reflection/host/editor_reflection.h>
+#include <reflection/host/json_binding.h>
+#include <abi/reflection/api.h>
 #include <nlohmann/json.hpp>
 #include <algorithm>
 #include <host/plugin_host/plugin_host.h>
@@ -78,10 +80,15 @@ bool audit_bindings(const nlohmann::json& editor) {
         for (const auto& f : t->fields) row["fields"][f.name] = type_name(f.type);
         for (const auto& [key, value] : t->values) row["values"][key] = t->enum_bits(value);
     }
+    auto binding = Corona::Host::JsonBinding::bind_reflection(*Corona::Reflection::api(ABI_VERSION));
+    const auto runtime = binding("describe", Json::object());
+    const auto details = binding("describe", {{"includeMetadata", true}});
     // Quote the JSON payloads as strings before embedding them in Python source.
     return run_python("import runpy\n"
                       "audit = runpy.run_path(r'" CORONA_TEST_BINDING_AUDIT "')['audit']\n"
-                      "audit(json.loads(" + Json(table.dump()).dump() + "), json.loads(" + Json(editor.dump()).dump() + "))");
+                      "audit(json.loads(" + Json(table.dump()).dump() + "), json.loads(" + Json(editor.dump()).dump() +
+                      "), json.loads(" + Json(runtime.dump()).dump() + "), json.loads(" +
+                      Json(details.dump()).dump() + "))");
 }
 
 struct TestPluginRuntime {

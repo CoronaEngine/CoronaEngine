@@ -1,4 +1,5 @@
 #include <host/startup_config.h>
+#include <host/plugin_version.h>
 
 #include <utils/path_utils.h>
 #include <nlohmann/json.hpp>
@@ -114,10 +115,20 @@ StartupConfig read_startup_config(const std::filesystem::path& path,
                                 throw std::runtime_error("plugin dependencies must be an array");
                             }
                             for (const auto& dep : value) {
-                                if (!dep.is_string() || dep.get_ref<const std::string&>().empty()) {
-                                    throw std::runtime_error("plugin dependency must be a non-empty name");
+                                if (dep.is_string() && !dep.get_ref<const std::string&>().empty()) {
+                                    plugin.dependencies.push_back(dep.get<std::string>());
+                                } else if (dep.is_object() && dep.size() == 2 && dep.contains("name") &&
+                                           dep.contains("version") && dep.at("name").is_string() &&
+                                           dep.at("version").is_string()) {
+                                    auto name = dep.at("name").get<std::string>();
+                                    auto version = dep.at("version").get<std::string>();
+                                    if (name.empty() || !valid_plugin_constraint(version))
+                                        throw std::runtime_error("invalid plugin dependency version: " + name);
+                                    plugin.dependencies.push_back(name);
+                                    plugin.dependency_versions.emplace(name, version);
+                                } else {
+                                    throw std::runtime_error("expected plugin dependency name or {name, version}");
                                 }
-                                plugin.dependencies.push_back(dep.get<std::string>());
                             }
                         } else if (key == "options") {
                             if (!value.is_object()) {

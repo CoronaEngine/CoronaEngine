@@ -1,4 +1,4 @@
-#include <reflection/javascript/reflection_binding.h>
+#include <reflection/host/json_binding.h>
 #include <nlohmann/json.hpp>
 #include <abi/reflection/api.h>
 #include <reflection/core/registry.h>
@@ -18,7 +18,7 @@ struct Request { std::vector<std::optional<Options>> entries; };
 namespace {
 using fixtures::Request;
 using namespace Corona;
-using namespace Host::JavaScript;
+using namespace Host::JsonBinding;
 using Data = Host::ScriptValue;
 
 struct Counter {
@@ -34,7 +34,7 @@ struct Counter {
 auto counter = std::make_shared<Counter>();
 
 void check(bool ok) {
-    if (!ok) throw std::runtime_error("unexpected JavaScript binding result");
+    if (!ok) throw std::runtime_error("unexpected JSON binding result");
 }
 
 void denied(auto operation) {
@@ -49,17 +49,18 @@ void denied(auto operation) {
 
 int main() try {
     Reflection::Registration registry{Reflection::Access::Api};
-    registry.object_type<Counter>("Counter")
-        .property("value", &Counter::read, &Counter::write)
-        .property("hidden", &Counter::read).meta("editor", false)
+    registry.object_type<Counter>("Counter").meta("tools", true)
+        .property("value", &Counter::read, &Counter::write).meta("doc", "Current count")
+        .property("hidden", &Counter::read).meta("tools", false)
         .members<&Counter::set_level, &Counter::next, &Counter::twice, &Counter::level, &Counter::times>();
-    registry.reflect<&fixtures::change_direction>();
-    registry.reflect("amount", +[](const Request& input) { return input.entries.at(1)->amount; }).param("input");
+    registry.reflect<&fixtures::change_direction>().meta("tools", true);
+    registry.reflect("amount", +[](const Request& input) { return input.entries.at(1)->amount; })
+        .param("input").meta("tools", true);
     registry.function("lookup", +[](int id) {
         if (id != 7) throw std::runtime_error("unknown counter");
         return Reflection::runtime_registry().observe(std::weak_ptr(counter));
-    }).param("id");
-    registry.function("sum", +[](int a, int b) { return a + b; }).param("a").param("b", 10);
+    }).param("id").meta("tools", true).meta("editor", false);
+    registry.function("sum", +[](int a, int b) { return a + b; }).param("a").param("b", 10).meta("tools", false);
     registry.function("mix", +[](int a, int b) { return a + b; }).param("a", 8).param("b");
     using Groups = std::map<std::string, std::vector<std::optional<int>>>;
     registry.function("groups", +[](Groups groups) { return groups; }).param("groups");
@@ -75,11 +76,34 @@ int main() try {
     const Data lookup = {{"name", "lookup"}, {"args", {7}}};
     denied([&] { empty("invoke", lookup); });
 
+    auto runtime = bind_reflection(api);
+    auto complete = runtime("describe", {});
+    const Data details = {{"includeMetadata", true}};
+    auto rich = runtime("describe", details);
+    check(!complete.contains("typeInfo") && !complete["functions"]["sum"].contains("metadata"));
+    const auto& sum = rich.at("functions").at("sum");
+    check(!sum.at("parameters")[0].contains("default") && sum.at("parameters")[1].at("default") == 10);
+    check(sum.at("metadata").at("tools") == false && sum.at("variadic") == false &&
+          sum.at("threadBound") == false && sum.at("isConst") == false);
+    check(rich["functions"]["maybe"]["parameters"][0]["default"] == 7);
+    check(rich["typeInfo"]["Counter"]["metadata"]["tools"] == true);
+    check(rich["types"]["Counter"]["properties"]["value"]["metadata"]["doc"] == "Current count");
+    check(rich["types"]["Counter"]["methods"]["times"]["isConst"] == true);
+    check(rich["typeInfo"]["Direction"]["values"]["Forward"] == 4);
+    check(rich["typeInfo"]["Direction"]["values"]["Reverse"]["$int"] == "18446744073709551615");
+    check(complete["functions"].contains("sum") && complete["functions"].contains("mix"));
+    check(complete["types"]["Counter"]["properties"].contains("hidden"));
+    auto runtime_ref = runtime("invoke", lookup);
+    check(runtime("get", {{"target", runtime_ref}, {"name", "hidden"}}) == 3);
+
     Policy automatic;
-    automatic.globals = {"lookup", "amount", "change_direction"};
-    automatic.reflected_objects = {"Counter"};
+    automatic.exposure = "tools";
     auto generated = bind_reflection(api, automatic);
     auto schema = generated("describe", {});
+    check(generated("describe", details) == schema && empty("describe", details) == empty("describe", {}));
+    check(schema["functions"].size() == 3 && !schema["functions"].contains("sum"));
+    denied([&] { generated("invoke", {{"name", "sum"}, {"args", {1}}}); });
+    denied([&] { generated("invoke", {{"name", "mix"}, {"kwargs", {{"b", 1}}}}); });
     check(schema["types"]["Counter"]["methods"].contains("next"));
     check(!schema["types"]["Counter"]["properties"].contains("hidden"));
     check(schema["enums"]["Direction"].size() == 2);
@@ -105,7 +129,7 @@ int main() try {
 
     Policy policy;
     policy.globals = {"lookup", "sum", "mix", "groups", "maybe"};
-    policy.reflected_objects = {"Counter"};
+    policy.exposure = "tools";
     policy.objects["Counter"].properties = {"value"};
     auto limited = bind_reflection(api, policy);
     check(limited("invoke", {{"name", "sum"}, {"kwargs", {{"b", 3}, {"a", 4}}}}) == 7);
@@ -146,6 +170,7 @@ int main() try {
     limited("release", {{"target", ref}});
     denied([&] { limited("get", read); });
     policy.globals.clear();
+    policy.exposure.clear();
     auto restricted = bind_reflection(api, policy);
     denied([&] { restricted("invoke", next); });
     return 0;

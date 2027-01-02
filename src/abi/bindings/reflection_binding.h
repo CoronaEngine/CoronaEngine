@@ -11,10 +11,11 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
-// Shared by the standalone Python plugin and the JS host. Only C ABI types
+// Shared by the standalone Python plugin and the JSON host adapter. Only C ABI types
 // cross the engine boundary. Language objects never enter the snapshot.
 namespace Corona::Abi::Binding {
 
@@ -35,7 +36,9 @@ inline const reflection_api& checked(const reflection_api* api) {
 inline reflection_api copy_api(const reflection_api& source) {
     const auto& api = checked(&source);
     return {api.header, api.acquire_snapshot, api.release_snapshot, api.release_result,
-            api.retain, api.release, api.header.size >= sizeof(reflection_api) ? api.read_consistent : nullptr};
+            api.retain, api.release,
+            api.header.size >= offsetof(reflection_api, read_consistent) + sizeof(api.read_consistent)
+                ? api.read_consistent : nullptr};
 }
 
 template<class T>
@@ -59,12 +62,16 @@ struct Snapshot {
     const reflection_api abi;
     std::unique_ptr<const reflection_snapshot, decltype(abi.release_snapshot)> view{nullptr, abi.release_snapshot};
     std::map<std::pair<uint64_t, uint64_t>, const reflection_type*> types;
+    // Both keys and descriptors borrow storage from view for this snapshot only.
+    std::unordered_map<std::string_view, const reflection_function*> globals;
 
     explicit Snapshot(const reflection_api& api) : abi(copy_api(api)) {
         const reflection_snapshot* data = nullptr;
         auto status = abi.acquire_snapshot(&data);
         view.reset(data);
         if (status != ABI_OK || !data) throw Error(status, "Reflection unavailable");
+        globals.reserve(data->function_count);
+        for (const auto& fn : functions()) globals.emplace(fn.name, &fn);
         for (const auto& t : std::span(data->types, data->type_count))
             types.emplace(std::pair{t.id.registry, t.id.serial}, &t);
     }
@@ -77,7 +84,9 @@ struct Snapshot {
     }
 
     const reflection_function& global(std::string_view name) const {
-        return named(view->functions, view->function_count, name);
+        auto it = globals.find(name);
+        if (it == globals.end()) throw Error(ABI_NOT_FOUND, "Unknown reflected member: " + std::string(name));
+        return *it->second;
     }
 };
 

@@ -42,6 +42,7 @@ target_include_directories(corona_plugin_host_tests PRIVATE
     ${PROJECT_SOURCE_DIR}/src
 )
 target_link_libraries(corona_plugin_host_tests PRIVATE
+    corona::json_binding
     corona::host::plugin_host
     corona::reflection
     corona::host_services

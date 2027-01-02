@@ -35,6 +35,7 @@ struct TypeDraft {
     std::function<bool(const void*)> alive;
     std::type_index type{typeid(void)}, underlying{typeid(void)};
     std::vector<std::type_index> field_types;
+    std::vector<std::string> runtime_fields;
     std::vector<FunctionDraft> methods;
     std::vector<PropertyDraft> properties;
 };
@@ -231,16 +232,72 @@ class Registration {
     }
 
     Registration& function(std::string name, std::function<Value(const std::vector<Value>&)> fn,
-                           std::vector<Parameter> params, bool variadic = false) {
+                           std::vector<Parameter> params, bool variadic = false,
+                           std::type_index result = typeid(Value)) {
         auto& f = functions_.emplace_back();
         f.info.name = std::move(name);
         f.info.is_variadic = variadic;
+        f.result = result;
         f.params = std::move(params);
         f.named = f.params.size();
         if (fn) f.invoke = [fn = std::move(fn)](void*, const std::vector<Value>& args) {
             return fn(args);
         };
         return select(f.info, DeclarationKind::Function, &f);
+    }
+
+    Registration& runtime_enum(std::string name, const std::map<std::string, int64_t>& constants);
+    Registration& runtime_struct(std::string name, std::vector<Parameter> fields);
+
+    Registration& runtime_result(std::string type) {
+        if (type.empty()) return *this;
+        if (!function_ || (function_->result != typeid(ObjectRef) && function_->result != typeid(RuntimeValue))) {
+            error_ = "runtime result requires a dynamic type";
+            return *this;
+        }
+        function_->runtime_result = std::move(type);
+        if (function_->result == typeid(ObjectRef)) function_->wrap_object = &detail::FunctionDraft::wrap_owned;
+        return *this;
+    }
+
+    Registration& runtime_object(std::string name, std::string factory,
+                                 std::function<Value(const std::vector<Value>&)> create,
+                                 std::vector<Parameter> params) {
+        declare<detail::RuntimeInstance>(std::move(name), TypeKind::Object);
+        meta("constructor", factory);
+        function(std::move(factory), std::move(create), std::move(params), false, typeid(detail::RuntimeInstance));
+        functions_.back().wrap_object = &detail::FunctionDraft::wrap_owned;
+        return *this;
+    }
+
+    Registration& runtime_method(std::string name, detail::Invoker call,
+                                 std::vector<Parameter> params, std::type_index result) {
+        if (!matches<detail::RuntimeInstance>(TypeKind::Object)) {
+            error_ = "runtime method requires a runtime type";
+            return *this;
+        }
+        auto& f = types_.back().methods.emplace_back(runtime_member(std::move(name), std::move(call), result));
+        f.params = std::move(params);
+        f.named = f.params.size();
+        return select(f.info, DeclarationKind::Method, &f);
+    }
+
+    Registration& runtime_property(std::string name, std::type_index type,
+                                   detail::Invoker get, detail::Invoker set, std::string runtime = {}) {
+        if (!matches<detail::RuntimeInstance>(TypeKind::Object)) {
+            error_ = "runtime property requires a runtime type";
+            return *this;
+        }
+        auto& p = types_.back().properties.emplace_back();
+        p.info.name = name;
+        p.getter = runtime_member(name, std::move(get), type);
+        p.getter.runtime_result = runtime;
+        if (type == typeid(ObjectRef)) p.getter.wrap_object = &detail::FunctionDraft::wrap_owned;
+        if (set) {
+            p.setter = runtime_member(name, std::move(set), typeid(void));
+            p.setter->params.push_back({"value", type, {}, std::move(runtime)});
+        }
+        return select(p.info, DeclarationKind::Property);
     }
 
     template <class F>
@@ -304,6 +361,15 @@ class Registration {
 
    private:
     friend class Registry;
+
+    static detail::FunctionDraft runtime_member(std::string name, detail::Invoker call, std::type_index result) {
+        detail::FunctionDraft f;
+        f.info.name = std::move(name);
+        f.owner = typeid(detail::RuntimeInstance);
+        f.invoke = std::move(call);
+        f.result = result;
+        return f;
+    }
 
     template <auto Fn, auto... Group>
     void add_member() {

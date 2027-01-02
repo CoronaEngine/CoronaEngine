@@ -73,6 +73,13 @@ CallResult execute(const detail::Entry& entry, void* object, const Arguments& ra
                 return {ErrorCode::Argument, "missing required parameter '" + p.name + "'", name, i};
             args.push_back(*p.default_value);
         } else {
+            if (!p.runtime_type.empty()) {
+                auto ref = raw[i]->get_if<ObjectRef>();
+                auto value = raw[i]->get_if<RuntimeValue>();
+                auto id = ref && ref->runtime_instance() ? ref->type_id() : value ? value->type : TypeId{};
+                if (id != entry.info->params[i].type)
+                    return {ErrorCode::Argument, "expected " + p.runtime_type, name, i};
+            }
             auto value = detail::convert(*raw[i], p.type, ctx);
             if (!value)
                 return {ErrorCode::Argument, "parameter '" + p.name + "' expects " + expected(p.type), name, i};

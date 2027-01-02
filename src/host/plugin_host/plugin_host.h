@@ -4,6 +4,8 @@
 #include <host/startup_config.h>
 
 #include <atomic>
+#include <mutex>
+#include <condition_variable>
 #include <optional>
 #include <cstddef>
 #include <cstdint>
@@ -47,15 +49,41 @@ struct PluginService {
 
 // Shared by host-owned adapters and subscriptions. Only the lifecycle thread
 // changes availability. Workers can check it without touching loader state.
+struct PluginType;
 struct PluginSession {
+    struct Resource {
+        virtual ~Resource() = default;
+        virtual void cancel() noexcept = 0;
+    };
+    class Call {
+        std::shared_ptr<PluginSession> owner_;
+       public:
+        explicit Call(std::shared_ptr<PluginSession> owner);
+        ~Call();
+        Call(const Call&) = delete;
+        explicit operator bool() const { return bool(owner_); }
+    };
+    bool own(const std::shared_ptr<Resource>& resource);
+    bool track(const std::shared_ptr<Resource>& resource);
+    void retire();
     std::string name;
     std::atomic<bool> active{true};
     bool required_for_startup{true};
     std::string startup_error;
     std::vector<std::weak_ptr<PluginSession>> consumers;
+    // Only accessed on the owner thread during plugin initialization.
+    std::vector<std::weak_ptr<PluginType>> plugin_types;
     std::vector<std::string> prerequisite_systems;
     bool fail_startup(std::string message);
+   private:
+    std::mutex mutex_;
+    std::condition_variable idle_;
+    std::size_t calls_{};
+    std::vector<std::weak_ptr<Resource>> resources_;
+    std::vector<std::shared_ptr<Resource>> owned_;
 };
+
+std::shared_ptr<PluginSession> plugin_session(void* token, bool initializing = false);
 
 struct PluginInfo {
     std::string name;
@@ -133,5 +161,7 @@ class PluginHost {
     struct Impl;
     std::unique_ptr<Impl> impl_;
 };
+
+void publish_plugin_reflection(PluginHost& host);
 
 }  // namespace Corona::Host

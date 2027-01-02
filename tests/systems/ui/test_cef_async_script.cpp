@@ -3,7 +3,7 @@
 #include <html/standalone.h>
 #include <html/dynamic_bridge.h>
 #include <html/html_service.h>
-#include <reflection/javascript/reflection_binding.h>
+#include <reflection/host/json_binding.h>
 #include <nlohmann/json.hpp>
 #include <abi/reflection/api.h>
 #include <reflection/core/reflection.h>
@@ -109,9 +109,9 @@ int main(int argc, char** argv) {
     // A real local document can reload the same URL with a fresh V8 context.
     Html::configure_page_bridge(ASYNC_SCRIPT_PAGE, nullptr, {.reflection = +[] {
         ++sessions;
-        Host::JavaScript::Policy policy;
+        Host::JsonBinding::Policy policy;
         policy.globals = {"test.counter", "work"};
-        return Host::JavaScript::bind_reflection(*Reflection::api(ABI_VERSION), std::move(policy));
+        return Host::JsonBinding::bind_reflection(*Reflection::api(ABI_VERSION), std::move(policy));
     }});
     if (argc == 2 && std::string_view(argv[1]) == "--concurrent-views") return concurrent_views(*service);
     auto view = service->create_view({.url = ASYNC_SCRIPT_PAGE, .width = 64, .height = 64});

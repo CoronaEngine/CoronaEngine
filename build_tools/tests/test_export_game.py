@@ -442,6 +442,15 @@ def test_runtime_checks_effective_plugin_config_before_export(tmp_path):
                {"name": "base", "path": "plugins/base/base"}]
     config.write_text(json.dumps({"plugins": entries}))
     assert export_game.validate_runtime(root) == data
+    entries[0]["dependencies"] = [{"name": "clock", "version": ">=1.10.2"}]
+    config.write_text(json.dumps({"plugins": entries}))
+    assert export_game.validate_runtime(root) == data
+    for bad in ("", "1..0", ">=2.", "1.2.3.4", "1.x", "4294967296", "9" * 5000):
+        entries[0]["dependencies"][0]["version"] = bad
+        config.write_text(json.dumps({"plugins": entries}))
+        with pytest.raises(export_game.ExportError):
+            export_game.validate_runtime(root)
+    entries[0]["dependencies"][0]["version"] = ">=1"
     entries[-1]["enabled"] = False
     config.write_text(json.dumps({"plugins": entries}))
     with pytest.raises(export_game.ExportError, match="base"):

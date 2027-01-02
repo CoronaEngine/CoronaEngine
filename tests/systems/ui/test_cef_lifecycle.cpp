@@ -61,16 +61,39 @@ bool test_confirm(ShutdownTestClient& client) {
         return false;
     };
     auto frame = client.GetBrowser()->GetMainFrame();
+    if (!wait([&] { return client.title == "ready"; })) {
+        std::cerr << "CEF lifecycle: page title not ready\n";
+        return false;
+    }
     for (int key : {VK_ESCAPE, VK_RETURN, 0}) {
         frame->ExecuteJavaScript("document.title = confirm('test') ? 'accepted' : 'cancelled'", "", 1);
         HWND dialog = nullptr;
-        if (!wait([&] { return (dialog = find_test_confirm()) != nullptr; })) return false;
-        if (!key) return true;  // RequestClose must dismiss this one without input.
-        const auto scan = MapVirtualKeyW(key, MAPVK_VK_TO_VSC) << 16;
-        PostMessageW(dialog, WM_KEYDOWN, key, scan | 1);
-        PostMessageW(dialog, WM_KEYUP, key, scan | 0xc0000001);
-        if (!wait([&] { return client.title == (key == VK_RETURN ? "accepted" : "cancelled"); }))
+        if (!wait([&] { return (dialog = find_test_confirm()) != nullptr && IsWindowEnabled(dialog); })) {
+            std::cerr << "CEF lifecycle: no enabled dialog for key " << key << ", title=" << client.title << '\n';
             return false;
+        }
+        if (!key) return true;  // RequestClose must dismiss this one without input.
+        // Pump the UI while the newly visible Chromium widget becomes interactive.
+        const auto scan = MapVirtualKeyW(key, MAPVK_VK_TO_VSC) << 16;
+        auto send_at = std::chrono::steady_clock::now();
+        bool sent = false;
+        // Chromium can publish the result before the native widget finishes closing.
+        if (!wait([&] {
+            if (!IsWindowVisible(dialog)) return sent &&
+                client.title == (key == VK_RETURN ? "accepted" : "cancelled");
+            const auto now = std::chrono::steady_clock::now();
+            if (now >= send_at && find_test_confirm() == dialog && IsWindowEnabled(dialog)) {
+                PostMessageW(dialog, WM_KEYDOWN, key, scan | 1);
+                PostMessageW(dialog, WM_KEYUP, key, scan | 0xc0000001);
+                sent = true;
+                send_at = now + 750ms;
+            }
+            return false;
+        })) {
+            std::cerr << "CEF lifecycle: key " << key << ", visible=" << IsWindowVisible(dialog)
+                      << ", title=" << client.title << '\n';
+            return false;
+        }
     }
     return false;
 }

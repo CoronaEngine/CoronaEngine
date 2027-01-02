@@ -4,10 +4,11 @@
 #include <atomic>
 #include <chrono>
 #include <mutex>
+#include <map>
 #include <utility>
 #include <vector>
 
-// Shared input queue: the UI module writes events and the Python host drains them.
+// The UI publishes to the script queue and each subscribed plugin session.
 // It carries no CEF or JSON types.
 namespace Corona::Host {
 namespace {
@@ -21,24 +22,31 @@ struct QueuedInput {
 std::mutex input_mutex;
 std::shared_ptr<const GameMouse> mouse_settings = std::make_shared<GameMouse>();
 std::optional<std::pair<double, double>> pending_warp;
-std::vector<QueuedInput> input_queue;
-InputStats stats;
+struct Channel {
+    std::vector<QueuedInput> events;
+    InputStats stats;
+};
+Channel script;
+std::map<const void*, Channel> readers;
 std::atomic<int> game_mode{0};
 std::atomic<bool> text_requested{false};
 
 }  // namespace
 
-InputStats input_stats() {
+InputStats input_stats(const void* reader) {
     std::lock_guard lock(input_mutex);
-    auto result = stats;
-    result.queue_size = input_queue.size();
+    const auto it = readers.find(reader);
+    if (reader && it == readers.end()) return {};
+    const auto& channel = reader ? it->second : script;
+    auto result = channel.stats;
+    result.queue_size = channel.events.size();
     return result;
 }
 
-void enqueue_input_event(InputEvent event, std::function<bool()> current) {
-    // Release any discarded callback captures outside the queue lock.
-    std::vector<QueuedInput> discarded;
-    std::lock_guard lock(input_mutex);
+static void append(Channel& channel, InputEvent event, std::function<bool()> current,
+                   std::vector<std::vector<QueuedInput>>& discarded) {
+    auto& input_queue = channel.events;
+    auto& stats = channel.stats;
     ++stats.events_received;
     // Only contiguous, unguarded main-window motion can share a sample.
     // Clicks, wheel events and Web callbacks must retain their ordering.
@@ -65,7 +73,7 @@ void enqueue_input_event(InputEvent event, std::function<bool()> current) {
     if (input_queue.size() >= InputStats::capacity) {
         stats.events_dropped += input_queue.size();
         ++stats.overflow_resets;
-        discarded.swap(input_queue);
+        discarded.emplace_back().swap(input_queue);
         InputEvent reset;
         reset.kind = "reset";
         reset.source = "overflow";
@@ -76,11 +84,37 @@ void enqueue_input_event(InputEvent event, std::function<bool()> current) {
     stats.queue_peak = std::max<std::uint64_t>(stats.queue_peak, input_queue.size());
 }
 
-std::vector<InputEvent> drain_input_events() {
+void enqueue_input_event(InputEvent event, std::function<bool()> current) {
+    // Destroy stale guard captures only after unlocking.
+    std::vector<std::vector<QueuedInput>> discarded;
+    std::lock_guard lock(input_mutex);
+    for (auto& [_, channel] : readers) append(channel, event, current, discarded);
+    append(script, std::move(event), std::move(current), discarded);
+}
+
+void remove_input_reader(const void* reader) {
+    decltype(readers)::node_type removed;
+    std::lock_guard lock(input_mutex);
+    removed = readers.extract(reader);
+}
+
+std::vector<InputEvent> drain_input_events(const void* reader) {
     std::vector<QueuedInput> pending;
     {
         std::lock_guard lock(input_mutex);
-        pending.swap(input_queue);
+        // Preserve the legacy first drain without consuming script input.
+        if (reader) {
+            auto [it, inserted] = readers.try_emplace(reader);
+            if (inserted) {
+                pending = script.events;
+                auto& stats = it->second.stats;
+                stats.queue_peak = stats.events_received = pending.size();
+            } else {
+                pending.swap(it->second.events);
+            }
+        } else {
+            pending.swap(script.events);
+        }
     }
     if (pending.empty()) return {};
     const auto now = std::chrono::steady_clock::now();
@@ -95,6 +129,7 @@ std::vector<InputEvent> drain_input_events() {
     }
     {
         std::lock_guard lock(input_mutex);
+        auto& stats = reader ? readers.at(reader).stats : script.stats;
         stats.events_processed += events.size();
         stats.events_dropped += pending.size() - events.size();
         if (!events.empty()) stats.latency_ms = latency;

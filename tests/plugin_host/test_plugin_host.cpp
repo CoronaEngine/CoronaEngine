@@ -1,6 +1,7 @@
 #include <abi/bindings/data.h>
 #include <host/plugin_host/plugin_host.h>
 #include <host/startup_config.h>
+#include <reflection/host/json_binding.h>
 
 #include <core/engine.h>
 #include <core/engine_extensions.h>
@@ -524,6 +525,9 @@ int main(int argc, char** argv) {
         input_event.viewport_y = 4.0;
         input_event.viewport_width = 800.0;
         input_event.viewport_height = 600.0;
+        PluginContext peer("input-peer");
+        InputObservation second;
+        peer.api()->input_drain(peer.token(), &collect_input, &second);
         Corona::Host::enqueue_input_event(input_event);
         InputObservation input;
         check(api->input_drain(context.token(), &collect_input, &input) == 1,
@@ -539,8 +543,20 @@ int main(int argc, char** argv) {
               "input callback receives all fields");
         check(api->input_drain(context.token(), &collect_input, &input) == 0,
               "input queue is drained");
+        check(Corona::Host::drain_input_events().size() == 1, "script queue is independent");
+        check(peer.api()->input_drain(peer.token(), &collect_input, &second) == 1 &&
+              second.code == "KeyW", "second plugin retains its event");
+        Corona::Host::enqueue_input_event(input_event, [] { return false; });
+        check(!peer.api()->input_drain(peer.token(), &collect_input, &second), "expired events are filtered");
+        plugin_session(peer.token())->retire();
+        Corona::Host::enqueue_input_event(input_event);
+        check(!peer.api()->input_drain(peer.token(), &collect_input, &second), "retired token cannot drain");
+        check(api->input_drain(context.token(), &collect_input, &input) == 1, "active plugin still receives input");
+        Corona::Host::drain_input_events();
 
         const int previous_mode = Corona::Host::game_input_mode();
+        peer.api()->set_game_input_mode(peer.token(), previous_mode == 2 ? 0 : 2);
+        check(Corona::Host::game_input_mode() == previous_mode, "retired plugin cannot change input mode");
         api->set_game_input_mode(context.token(), 2);
         check(Corona::Host::game_input_mode() == 2 && api->game_input_mode(context.token()) == 2,
               "game input mode round trip");
@@ -778,6 +794,22 @@ int main(int argc, char** argv) {
     }
     std::filesystem::remove(log_path, ec);
 
+    {
+        PluginHost host;
+        std::string error;
+        auto producer = make_config("test_ok", "corona_test_plugin_ok", log_path);
+        auto consumer = make_config("consumer", "corona_test_plugin_consumer", log_path);
+        consumer.dependencies = {"test_ok"};
+        consumer.dependency_versions["test_ok"] = ">=1.1";
+        check(!host.load({consumer, producer}, &error) && error.find("found 1.0") != std::string::npos &&
+              !host.plugin_count(), "strict version mismatch rolls back provider");
+        consumer.required = false;
+        check(host.load({consumer, producer}, &error) && host.plugin_count() == 1 &&
+              host.find_plugin("consumer")->state == PluginState::Blocked, "optional version mismatch isolated");
+        host.shutdown();
+    }
+    std::filesystem::remove(log_path, ec);
+
     // Runtime failure is delivered once per affected node, including service-only dependents.
     {
         PluginHost host;
@@ -790,11 +822,70 @@ int main(int argc, char** argv) {
         auto consumer = make_config("consumer", "corona_test_plugin_consumer", log_path);
         consumer.required = true;
         consumer.dependencies = {"test_ok"};
+        consumer.dependency_versions["test_ok"] = ">=1.0.0";
         auto legacy = make_config("legacy", "corona_test_plugin_legacy", log_path);
         legacy.dependencies = {"consumer"};
         legacy.required = false;
         check(host.load({consumer, legacy, producer}, &error) && host.has_system(SYSTEM_SCRIPT | SYSTEM_EXTENSION),
               "legacy ABI and active capabilities");
+        PluginContext reader("observer");
+        DynamicOutcome reply;
+        check(invoke_reflected(reader.api(), reader.token(), "test_ok.echo", {make_int(42)}, reply) == ABI_OK &&
+              reply.integer_value == 42, "plugin function is callable through the shared ABI");
+        const auto& abi = *reader.api()->get_reflection_api(reader.token(), ABI_VERSION);
+        auto js = Corona::Host::JsonBinding::bind_reflection(abi);
+        auto schema = js("describe", {});
+        check(schema["functions"].contains("test_ok.echo") && schema["types"].contains("test_ok.Counter") &&
+              schema["enums"].contains("test_ok.Mode") && schema["structures"].contains("test_ok.Nested"),
+              "public JS session discovers plugin API without a list");
+        Corona::Host::JsonBinding::Policy restricted;
+        restricted.exposure = "editor";
+        auto limited = Corona::Host::JsonBinding::bind_reflection(abi, restricted);
+        auto subset = limited("describe", {});
+        check(!subset["functions"].contains("test_ok.echo") && !subset["types"].contains("test_ok.Counter"),
+              "unmarked plugin API is unavailable in restricted sessions");
+        auto echo = [&] { return js("invoke", {{"name", "test_ok.echo"}, {"args", {42}}}); };
+        check(echo() == 42, "public JavaScript binding invokes plugin function");
+        auto copy_settings = [&](nlohmann::json item) {
+            return js("invoke", {{"name", "test_ok.copy_settings"}, {"args", nlohmann::json::array({item})}});
+        };
+        const nlohmann::json config{{"config", {{"mode", "up"}, {"label", "demo"}, {"count", 42}}}};
+        check(copy_settings(config) == config, "nested plugin structures survive JS round trip");
+        const nlohmann::json defaults{{"config", {{"mode", "down"}, {"label", ""}, {"count", 0}}}};
+        check(copy_settings(nlohmann::json::object()) == defaults, "prototype stays immutable");
+        bool bad_mode = false;
+        try { js("invoke", {{"name", "test_ok.bad_mode"}}); } catch (const std::exception&) { bad_mode = true; }
+        check(bad_mode, "undeclared plugin enum result rejected");
+        auto make_counter = [&] { return js("invoke", {{"name", "test_ok.create_Counter"}, {"args", {21}}}); };
+        auto counter = make_counter();
+        auto other = make_counter();
+        auto destroyed = static_cast<const int*>(host.get_service("fixture.destroyed", 1, sizeof(int)));
+        js("set", {{"target", counter}, {"name", "value"}, {"value", 42}});
+        check(js("invoke", {{"target", counter}, {"name", "read"}}) == 42 &&
+              js("get", {{"target", other}, {"name", "value"}}) == 21, "plugin instances are independent");
+        auto alias = js("invoke", {{"name", "test_ok.alias"}, {"args", {other}}});
+        bool invalid_alias = false;
+        try { js("invoke", {{"name", "test_ok.bad_alias"}, {"args", {other}}}); }
+        catch (const std::exception&) { invalid_alias = true; }
+        check(invalid_alias, "cannot relabel a live instance");
+        js("release", {{"target", other}});
+        check(destroyed && *destroyed == 0 && js("get", {{"target", alias}, {"name", "value"}}) == 21,
+              "returning an existing object retains its lifetime");
+        js("release", {{"target", alias}});
+        check(destroyed && *destroyed == 1, "last handle release destroys one instance");
+        auto& registry = Corona::Reflection::runtime_registry();
+        auto first_type = registry.find_type("test_ok.Counter");
+        auto second_type = registry.find_type("test_ok.Other");
+        check(first_type && second_type && first_type->id != second_type->id, "runtime types have distinct ids");
+        auto held = registry.invoke("test_ok.create_Other", {Corona::Reflection::Value(int64_t{7})});
+        check(held.ok(), "second type constructor");
+        check(held.ok() && !registry.invoke("test_ok.alias", {held.value()}).ok(),
+              "wrong argument type is rejected before calling the plugin");
+        if (held.ok() && first_type && !first_type->methods.empty()) {
+            auto ref = held.value().get<Corona::Reflection::ObjectRef>();
+            check(registry.invoke(ref, first_type->methods.front().id, {}, {}).code() ==
+                  Corona::Reflection::ErrorCode::Object, "reject method from another runtime type");
+        }
         const auto before = host.plugins();
         auto extensions = Corona::engine_extension_providers();
         auto extension = extensions.empty() ? nullptr : extensions.front().create();
@@ -815,6 +906,19 @@ int main(int argc, char** argv) {
               !host.has_system(SYSTEM_SCRIPT) && !host.get_service("fixture.value", 1, 1) &&
               !host.get_service("consumer.value", 1, 1) && host.get_service("host.value", 2, 1),
               "failed capabilities are hidden, host services survive");
+        check(!Corona::Reflection::runtime_registry().find_function("test_ok.echo"),
+              "runtime failure retires reflected functions before shutdown");
+        bool rejected = false;
+        try { echo(); } catch (const std::exception&) { rejected = true; }
+        check(rejected, "JavaScript cannot invoke a retired plugin");
+        check(!registry.find_type("test_ok.Mode") && !registry.find_type("test_ok.Nested"),
+              "plugin value types withdrawn on fault");
+        rejected = false;
+        try { js("get", {{"target", counter}, {"name", "value"}}); } catch (const std::exception&) { rejected = true; }
+        check(rejected && !registry.find_type("test_ok.Counter") && destroyed && *destroyed == 3,
+              "retirement invalidates handles and destroys live objects");
+        js("release", {{"target", counter}});
+        check(destroyed && *destroyed == 3, "late release does not double destroy");
         system.reset();
         host.shutdown();
         check(host.find_plugin("consumer")->state == PluginState::Blocked &&
@@ -958,6 +1062,11 @@ int main(int argc, char** argv) {
         check(host.find_plugin("test_ok") && host.find_plugin("test_ok")->error == error,
               "failed initialize records the loader diagnostic");
         check(host.plugin_count() == 0, "failed initialize is not counted");
+        check(!Corona::Reflection::runtime_registry().find_function("test_ok.echo"),
+              "failed initialization rolls back reflected functions");
+        check(!Corona::Reflection::runtime_registry().find_type("test_ok.Counter") &&
+              !Corona::Reflection::runtime_registry().find_function("test_ok.create_Counter"),
+              "failed initialization rolls back type and constructor together");
     }
 
     // The consumer has higher priority and is registered first. Dependencies

@@ -57,10 +57,12 @@ struct InputStats {
     std::uint64_t queue_size{}, queue_peak{}, overflow_resets{};
     double latency_ms{};  // Oldest delivered sample in the last non-empty drain.
 };
-InputStats input_stats();
+// Null selects the script queue. Plugin readers join on their first drain.
+InputStats input_stats(const void* reader = nullptr);
+void remove_input_reader(const void* reader);
 
 void enqueue_input_event(InputEvent event, std::function<bool()> current = {});
-std::vector<InputEvent> drain_input_events();
+std::vector<InputEvent> drain_input_events(const void* reader = nullptr);
 
 // Game input ownership. 0 = gameplay: SDL events go into this queue and the Web page
 // receives none. 1 = ui: SDL events still go to the Web page (menus, text fields) and

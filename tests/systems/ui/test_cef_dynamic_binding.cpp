@@ -1,5 +1,5 @@
 #include <map>
-#include <reflection/javascript/reflection_binding.h>
+#include <reflection/host/json_binding.h>
 #include <abi/reflection/api.h>
 #include <nlohmann/json.hpp>
 // CEF 侧的运行时调用能力：注册函数 → 真实浏览器上下文 → 页面脚本调用 → 校验返回值与错误。
@@ -165,9 +165,9 @@ window.addEventListener('DOMContentLoaded', async () => {
 </script></body></html>)");
 
     configure_page_bridge(page, nullptr, {.reflection = +[] {
-        Corona::Host::JavaScript::Policy policy;
+        Corona::Host::JsonBinding::Policy policy;
         policy.globals = {"ping", "sum", "makeObject", "readObject", "internalOnly"};
-        return Corona::Host::JavaScript::bind_reflection(*Corona::Reflection::api(ABI_VERSION), std::move(policy));
+        return Corona::Host::JsonBinding::bind_reflection(*Corona::Reflection::api(ABI_VERSION), std::move(policy));
     }});
     if (!initialize_cef()) {
         std::fprintf(stderr, "FAIL: CEF initialization failed\n");

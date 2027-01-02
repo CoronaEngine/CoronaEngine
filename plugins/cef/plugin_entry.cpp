@@ -19,6 +19,7 @@ const corona_application_api* app{};
 const corona_editor_api* editor{};
 const corona_presentation_api* output{};
 void* subscription{};
+void* owner_token{};
 
 std::string rpc_endpoint() { return app->rpc_endpoint(); }
 ScriptBinding open_session() {
@@ -36,12 +37,12 @@ ScriptBinding open_session() {
 }
 std::shared_ptr<void> watch_scene(int64_t scene, Notify notify) {
     auto callback = std::make_unique<Notify>(std::move(notify));
-    auto* watch = editor->subscribe(scene, [](void* user, const char* text) noexcept {
+    auto* watch = editor->subscribe_owned(owner_token, scene, [](void* user, const char* text) noexcept {
         try { (*static_cast<Notify*>(user))(Json::parse(text)); } catch (...) {}
     }, callback.get(), [](void* p) { delete static_cast<Notify*>(p); });
     if (!watch) return {};
     callback.release();
-    return std::shared_ptr<void>(watch, editor->unsubscribe);
+    return std::shared_ptr<void>(watch, editor->unsubscribe_owned);
 }
 
 Input translate(const corona_window_input& e) {
@@ -102,7 +103,7 @@ abi_status ABI_CALL prepare(void*) noexcept {
         PageBindings bindings;
         if (editor) {
             bindings = {editor->file_dialog, open_session, watch_scene};
-            configure_script_executor([](void (*task)()) { return editor->post_background(task) != 0; });
+            configure_script_executor([](void (*task)()) { return editor->post_owned(owner_token, task) != 0; });
         }
         configure_page_bridge(app->entry, rpc_endpoint, std::move(bindings));
         service = create_html_service();
@@ -212,7 +213,9 @@ abi_status ABI_CALL initialize(void*, const plugin_host_api* host, void* token,
         token, CORONA_APPLICATION_SERVICE, 1, sizeof(*app)));
     editor = static_cast<const corona_editor_api*>(host->get_service(
         token, CORONA_EDITOR_SERVICE, 1, sizeof(*editor)));
-    if (!output || !app || (editor && !editor->post_background)) return ABI_UNSUPPORTED;
+    if (!output || !app || (editor && (!editor->post_owned || !editor->subscribe_owned ||
+                                      !editor->unsubscribe_owned))) return ABI_UNSUPPORTED;
+    owner_token = token;
     const corona_presentation_client client{nullptr, prepare, activate, stop,
         opened, changed, input, closing, pump, wait_for_work};
     return output->subscribe(output->host, &client, &subscription);
@@ -221,6 +224,7 @@ abi_status ABI_CALL shutdown_backend(void*, const plugin_host_api*, void*) noexc
     stop(nullptr);
     configure_script_executor(nullptr);
     subscription = nullptr;
+    owner_token = nullptr;
     app = nullptr;
     output = nullptr;
     editor = nullptr;

@@ -466,6 +466,11 @@ bool OffscreenCefClient::OnJSDialog(CefRefPtr<CefBrowser>, const CefString&, JSD
                                     const CefString&, const CefString&,
                                     CefRefPtr<CefJSDialogCallback>, bool& suppress) {
     CEF_REQUIRE_UI_THREAD();
+    // Native dialogs can disappear without a reset notification on windowless views.
+    if (dialog_ && (GetWindowThreadProcessId(dialog_, nullptr) != GetCurrentThreadId() ||
+                    !is_chromium_widget(dialog_))) {
+        dialog_ = nullptr;
+    }
     {
         std::lock_guard lock(browser_mutex_);
         if (close_requested_ || finding_dialog_ || dialog_) {

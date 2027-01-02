@@ -15,11 +15,12 @@ struct FunctionId {
     bool operator==(const FunctionId&) const = default;
 };
 
-namespace detail { struct FunctionDraft; }
+namespace detail { struct FunctionDraft; struct RuntimeInstance; }
 
 class ObjectRef {
    public:
     TypeId type_id() const { return type_; }
+    const std::shared_ptr<detail::RuntimeInstance>& runtime_instance() const { return owner_; }
 
    private:
     friend class Registry;
@@ -27,6 +28,8 @@ class ObjectRef {
     friend struct detail::FunctionDraft;
     TypeId type_;
     std::weak_ptr<void> object_;
+    // Native engine objects stay weak. Runtime factories can transfer ownership.
+    std::shared_ptr<detail::RuntimeInstance> owner_;
 };
 
 }  // namespace Corona::Reflection
