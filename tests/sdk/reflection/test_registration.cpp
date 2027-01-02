@@ -256,7 +256,7 @@ int main(int argc, char** argv) try {
     auto settings = get(camera, "vision").get<VisionSettings>();
     check(settings.render_mode == "restir" && settings.denoiser == "relax" && settings.denoise,
           "default ReSTIR with RELAX enabled");
-    auto overrides = Json::parse(R"({"accumulation":true,"restir_settings":{"indirect":{"spatial":{"sample_num":4}}},"reblur_settings":{"max_history":63}})");
+    auto overrides = Json::parse(R"({"accumulation":true,"restir_settings":{"indirect":{"resolution_divisor":2,"spatial":{"sample_num":4}}},"reblur_settings":{"max_history":63}})");
     method(camera, "apply_vision", {settings, overrides});
     settings.render_mode = "path_tracing";
     settings.denoiser = "reblur";
@@ -296,6 +296,11 @@ int main(int argc, char** argv) try {
     check_switches(true, true);
     check(!registry.invoke(camera, "apply_vision", {settings, Json{{"accumulation", 1}}}, api).ok(),
           "reject non-boolean vision switches");
+    for (const auto& divisor : Json::array({0, 3, 1.5, true, "2"})) {
+        auto invalid = overrides;
+        invalid["restir_settings"]["indirect"]["resolution_divisor"] = divisor;
+        check(!registry.invoke(camera, "apply_vision", {settings, invalid}, api).ok(), "invalid GI resolution divisor");
+    }
     overrides["restir_settings"]["indirect"]["spatial"]["sample_num"] = 0;
     check(!registry.invoke(camera, "apply_vision", {settings, overrides}, api).ok(), "invalid GI settings");
     method(camera, "apply_vision", {settings, Json{{"reblur_settings", Json::object()}, {"accumulation", false}}});
