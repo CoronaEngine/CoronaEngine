@@ -39,7 +39,7 @@ else()
 endif()
 
 add_library(corona_cef_plugin MODULE plugin_entry.cpp)
-target_include_directories(corona_cef_plugin PRIVATE ${PROJECT_SOURCE_DIR}/include ${PROJECT_SOURCE_DIR}/src/host/services)
+target_include_directories(corona_cef_plugin PRIVATE ${PROJECT_SOURCE_DIR}/include ${PROJECT_SOURCE_DIR}/src/abi/services)
 target_link_libraries(corona_cef_plugin PRIVATE corona_html_service)
 set_target_properties(corona_cef_plugin PROPERTIES PREFIX ""
     LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/plugin/$<CONFIG>"

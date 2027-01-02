@@ -1,7 +1,7 @@
 #pragma once
 
 #include <CoronaEngine.h>
-#include <services/reflection/aggregate.h>
+#include <reflection/core/aggregate.h>
 
 #include <algorithm>
 #include <type_traits>

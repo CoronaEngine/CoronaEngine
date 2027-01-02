@@ -1,11 +1,11 @@
-#include <abi/data.h>
+#include <abi/bindings/data.h>
 #include <host/plugin_host/plugin_host.h>
 
 #include <core/engine_extensions.h>
 #include <horizon/core/logging.h>
 #include <kernel/system/system_base.h>
 #include <kernel/system/lifecycle_dependencies.h>
-#include <services/reflection/api.h>
+#include <abi/reflection/api.h>
 #include <services/host_services/host_commands.h>
 #include <services/host_services/input_queue.h>
 #include <utils/path_utils.h>

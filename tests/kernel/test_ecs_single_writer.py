@@ -141,10 +141,9 @@ def test_the_owner_files_still_exist():
 
 def test_structural_commands_are_applied_before_scene_commands_in_the_tick_boundary():
     # Scene membership commands must see the entities created in the same tick.
-    for runtime in ("engine.cpp", "scene_runtime.cpp"):
-        entry = read(ROOT / "src" / "core" / runtime)
-        assert "set_tick_boundary_hook(&Corona::run_tick_boundary_work)" in entry
-        assert "config.publish_tick = &Corona::publish_tick_snapshots" in entry
+    entry = read(ROOT / "src" / "core" / "engine.cpp")
+    assert "set_tick_boundary_hook(&Corona::run_tick_boundary_work)" in entry
+    assert "config.publish_tick = &Corona::publish_tick_snapshots" in entry
     text = read(ROOT / "src" / "core" / "runtime_support.cpp")
     structural = text.find("apply_pending_structural_commands()")
     scene = text.find("apply_pending_scene_commands()")

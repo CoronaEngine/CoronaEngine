@@ -26,12 +26,9 @@
 #include <resource/types/text.h>
 #include <resource/types/video.h>
 #include <systems/acoustics/acoustics_system.h>
-#include <systems/display/display_system.h>
 #include <systems/geometry/geometry_system.h>
 #include <systems/mechanics/mechanics_system.h>
-#include <systems/network/network_system.h>
 #include <systems/optics/optics_system.h>
-#include <core/engine_extensions.h>
 
 #include <chrono>
 #include <cstdlib>
@@ -42,9 +39,45 @@
 namespace Corona {
 
 namespace {
+
+struct SceneSystem {
+    std::uint32_t bit;
+    const char* name;
+    std::uint32_t dependencies;
+    std::shared_ptr<Kernel::ISystem> (*create)();
+};
+
+template<class T>
+std::shared_ptr<Kernel::ISystem> make_system() {
+    return std::make_shared<T>();
+}
+
+// Keep validation, registration and DAG edges on the same declarations.
+// The manager orders initialization by priority, independently of tick order.
+constexpr SceneSystem scene_systems[] = {
+    {kEngineSystemMechanics, "Mechanics", 0, make_system<Systems::MechanicsSystem>},
+    {kEngineSystemGeometry, "Geometry", kEngineSystemMechanics, make_system<Systems::GeometrySystem>},
+    {kEngineSystemAcoustics, "Acoustics", kEngineSystemMechanics, make_system<Systems::AcousticsSystem>},
+    {kEngineSystemOptics, "Optics", kEngineSystemGeometry, make_system<Systems::OpticsSystem>},
+};
+
+static_assert([] {
+    std::uint32_t registered = 0;
+    for (const auto& system : scene_systems) {
+        if ((registered & system.bit) || (system.dependencies & ~registered)) return false;
+        registered |= system.bit;
+    }
+    return registered == kEngineSystemsScene;
+}());
+
 }  // namespace
 
-
+bool engine_systems_valid(std::uint32_t systems) noexcept {
+    for (const auto& system : scene_systems) {
+        if ((systems & system.bit) && (system.dependencies & ~systems)) return false;
+    }
+    return true;
+}
 
 // The shutdown subscription must outlive one poll, so the runtime owns it. It lives behind a
 // pointer to keep the event types out of the public header.
@@ -98,39 +131,19 @@ static bool configure_systems_dag(Kernel::ISystemManager* sys_mgr,
     Corona::Ecs::StructuralCommandChannel::instance().notify_owner_expected();
 
     std::uint32_t tick_rate = options.tick_rate != 0 ? options.tick_rate : 120;
-    if (const char* rate_env = std::getenv("CORONA_SYSTEMS_DAG_TICK")) {
-        const int parsed = std::atoi(rate_env);
-        if (parsed >= 30 && parsed <= 480) {
-            tick_rate = static_cast<std::uint32_t>(parsed);
-        }
-    }
-
     const auto has = [&options](std::uint32_t flag) {
         return (options.systems & flag) != 0;
     };
-    const bool with_mechanics = has(kEngineSystemMechanics);
-    const bool with_geometry = has(kEngineSystemGeometry);
-
     Kernel::SystemDagConfig config;
     config.publish_tick = &Corona::publish_tick_snapshots;
     config.tick_rate = tick_rate;
     config.worker_threads = static_cast<std::uint32_t>(Kernel::FrameParallel::default_worker_count());
-    if (with_mechanics) {
-        config.nodes.push_back({"Mechanics", {}, 2, 0});
-    }
-    if (with_geometry) {
-        Kernel::SystemDagNode node{"Geometry", {}, 2, 0};
-        if (with_mechanics) node.after = {"Mechanics"};
-        config.nodes.push_back(std::move(node));
-    }
-    if (has(kEngineSystemAcoustics)) {
-        Kernel::SystemDagNode node{"Acoustics", {}, 2, 0};
-        if (with_mechanics) node.after = {"Mechanics"};
-        config.nodes.push_back(std::move(node));
-    }
-    if (has(kEngineSystemOptics)) {
-        Kernel::SystemDagNode node{"Optics", {}, 2, 0};
-        if (with_geometry) node.after = {"Geometry"};
+    for (const auto& system : scene_systems) {
+        if (!has(system.bit)) continue;
+        Kernel::SystemDagNode node{system.name, {}, 2, 0};
+        for (const auto& predecessor : scene_systems) {
+            if (system.dependencies & predecessor.bit) node.after.emplace_back(predecessor.name);
+        }
         config.nodes.push_back(std::move(node));
     }
     if (has(kEngineSystemDisplay)) config.tail = "Display";
@@ -173,7 +186,7 @@ static bool configure_systems_dag(Kernel::ISystemManager* sys_mgr,
 // 构造与析构
 // ============================================================================
 
-EngineRuntime::EngineRuntime()
+EngineRuntime::EngineRuntime(SceneOnly)
     : initialized_(false),
       running_(false),
       exit_requested_(false),
@@ -182,9 +195,7 @@ EngineRuntime::EngineRuntime()
 }
 
 EngineRuntime::~EngineRuntime() {
-    if (running_.load()) {
-        shutdown();
-    }
+    shutdown();
 }
 
 // ============================================================================
@@ -198,6 +209,10 @@ bool EngineRuntime::initialize(const EngineOptions& options) {
         return true;
     }
 
+    if (!host_ && (!options.systems || (options.systems & ~kEngineSystemsScene))) {
+        CFW_LOG_ERROR("Scene SDK requires a nonempty set of scene systems");
+        return false;
+    }
     if (!engine_systems_valid(options.systems)) {
         CFW_LOG_CRITICAL(
             "Requested system set 0x{:x} is inconsistent: Optics needs Geometry, "
@@ -270,7 +285,16 @@ bool EngineRuntime::initialize(const EngineOptions& options) {
     // 必须在 initialize_all() 之后：initialize() 是在 SystemManager 的锁内被调用的，
     // 此时按名字 get_system() 会重入同一把非递归锁。装配失败是启动错误：场景系统
     // 不再退回"一个系统一条线程"的旧装配。
-    if (!configure_systems_dag(sys_mgr, options)) {
+    // Environment overrides belong to the full application. An embedded
+    // SDK uses the rate explicitly supplied by its caller.
+    auto dag_options = options;
+    if (host_) {
+        if (const char* rate = std::getenv("CORONA_SYSTEMS_DAG_TICK")) {
+            const int value = std::atoi(rate);
+            if (value >= 30 && value <= 480) dag_options.tick_rate = static_cast<std::uint32_t>(value);
+        }
+    }
+    if (!configure_systems_dag(sys_mgr, dag_options)) {
         sys_mgr->shutdown_all();
         CFW_LOG_CRITICAL("Failed to assemble the systems DAG");
         return false;
@@ -289,7 +313,7 @@ bool EngineRuntime::initialize(const EngineOptions& options) {
 
     // The engine has consumed all optional providers; reject registrations until
     // a future runtime (or shutdown) reopens the window.
-    set_engine_system_registration_open(false);
+    if (host_) host_->set_registration_open(false);
     initialized_.store(true);
     // The native UI is bound to this thread; `pump_ui()` refuses any other caller.
     owner_thread_ = std::this_thread::get_id();
@@ -312,24 +336,8 @@ void EngineRuntime::run() {
         return;
     }
 
-    running_.store(true);
-    exit_requested_.store(false);
-
-    CFW_LOG_NOTICE("====================================");
+    if (!start()) return;
     CFW_LOG_NOTICE("CoronaEngine Starting Main Loop");
-    CFW_LOG_NOTICE("====================================");
-
-    // Subscribe before workers start so a first-update failure cannot be lost.
-    // Multiple failing workers must never block while the main thread exits.
-    poll_exit_signals();
-
-    // 启动所有系统线程
-    auto* sys_mgr = kernel_->system_manager();
-    if (!sys_mgr || !sys_mgr->start_all()) {
-        running_.store(false);
-        shutdown();
-        return;
-    }
 
     // 主循环
     auto last_time = std::chrono::high_resolution_clock::now();
@@ -423,7 +431,8 @@ void EngineRuntime::shutdown() {
     presentation_system_.reset();
 
     initialized_.store(false);
-    set_engine_system_registration_open(true);
+    running_.store(false);
+    if (host_) host_->set_registration_open(true);
     owner_thread_ = std::thread::id{};
 
     // 不要在 kernel_->shutdown() 之后使用 logger，因为它已经被释放
@@ -473,92 +482,11 @@ bool EngineRuntime::register_systems(std::uint32_t systems) {
         return false;
     }
 
-    // 注册核心系统（按优先级自动排序）
-    // Geometry(85) > Mechanics(75)：八叉树在同帧物理前重建，query_pairs() 时序正确
-
-    if ((systems & kEngineSystemDisplay) != 0) {
-        // Display System - 最高优先级
-        auto display_system = std::make_shared<Systems::DisplaySystem>();
-        sys_mgr->register_system(display_system);
+    if (systems & kEngineSystemDisplay) sys_mgr->register_system(host_->create_display());
+    for (const auto& system : scene_systems) {
+        if (systems & system.bit) sys_mgr->register_system(system.create());
     }
-
-    if ((systems & kEngineSystemOptics) != 0) {
-        // Optics System (光学系统)
-        auto optics_system = std::make_shared<Systems::OpticsSystem>();
-        sys_mgr->register_system(optics_system);
-    }
-
-    if ((systems & kEngineSystemGeometry) != 0) {
-        // Geometry System (几何 + 八叉树宿主，原 SceneSystem 职责已并入)
-        auto geometry_system = std::make_shared<Systems::GeometrySystem>();
-        sys_mgr->register_system(geometry_system);
-    }
-
-    if ((systems & kEngineSystemMechanics) != 0) {
-        // Mechanics System (力学系统)
-        sys_mgr->register_system(std::make_shared<Systems::MechanicsSystem>());
-    }
-
-    if ((systems & kEngineSystemAcoustics) != 0) {
-        // Acoustics System (声学系统)
-        sys_mgr->register_system(std::make_shared<Systems::AcousticsSystem>());
-    }
-
-    if ((systems & kEngineSystemScript) != 0) {
-        PresentationPump ignored_pump;
-        auto script_system = create_engine_system(kEngineSystemScript, &ignored_pump);
-        if (!script_system) {
-            CFW_LOG_CRITICAL(
-                "[Engine] Script system was requested but no script host module is registered");
-            return false;
-        }
-        sys_mgr->register_system(script_system);
-    }
-
-    if ((systems & kEngineSystemNetwork) != 0) {
-        // Network System (ENet LAN collaborative editing)
-        sys_mgr->register_system(std::make_shared<Systems::NetworkSystem>());
-    }
-
-    // Presentation owns its event loop outside the scene DAG. Only UI supplies the presentation pump.
-    if ((systems & kEngineSystemPresentation) != 0) {
-        presentation_system_ = create_engine_system(kEngineSystemPresentation, nullptr);
-        if (!presentation_system_) {
-            CFW_LOG_CRITICAL(
-                "[Engine] presentation system was requested but no presentation host module is registered");
-            return false;
-        }
-        sys_mgr->register_system(presentation_system_);
-    }
-
-    if ((systems & kEngineSystemUi) != 0) {
-        auto ui_system = create_engine_system(kEngineSystemUi, &presentation_pump_);
-        if (!ui_system) {
-            CFW_LOG_CRITICAL(
-                "[Engine] UI system was requested but no UI host module is registered");
-            return false;
-        }
-        sys_mgr->register_system(ui_system);
-    }
-
-    if ((systems & kEngineSystemExtension) != 0) {
-        for (const auto& provider : engine_extension_providers()) {
-            if (sys_mgr->get_system(provider.name)) {
-                CFW_LOG_ERROR("[Engine] Duplicate system name: {}", provider.name);
-                return false;
-            }
-            auto system = provider.create();
-            if (!system || system->get_name() != provider.name) {
-                CFW_LOG_ERROR("[Engine] Invalid extension system: {}", provider.name);
-                return false;
-            }
-            sys_mgr->register_system(std::move(system));
-        }
-    }
-
-    CFW_LOG_NOTICE("All core systems registered successfully");
-
-    return true;
+    return !host_ || (this->*host_->register_optional)(systems);
 }
 
 bool EngineRuntime::start() {
@@ -576,6 +504,8 @@ bool EngineRuntime::start() {
     }
     running_.store(true);
     exit_requested_.store(false);
+    // Subscribe before workers start so the first update cannot lose a shutdown.
+    poll_exit_signals();
     if (!sys_mgr->start_all()) {
         running_.store(false);
         shutdown();

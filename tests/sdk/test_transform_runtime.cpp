@@ -1,7 +1,6 @@
 #include <CoronaEngine.h>
 #include <kernel/execution/read_scope.h>
 #include <core/engine.h>
-#include <core/scene_runtime.h>
 #include <core/shared_data_hub.h>
 #include <ecs/structural_commands.h>
 #include <systems/optics/optics_commands.h>
@@ -62,10 +61,14 @@ bool committed(float x) {
 }
 
 int test_scene_runtime() {
-    Corona::SceneRuntime runtime;
-    if (!runtime.initialize({.systems = Corona::kEngineSystemMechanics}) || !runtime.start()) {
+    Corona::EngineRuntime runtime{Corona::EngineRuntime::SceneOnly{}};
+    CHECK(!runtime.initialize({.systems = 0}));
+    CHECK(!runtime.initialize({.systems = Corona::kEngineSystemNetwork}));
+    CHECK(!runtime.initialize({.systems = Corona::kEngineSystemGeometry}));
+    if (!runtime.initialize({.systems = Corona::kEngineSystemMechanics, .tick_rate = 50}) || !runtime.start()) {
         return 1;
     }
+    CHECK(Corona::Ecs::StructuralCommandChannel::instance().slow_wait_diagnostic_threshold().count() == 40);
     CHECK(Corona::Ecs::add_tick_boundary_task(observe_pose));
     Corona::Ecs::CreateActorBundlePayload bundle{};
     bundle.transform.position.x = -3.0f;
@@ -78,7 +81,11 @@ int test_scene_runtime() {
     edit.position.x = 18.0f;
     Corona::SharedDataHub::instance().enqueue_transform_update(edit);
     CHECK(committed(18.0f));
+    CHECK(!runtime.pump_ui());
+    runtime.request_exit();
+    CHECK(runtime.exit_requested());
     runtime.shutdown();
+    CHECK(!runtime.is_running() && !runtime.is_initialized());
     return failures == 0 ? 0 : 1;
 }
 

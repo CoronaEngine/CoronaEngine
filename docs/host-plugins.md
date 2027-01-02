@@ -101,14 +101,14 @@ Player 的 `runtime-manifest.json` 会记录已构建插件的名称、实际模
 
 脚本命令会启动无窗口会话。指定的插件必须自行注册 `SYSTEM_SCRIPT`，依赖插件提供的同名系统不能替代它。命令不能与 `--frames`、`--smoke-test` 或其他脚本命令混用。
 
-宿主和仓库内脚本插件共享 [script_services.h](../src/abi/script_services.h) 定义的内部服务协议。两项服务都通过 `get_service` 查询版本 1，借用指针只在当前会话有效。
+宿主和仓库内脚本插件共享 [script.h](../src/abi/services/script.h) 定义的内部服务协议。两项服务都通过 `get_service` 查询版本 1，借用指针只在当前会话有效。
 
 - `corona.script_command` 只在运行脚本命令时提供。插件核对 `provider` 后读取 UTF-8 路径 `file` 或代码 `expression`，两者只有一个非空。执行成功后调用 `succeeded(user)`。未报告成功或随后发生运行错误时，宿主以失败码退出。
 - `corona.ui_rpc` 只在图形会话提供。脚本插件启动本地 RPC 服务后发布端口和令牌，停止前传入空字符串撤销。宿主同步复制数据，页面插件通过原有 `corona.application` 接口读取当前值。命令、返回状态和页面连接令牌都不经进程环境传递。
 
 宿主通过反射注册 `input.*` 和 `log.*`。Python 插件自动生成对应接口，原有 `input_take`、`send_log` 等名称通过 `legacy_alias` 指向同一函数。光标的 `rgba` 参数由 `bytes_parameter` 标记，Python 传入 `bytes`，底层按长度传递，保留零字节。
 
-脚本插件可以复用 [script_context.h](../src/abi/script_context.h) 访问命令行和 UI 服务。Python 插件将这些服务和本地生命周期回调合并为私有的 `CoronaEngine._context`，仅供宿主脚本调用。原先从模块顶层调用的 `script_command`、`script_succeeded`、`publish_ui_rpc_endpoint`、`python_runtime_phase`、`should_stop` 都已移入该对象。
+脚本插件可以复用 [script_context.h](../src/abi/bindings/script_context.h) 访问命令行和 UI 服务。Python 插件将这些服务和本地生命周期回调合并为私有的 `CoronaEngine._context`，仅供宿主脚本调用。原先从模块顶层调用的 `script_command`、`script_succeeded`、`publish_ui_rpc_endpoint`、`python_runtime_phase`、`should_stop` 都已移入该对象。
 
 升级时需一起更新宿主、Python 插件和嵌入脚本。只有 Python 插件及其路径测试会收到 CPython 版本和路径编译宏。未启用插件时，构建工具只查找解释器。
 
@@ -143,9 +143,9 @@ python tests/tools/cef_plugin_smoke.py build/examples/release/src/Release/corona
 
 ## 窗口、图像和主线程
 
-SDK 只安装 [CoronaEngineC.h](../include/CoronaEngineC.h)。以下两份 C 服务协议由宿主和仓库内的插件共享，位于 `src/host/services/`，不随 SDK 发布。
+SDK 只安装 [CoronaEngineC.h](../include/CoronaEngineC.h)。以下两份 C 服务协议由宿主和仓库内的插件共享，位于 `src/abi/services/`，不随 SDK 发布。
 
-[presentation.h](../src/host/services/presentation.h) 定义 `corona.presentation` v1。通过 `plugin_host_api.get_service` 查询服务，传入服务名、版本和 `sizeof(corona_presentation_api)`。插件初始化时调用 `subscribe`。宿主复制回调表，插件持有自己的 user 数据。
+[presentation.h](../src/abi/services/presentation.h) 定义 `corona.presentation` v1。通过 `plugin_host_api.get_service` 查询服务，传入服务名、版本和 `sizeof(corona_presentation_api)`。插件初始化时调用 `subscribe`。宿主复制回调表，插件持有自己的 user 数据。
 
 1. 宿主在原生窗口创建前按订阅顺序执行 prepare。所有系统就绪后调用 activate。初始化失败时按反序停止已经准备成功的订阅者，失败方自行清理未交付的状态。
 2. 窗口标识包含 ID 和代次。窗口、输入、反馈、提交和关闭确认都在窗口所属线程执行，事件中的字符串仅在回调期间有效。拒绝输入会触发宿主的输入复位流程。
@@ -153,7 +153,7 @@ SDK 只安装 [CoronaEngineC.h](../include/CoronaEngineC.h)。以下两份 C 服
 4. 插件把待处理工作留在自己的队列中。prepare_wait 返回可等待的毫秒数，工作线程调用 wake 唤醒主线程。宿主在 pump 中交还执行权。停止时插件必须结束所有可能调用 wake 的线程。
 5. 关闭窗口时宿主自动解除绑定。需要异步释放原生窗口的插件在 closing 返回 0，随后在 pump 中调用 closed。宿主收到所有确认后销毁父窗口。
 
-[application.h](../src/host/services/application.h) 定义宿主提供的应用服务。普通窗口会话提供 `corona.application`，只有编辑器会话提供 `corona.editor`。编辑器操作按文档创建会话，使用 UTF-8 JSON 消息传递低频调用和场景通知。取消订阅后仍在处理的通知结束时，由宿主调用插件的 release 回收回调上下文。无窗口模式不发布上述服务。
+[application.h](../src/abi/services/application.h) 定义宿主提供的应用服务。普通窗口会话提供 `corona.application`，只有编辑器会话提供 `corona.editor`。编辑器操作按文档创建会话，使用 UTF-8 JSON 消息传递低频调用和场景通知。取消订阅后仍在处理的通知结束时，由宿主调用插件的 release 回收回调上下文。无窗口模式不发布上述服务。
 
 ## 实现接口
 

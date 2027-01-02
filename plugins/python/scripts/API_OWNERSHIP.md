@@ -1,6 +1,6 @@
 # 接口注册与使用范围
 
-引擎接口在 [SDK 反射注册处](../../../src/sdk/reflection/registration.cpp) 声明。
+引擎接口在 [SDK 反射注册处](../../../src/reflection/scene/registration.cpp) 声明。
 [Python 绑定](../src/python/reflection_bindings.py) 把 SDK 方法、属性、参数名、默认值和元数据发布到 `CoronaEngine`。
 [InterfaceRegistry](shared/interface_registry.py) 读取这些描述，并将各调用方的 Python 扩展合并到同一份视图。同名冲突会报错。
 

@@ -9,7 +9,7 @@
 #include <CoronaEngine.h>
 #include <scene_events.h>
 #include <host/plugin_host/plugin_host.h>
-#include <reflection/registration.h>
+#include <reflection/scene/registration.h>
 #include <plugin_runtime.h>
 
 #include <Python.h>

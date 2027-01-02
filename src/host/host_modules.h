@@ -1,6 +1,6 @@
 #pragma once
 
-#include <abi/script_services.h>
+#include <abi/services/script.h>
 #include <host/script_binding.h>
 #include <host/startup_config.h>
 

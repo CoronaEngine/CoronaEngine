@@ -1,5 +1,5 @@
 #pragma once
-#include "../../../src/sdk/c_api/internal.h"
+#include <abi/engine/internal.h>
 #include "scene.h"
 namespace Corona::Sdk::CApi {
 abi_status copy_text(const std::string& text, char* buffer, std::size_t* inout_size) noexcept;

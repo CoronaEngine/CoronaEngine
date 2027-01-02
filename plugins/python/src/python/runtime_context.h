@@ -2,7 +2,7 @@
 
 #include <plugin_runtime.h>
 #include <python/python_runtime_coordinator.h>
-#include <script_context.h>
+#include <bindings/script_context.h>
 
 #include <tuple>
 

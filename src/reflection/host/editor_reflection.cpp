@@ -1,8 +1,8 @@
 #include "editor_reflection.h"
 
-#include <host/javascript/reflection_binding.h>
+#include <reflection/javascript/reflection_binding.h>
 #include <nlohmann/json.hpp>
-#include <services/reflection/api.h>
+#include <abi/reflection/api.h>
 #include <sdk/operation_scope.h>
 
 #include <cmath>

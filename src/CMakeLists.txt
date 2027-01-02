@@ -8,7 +8,7 @@
 # 自动发现并添加系统模块
 # ------------------------------------------------------------------------------
 add_subdirectory(kernel)
-add_subdirectory(services/reflection)
+add_subdirectory(reflection)
 add_subdirectory(services/host_services) # input queue and host commands
 
 # 资源导入 / 缓存库（头文件与实现在 src/resource/）。各 system 都链接它，
@@ -37,11 +37,6 @@ unset(_system_dir)
 unset(_system_name)
 
 # Optional host modules are composed by the application, outside the core.
-add_subdirectory(host/javascript)
-add_library(corona_editor_reflection STATIC EXCLUDE_FROM_ALL host/editor_reflection.cpp)
-add_library(corona::editor_reflection ALIAS corona_editor_reflection)
-target_link_libraries(corona_editor_reflection PUBLIC corona::javascript_binding PRIVATE corona::reflection)
-
 corona_add_plugins()
 if(CORONA_ENABLE_UI)
     add_subdirectory(host/ui)
@@ -52,7 +47,7 @@ endif()
 # CoronaEngine 核心库
 # ==============================================================================
 add_library(CoronaEngine STATIC
-    core/scene_runtime.cpp
+    core/host_systems.cpp
     core/runtime_support.cpp
     core/engine_extensions.cpp
         core/engine.cpp
@@ -105,7 +100,22 @@ endif ()
 
 add_subdirectory(host/plugin_host)  # Host-side plugin loader and C ABI services
 add_subdirectory(vision)            # Register runtime plugins before SDK packaging
+
+# The tree-internal C++ SDK header includes <ktm/ktm.h>. Expose the vendored header-only
+# library through a private imported target for the build; it is not installed or required
+# by the public C ABI.
+if(NOT TARGET corona::vendor::ktm)
+    add_library(corona::vendor::ktm INTERFACE IMPORTED GLOBAL)
+    set_target_properties(corona::vendor::ktm PROPERTIES
+        INTERFACE_INCLUDE_DIRECTORIES "${CORONA_THIRD_PARTY_DIR}/ktm"
+        INTERFACE_COMPILE_FEATURES "cxx_std_17"
+        INTERFACE_COMPILE_DEFINITIONS "$<$<PLATFORM_ID:Windows>:NOMINMAX>"
+    )
+endif()
+
+add_subdirectory(abi/engine)
 add_subdirectory(sdk)               # Scene SDK (public header: include/CoronaEngineC.h)
+add_subdirectory(reflection/scene)
 
 # ==============================================================================
 # CoronaEngine 主程序（原 examples/engine）：入口在 src/host/main.cpp，启动配置在

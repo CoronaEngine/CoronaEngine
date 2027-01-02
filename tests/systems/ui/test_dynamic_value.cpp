@@ -2,7 +2,7 @@
 // Runtime argument validation and the dynamic registry, without CEF: these are the pieces the
 // V8 handler relies on, so they are worth testing on their own.
 
-#include <services/reflection/reflection.h>
+#include <reflection/core/reflection.h>
 
 #include <cstdio>
 #include <string>

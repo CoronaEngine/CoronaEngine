@@ -2,8 +2,8 @@
 #include <CoronaEngine.h>
 #include <html/cef/cef_client.h>
 #include <html/standalone.h>
-#include <reflection/registration.h>
-#include <host/editor_reflection.h>
+#include <reflection/scene/registration.h>
+#include <reflection/host/editor_reflection.h>
 #include <html/dynamic_bridge.h>
 #include "../../html_test_page.h"
 

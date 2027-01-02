@@ -64,20 +64,4 @@ void wait_for_tick(TickTarget target, std::chrono::steady_clock::time_point dead
     });
 }
 
-bool engine_systems_valid(std::uint32_t systems) noexcept {
-    // The dependencies the DAG relies on. Each one is real: Optics reads the geometry soup that
-    // Geometry builds, and both Geometry and Acoustics read the
-    // transforms and bodies Mechanics produces.
-    if ((systems & kEngineSystemOptics) != 0 && (systems & kEngineSystemGeometry) == 0) {
-        return false;  // Optics needs Geometry
-    }
-    if ((systems & kEngineSystemGeometry) != 0 && (systems & kEngineSystemMechanics) == 0) {
-        return false;  // Geometry needs Mechanics
-    }
-    if ((systems & kEngineSystemAcoustics) != 0 && (systems & kEngineSystemMechanics) == 0) {
-        return false;  // Acoustics needs Mechanics
-    }
-    return true;
-}
-
 }  // namespace Corona

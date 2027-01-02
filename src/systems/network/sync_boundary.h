@@ -145,7 +145,7 @@ struct SyncBoundaryStats {
 /// 帧看到的是本 tick 已应用的远端值）。
 ///
 /// 由 `Corona::Ecs::StructuralCommandChannel::apply_pending()` 注册的边界任务调用，
-/// 因此始终在安装了边界钩子的 DAG 拥有者线程上执行（engine.cpp / SceneRuntime）。
+/// 因此始终在安装了边界钩子的 DAG 拥有者线程上执行（engine.cpp）。
 void apply_pending_sync_boundary();
 
 /// 会话停止 / 引擎关停：清空尚未应用的入站队列与未服务的帧请求。

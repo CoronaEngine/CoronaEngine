@@ -1,6 +1,6 @@
-#include <services/reflection/api.h>
+#include <abi/reflection/api.h>
 #include <kernel/execution/read_scope.h>
-#include <services/reflection/registry.h>
+#include <reflection/core/registry.h>
 
 #include <cstdio>
 #include <cstdlib>

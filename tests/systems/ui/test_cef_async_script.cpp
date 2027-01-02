@@ -3,10 +3,10 @@
 #include <html/standalone.h>
 #include <html/dynamic_bridge.h>
 #include <html/html_service.h>
-#include <host/javascript/reflection_binding.h>
+#include <reflection/javascript/reflection_binding.h>
 #include <nlohmann/json.hpp>
-#include <services/reflection/api.h>
-#include <services/reflection/reflection.h>
+#include <abi/reflection/api.h>
+#include <reflection/core/reflection.h>
 
 #include <atomic>
 #include <chrono>

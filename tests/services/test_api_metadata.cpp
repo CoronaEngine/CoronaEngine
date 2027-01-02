@@ -1,5 +1,5 @@
-#include <services/reflection/api.h>
-#include <services/reflection/registry.h>
+#include <abi/reflection/api.h>
+#include <reflection/core/registry.h>
 
 #include <cstdio>
 #include <string_view>

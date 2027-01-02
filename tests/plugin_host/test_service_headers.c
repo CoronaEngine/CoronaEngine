@@ -1,5 +1,5 @@
-#include <host/services/application.h>
-#include <host/services/presentation.h>
+#include <abi/services/application.h>
+#include <abi/services/presentation.h>
 
 /* Both sides of the host/plugin boundary must be usable from C. */
 _Static_assert(sizeof(corona_application_api) > 0, "application service");

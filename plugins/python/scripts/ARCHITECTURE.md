@@ -5,7 +5,7 @@
 | 层 | 负责 | 不负责 |
 |---|---|---|
 | C++ | 场景/Actor/资源的当前内存值、渲染、帧边界 | 存档格式、文档读写 |
-| 场景 SDK 反射（`src/sdk/reflection`） | 声明 SDK 对象、属性、方法和调用参数 | 业务编排 |
+| 场景 SDK 反射（`src/reflection/scene`） | 声明 SDK 对象、属性、方法和调用参数 | 业务编排 |
 | Python | 宿主入口、生命周期、动态函数封装、存档解析/校验/写盘 | 场景事实、帧推进、渲染 |
 
 Python 不持有场景：它调用的每个读操作都回到 C++，每个写操作都入队等宿主线程落地。
@@ -17,7 +17,7 @@ Python 不持有场景：它调用的每个读操作都回到 C++，每个写操
 | 公开脚本接口，包括场景、`input.*`、`log.*` | `reflection_bindings.py` 根据宿主反射表生成命名空间、签名和对象 | 游戏运行时、编辑器、按元数据筛选的蓝图和 MCP |
 | 私有运行时上下文 `CoronaEngine._context` | `dynamic_bindings.cpp` 自动遍历 `runtime_context.h` 中的服务表 | `main.py` 和 `host/` 内的命令行、退出、诊断与 UI 通信 |
 
-新增公共能力在 C++ 反射注册处声明。宿主输入和日志的注册位于 `src/host/plugin_host/script_api.cpp`。
+新增公共能力在 C++ 反射注册处声明。宿主输入和日志的注册位于 `src/reflection/host/script_api.cpp`。
 新增会话能力在内部服务表声明。两条路径都由通用代码生成 Python 接口，插件内禁止逐函数编写 nanobind 绑定。
 游戏运行时每帧只调用一次 `input.take()`，项目脚本使用 `ctx.input` 共享这一帧的事件。
 

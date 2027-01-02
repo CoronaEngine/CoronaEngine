@@ -1,13 +1,13 @@
 #include <map>
-#include <host/javascript/reflection_binding.h>
-#include <services/reflection/api.h>
+#include <reflection/javascript/reflection_binding.h>
+#include <abi/reflection/api.h>
 #include <nlohmann/json.hpp>
 // CEF 侧的运行时调用能力：注册函数 → 真实浏览器上下文 → 页面脚本调用 → 校验返回值与错误。
 //
 // 页面在 DOMContentLoaded 时调用 coronaNative，结果通过 console.log 回传；测试捕获日志。
 
 #include "../../reflection_ping.h"
-#include <services/reflection/reflection.h>
+#include <reflection/core/reflection.h>
 #include <html/cef/cef_client.h>
 #include <html/standalone.h>
 #include <html/html_service.h>

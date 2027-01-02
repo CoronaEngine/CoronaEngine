@@ -7,8 +7,8 @@
 #include "../../html_test_page.h"
 #include <html/html_service.h>
 #include <html/html_system.h>
-#include <reflection/registration.h>
-#include <host/editor_reflection.h>
+#include <reflection/scene/registration.h>
+#include <reflection/host/editor_reflection.h>
 
 #include <atomic>
 #include <chrono>

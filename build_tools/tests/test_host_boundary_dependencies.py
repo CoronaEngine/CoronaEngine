@@ -25,6 +25,10 @@ CORE_DIRECTORIES = (
     "src/systems/network",
     "src/systems/optics",
     "src/sdk",
+    "src/abi/engine",
+    "src/abi/reflection",
+    "src/reflection/core",
+    "src/reflection/scene",
     "src/services",
     "src/vision",
 )
@@ -34,12 +38,15 @@ CORE_FORBIDDEN_INCLUDES = (
     "host/panels",
     "host/script",
     "host/plugin_host",
-    "host/services/",
+    "abi/services/",
+    "reflection/host/",
+    "reflection/javascript/",
     "cef/",
     "nanobind",
     "Python.h",
 )
 PLUGIN_FORBIDDEN_INCLUDES = (
+    "reflection/",
     "core/",
     "kernel/",
     "systems/",
@@ -207,7 +214,7 @@ def test_html_service_is_independent_of_native_ui():
 
 def test_html_service_only_consumes_host_script_bindings():
     root = REPO_ROOT / "plugins/cef/html"
-    found = _violations(root, ("services/reflection", "host/javascript", "CoronaEngineC.h"))
+    found = _violations(root, ("reflection/", "CoronaEngineC.h"))
     assert not found, "HTML service reaches a binding implementation:\n" + "\n".join(found)
     cmake = _text(root.parent / "CMakeLists.txt")
     for target in ("corona::reflection", "corona_reflection", "corona::javascript_binding"):
@@ -284,9 +291,9 @@ def test_public_include_directory_is_the_single_c_abi_header():
     entries = sorted(path.name for path in (REPO_ROOT / "include").iterdir())
     assert entries == ["CoronaEngineC.h"], f"unexpected public headers: {entries}"
     sdk = _text(REPO_ROOT / "src/sdk/CMakeLists.txt")
-    assert "host/services" not in sdk
+    assert "abi/services" not in sdk
     header = _text(REPO_ROOT / "include/CoronaEngineC.h")
-    for token in ("host/services/", "corona_presentation_api", "corona_application_api", "corona_editor_api"):
+    for token in ("abi/services/", "corona_presentation_api", "corona_application_api", "corona_editor_api"):
         assert token not in header, f"host service leaked into public ABI: {token}"
     assert "plugin_entry_fn" in header and "ABI_VERSION" in header
     assert "VALUE_LIST" in header and "VALUE_MAP" in header
@@ -305,7 +312,7 @@ def test_public_include_directory_is_the_single_c_abi_header():
 
 def test_host_service_tables_are_internal_c_protocols():
     for service in ("presentation.h", "application.h"):
-        path = REPO_ROOT / "src/host/services" / service
+        path = REPO_ROOT / "src/abi/services" / service
         assert _includes(path) == {"CoronaEngineC.h"}
         table = _text(path)
         assert "ABI_API " not in table and "ABI_CALL" in table
@@ -324,7 +331,7 @@ def test_cef_backend_is_loaded_by_plugin_host():
         text = _text(REPO_ROOT / "src/host" / source)
         for token in ("CORONA_ENABLE_CEF", "Html::", "host/html", "plugins/cef", "libcef"):
             assert token not in text, (source, token)
-    for header in ("include/CoronaEngineC.h", "src/host/services/presentation.h", "src/host/services/application.h"):
+    for header in ("include/CoronaEngineC.h", "src/abi/services/presentation.h", "src/abi/services/application.h"):
         text = _text(REPO_ROOT / header)
         for token in ("std::", "HtmlService", "Browser", "SYSTEM_HTML", "CEF"):
             assert token not in text, (header, token)
@@ -398,17 +405,17 @@ def test_script_command_and_embedding_belong_to_plugins():
     assert "CORONA_PYTHON_" not in _text(REPO_ROOT / "build_tools/cmake/corona_compile_config.cmake")
     assert "COMPONENTS Interpreter Development" not in _text(REPO_ROOT / "build_tools/cmake/corona_python.cmake")
     assert "CORONA_PYTHON_HOME_DIR" in _text(REPO_ROOT / "plugins/python/embedding.cmake")
-    assert _includes(REPO_ROOT / "src/abi/script_services.h") == {"CoronaEngineC.h"}
+    assert _includes(REPO_ROOT / "src/abi/services/script.h") == {"CoronaEngineC.h"}
 
 
 def test_sdk_reflection_is_host_independent():
     found = _violations(
-        REPO_ROOT / "src/sdk/reflection",
+        REPO_ROOT / "src/reflection/scene",
         ("host/ui", "host/html", "host/script"),
     )
     assert not found, "SDK reflection includes host UI/script/editor code:\n" + "\n".join(found)
 
-    cmake = _text(REPO_ROOT / "src/sdk/reflection/CMakeLists.txt")
+    cmake = _text(REPO_ROOT / "src/reflection/scene/CMakeLists.txt")
     for token in ("CoronaEngine", "corona::system::ui", "corona::html", "corona::system::script"):
         assert token not in cmake, f"SDK reflection links {token}"
 

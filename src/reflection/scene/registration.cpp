@@ -6,7 +6,7 @@
 #include <unordered_map>
 #include "values.h"
 
-#include <services/reflection/reflection.h>
+#include <reflection/core/reflection.h>
 #include <nlohmann/json.hpp>
 
 namespace Corona::Sdk::SceneReflection {

@@ -12,7 +12,7 @@
 #include <string_view>
 
 #if CORONA_CLI_EDITOR && CORONA_ENABLE_UI
-#include <host/editor_reflection.h>
+#include <reflection/host/editor_reflection.h>
 #endif
 
 namespace Corona::Host::Cli {

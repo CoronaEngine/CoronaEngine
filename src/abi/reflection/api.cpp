@@ -3,8 +3,8 @@
 #include <set>
 
 #include "api_internal.h"
-#include "detail/state.h"
-#include "numbers.h"
+#include <reflection/core/detail/state.h>
+#include <reflection/core/numbers.h>
 
 namespace Corona::Reflection {
 namespace {

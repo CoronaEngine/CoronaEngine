@@ -60,6 +60,10 @@ int main(int argc, char** argv) {
     clear_engine_system_providers();
 
     if (argc == 2 && std::string_view(argv[1]) == "--display-only") {
+        CHECK(engine_systems_valid(kEngineSystemsScene));
+        CHECK(engine_systems_valid(kEngineSystemMechanics | kEngineSystemAcoustics));
+        CHECK(!engine_systems_valid(kEngineSystemAcoustics));
+        CHECK(!engine_systems_valid(kEngineSystemMechanics | kEngineSystemOptics));
         CHECK(engine_systems_valid(kEngineSystemDisplay));
         CHECK(engine_systems_valid(kEngineSystemDisplay | kEngineSystemPresentation));
         CHECK(engine_systems_valid(kEngineSystemDisplay | kEngineSystemUi));
@@ -121,6 +125,7 @@ int main(int argc, char** argv) {
     CHECK(runtime.exit_requested());
 
     runtime.shutdown();
+    CHECK(!runtime.is_running() && !runtime.is_initialized());
     CHECK(stopped == 1);
     CHECK(!extension->initialized);
 

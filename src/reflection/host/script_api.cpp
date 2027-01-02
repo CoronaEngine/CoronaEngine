@@ -1,7 +1,7 @@
 #include <host/plugin_host/plugin_host.h>
 #include <horizon/core/logging.h>
 #include <services/host_services/input_queue.h>
-#include <services/reflection/reflection.h>
+#include <reflection/core/reflection.h>
 
 #include <nlohmann/json.hpp>
 #include <stdexcept>

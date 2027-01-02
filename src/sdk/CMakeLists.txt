@@ -6,35 +6,6 @@
 include(GNUInstallDirs)
 include(CMakePackageConfigHelpers)
 
-# The tree-internal C++ SDK header includes <ktm/ktm.h>. Expose the vendored header-only
-# library through a private imported target for the build; it is not installed or required
-# by the public C ABI.
-if(NOT TARGET corona::vendor::ktm)
-    add_library(corona::vendor::ktm INTERFACE IMPORTED GLOBAL)
-    set_target_properties(corona::vendor::ktm PROPERTIES
-        INTERFACE_INCLUDE_DIRECTORIES "${CORONA_THIRD_PARTY_DIR}/ktm"
-        INTERFACE_COMPILE_FEATURES "cxx_std_17"
-        INTERFACE_COMPILE_DEFINITIONS "$<$<PLATFORM_ID:Windows>:NOMINMAX>"
-    )
-endif()
-
-# C ABI implementation objects. They are linked into the shared scene SDK and
-# into the tree-internal C bridge/tests; the static C++ SDK does not embed them.
-add_library(corona_c_api_objects OBJECT
-    c_api/internal.cpp
-    c_api/engine.cpp
-)
-target_include_directories(corona_c_api_objects PRIVATE
-    ${PROJECT_SOURCE_DIR}/include
-    ${PROJECT_SOURCE_DIR}/src/sdk)
-target_compile_features(corona_c_api_objects PRIVATE cxx_std_20)
-target_link_libraries(corona_c_api_objects PRIVATE corona::vendor::ktm corona::reflection)
-target_compile_definitions(corona_c_api_objects PRIVATE ABI_API_BUILD)
-set_target_properties(corona_c_api_objects PROPERTIES
-    CXX_VISIBILITY_PRESET hidden
-    VISIBILITY_INLINES_HIDDEN ON
-)
-
 if(CORONA_SDK_SHARED)
     add_library(corona_sdk SHARED
         ${PROJECT_SOURCE_DIR}/src/sdk/CoronaEngine.h
@@ -92,8 +63,6 @@ target_link_libraries(corona_sdk_full
     PRIVATE CoronaEngine
 )
 target_compile_features(corona_sdk_full PUBLIC cxx_std_20)
-add_subdirectory(reflection)
-
 
 target_include_directories(corona_sdk PUBLIC
     $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/include>

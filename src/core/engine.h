@@ -71,6 +71,11 @@ class EngineRuntime {
      */
     EngineRuntime();
 
+    // The scene SDK links only the common runtime. The default constructor
+    // opts the application into display, network and plugin providers.
+    struct SceneOnly {};
+    explicit EngineRuntime(SceneOnly);
+
     /**
      * @brief 析构函数
      *
@@ -203,6 +208,14 @@ class EngineRuntime {
      * @return 注册成功返回 true
      */
     bool register_systems(std::uint32_t systems);
+
+    struct HostAssembly {
+        std::shared_ptr<Kernel::ISystem> (*create_display)();
+        bool (EngineRuntime::*register_optional)(std::uint32_t);
+        void (*set_registration_open)(bool);
+    };
+    bool register_host_systems(std::uint32_t systems);
+    const HostAssembly* host_ = nullptr;
 
     /**
      * @brief 主循环的单次迭代

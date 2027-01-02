@@ -1,5 +1,5 @@
-#include <reflection/registration.h>
-#include <services/reflection/api.h>
+#include <reflection/scene/registration.h>
+#include <abi/reflection/api.h>
 
 #include <cstring>
 #include <exception>

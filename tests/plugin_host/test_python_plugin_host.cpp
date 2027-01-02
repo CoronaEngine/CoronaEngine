@@ -2,7 +2,7 @@
 // PATH before loading so Windows must resolve python313.dll from the plugin
 // directory, and imports native extension modules such as _ssl/_ctypes to
 // verify that their support DLLs are found inside python-runtime/DLLs.
-#include <abi/script_services.h>
+#include <abi/services/script.h>
 #include <host/plugin_host/plugin_host.h>
 #include <host/startup_config.h>
 

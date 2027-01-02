@@ -1,7 +1,7 @@
 #include "objects.h"
 #include "values.h"
 
-#include <services/reflection/reflection.h>
+#include <reflection/core/reflection.h>
 
 namespace Corona::Sdk::SceneReflection {
 // Apply conversions by storage type. No per-structure field lists are needed.

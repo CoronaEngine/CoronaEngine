@@ -356,7 +356,7 @@ bool NetworkSystem::initialize(Kernel::ISystemContext* ctx) {
 
     // Task 2：网络同步的入站写入与出站序列化只能发生在 registry 的拥有者线程
     //（`Ecs::World` 没有同步；`Material` / `OpticsDevice` 是 DAG 私有状态，不发布）。
-    // 把收口函数挂到结构命令通道的 tick 边界上：边界钩子由 engine.cpp / SceneRuntime
+    // 把收口函数挂到结构命令通道的 tick 边界上：边界钩子由 engine.cpp
     // 安装，始终是同一条边界、同一个拥有者线程。网络线程在**每帧路径**上只负责
     // 收发字节与 dirty/LWW 记账；身份注册
     //（`NetworkIdentityRegistry::register_actor`）仍会读组件，是独立跟踪的遗留项。

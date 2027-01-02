@@ -1,12 +1,12 @@
 // Project service -> reflected objects -> SDK -> archive round trip.
 
 #include <CoronaEngine.h>
-#include <host/editor_reflection.h>
+#include <reflection/host/editor_reflection.h>
 #include <nlohmann/json.hpp>
 #include <algorithm>
 #include <host/plugin_host/plugin_host.h>
-#include <reflection/registration.h>
-#include <services/reflection/reflection.h>
+#include <reflection/scene/registration.h>
+#include <reflection/core/reflection.h>
 #include <plugin_runtime.h>
 
 #include <Python.h>

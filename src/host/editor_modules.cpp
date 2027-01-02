@@ -1,10 +1,10 @@
-#include <host/editor_reflection.h>
-#include <services/reflection/registry.h>
+#include <reflection/host/editor_reflection.h>
+#include <reflection/core/registry.h>
 #include <host/host_modules.h>
 #include <host/plugin_host/plugin_host.h>
 
-#include <reflection/registration.h>
-#include <reflection/objects.h>
+#include <reflection/scene/registration.h>
+#include <reflection/scene/objects.h>
 #include <scene_events.h>
 #include <nlohmann/json.hpp>
 

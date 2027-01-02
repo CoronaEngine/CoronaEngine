@@ -5,7 +5,7 @@
 #include <atomic>
 #include <charconv>
 #include <cmath>
-#include <abi/reflection_binding.h>
+#include <abi/bindings/reflection_binding.h>
 #include <map>
 #include <memory>
 #include <span>

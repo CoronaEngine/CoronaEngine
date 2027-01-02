@@ -1,8 +1,8 @@
-#include <services/reflection/reflection.h>
+#include <reflection/core/reflection.h>
 #include "../../reflection_ping.h"
-#include <reflection/objects.h>
+#include <reflection/scene/objects.h>
 #include <nlohmann/json.hpp>
-#include <reflection/registration.h>
+#include <reflection/scene/registration.h>
 #include <CoronaEngine.h>
 #include <systems/optics/vision_settings.h>
 

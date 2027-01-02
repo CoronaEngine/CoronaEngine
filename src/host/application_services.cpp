@@ -1,12 +1,12 @@
 #include <host/application_services.h>
 #include <concurrency/thread_pool.h>
-#include <host/services/application.h>
+#include <abi/services/application.h>
 #include <host/game_launch.h>
 #include <host/plugin_host/plugin_host.h>
 #include <nlohmann/json.hpp>
 #include <memory>
 #include <mutex>
-#include <abi/script_services.h>
+#include <abi/services/script.h>
 
 namespace Corona::Host {
 namespace {

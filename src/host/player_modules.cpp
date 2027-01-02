@@ -1,8 +1,8 @@
-#include <services/reflection/registry.h>
+#include <reflection/core/registry.h>
 #include <host/host_modules.h>
 #include <host/plugin_host/plugin_host.h>
 
-#include <reflection/registration.h>
+#include <reflection/scene/registration.h>
 
 #include <string>
 #include <utility>

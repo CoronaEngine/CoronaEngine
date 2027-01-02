@@ -574,7 +574,7 @@ inline void destroy_entity_owner(DestroyEntityPayload payload) {
 ///
 /// 注册发生在装配期（系统线程启动之前），任务按注册顺序执行。用函数指针而不是
 /// `std::function`：任务的生命期必须覆盖进程，注册方不该在运行时持有/释放闭包。
-/// 边界应用器是安装在 DAG 上的 tick 钩子（engine.cpp / SceneRuntime），经由
+/// 边界应用器是安装在 DAG 上的 tick 钩子（engine.cpp），经由
 /// `apply_pending()` 自动执行这些任务。
 using TickBoundaryTask = void (*)();
 

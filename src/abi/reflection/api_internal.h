@@ -1,9 +1,9 @@
 #pragma once
 
-#include <abi/data.h>
+#include <abi/bindings/data.h>
 
 #include "api.h"
-#include "registry.h"
+#include <reflection/core/registry.h>
 
 namespace Corona::Reflection::detail {
 class ValueViews {
